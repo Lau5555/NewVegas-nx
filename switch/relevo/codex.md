@@ -4,6 +4,41 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Refugio en b262, ReNuT y deko3d
+
+**Medido.** En las cuatro pasadas del refugio con compresión, el contador
+HDR detectó inválidos incluso con limpieza. Últimos totales de barreras
+en los registros de b262, en orden de pasada, 55.558 / 56.233 / 58.429 /
+58.523. Cero ligeras en todas. El cierre de carga de b261 tiene otra traza,
+en Havok. No hay evidencia que lo atribuya a deko3d.
+
+**Corrección al orden de prueba del informe de imagen rota.** En b262
+(`eb1a01e73`), `DKP_BARRIER=full` sería redundante en esas condiciones.
+Con `NVSW_BARRERA_LIGERA=0`, `wgpu-dk/src/ejecutar.rs:175–178,222–225`
+incluye L2. `native/bridge.c:1364–1376` ya elige Full y el final también
+la fuerza. Ese ajuste sólo cambia la intensidad de una barrera solicitada.
+ReNuT Ultimate (`5c5e409a`, `gpu/render/textures.cpp:3222`) espera también
+al salir de copia. En nuestro puente `copied` fuerza Full en la próxima
+barrera, pero la decisión de pedirla depende de los accesos registrados.
+
+**Pista para probar.** ReNuT guarda imágenes por formato, dimensiones,
+muestras, niveles, flags y teselas, y separa las pendientes de la GPU
+(`plume_deko3d.cpp:818–825,2399–2431`). Nuestro `make_memory_from`
+(`bridge.c:460–478,854–861`) compara tamaño alineado y flags del bloque.
+deko3d 0.5.0 elige el tipo de memoria en `dk_image.cpp:453–456,496`
+y para tipos especiales remapea en `MemBlock::getGpuAddrForImage`.
+Esto permite investigar cambios de tipo al reutilizar un bloque. No
+demuestra corrupción ni un defecto de la biblioteca.
+
+**Siguiente prueba con permiso.** En b262, mismo recorrido, compresión
+activa y monitor HDR encendido, comparar sin ajuste / `NV_B_BARRERAS=todas`
+/ todas / sin ajuste. La clave está en el ELF y `riesgos.rs:85–93`.
+Verificar que aumenten las barreras y comparar los inválidos por cuadro.
+Agrega barreras entre comandos de las listas, no entre dibujos del mismo
+pase. Si mejora, localizar la transición omitida y controlar el efecto
+del cambio de tiempos. Si persiste, aislar la reutilización entre formatos
+con una clave de imagen como la de ReNuT. Sólo revisión local, sin consola.
+
 ## 26/12/2026 · Cierre en la carga de b261
 
 El ELF confirma recursión en la cola de Havok. El original también recurre.

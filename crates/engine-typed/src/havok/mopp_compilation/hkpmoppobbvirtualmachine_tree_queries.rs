@@ -15,7 +15,20 @@ fn byte(e: &Engine, at: u32) -> i32 {
     i32::from(e.mem.u8(at))
 }
 
+fn bloques() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        cfg!(target_os = "horizon")
+            && std::env::var("NVSW_MOPP_BLOQUES").is_ok_and(|v| v.trim() == "1")
+    })
+}
+
 fn copy_record(e: &mut Engine, from: u32, to: u32) {
+    if bloques() {
+        // Conserva el orden hacia delante incluso cuando los registros se pisan.
+        return crate::havok::capsule_shape::copy_words(e, from, to, 16);
+    }
     for i in 0..0x10 {
         let word = e.mem.u32(from + 4 * i);
         e.mem.set_u32(to + 4 * i, word);
@@ -62,8 +75,12 @@ fn visit_hkp_mopp_obb_virtual_machine_query_aabb_on_tree(
     // is the 0x70 bytes cleared here; the rest is the error text's buffer, written before it is read.)
     e.with_stack_uncleared(0x280, |e, frame| {
         let f = frame.addr();
-        for i in 0..0x1c {
-            e.mem.set_u32(f + 4 * i, 0);
+        if bloques() {
+            e.mem.zero(f, 0x70);
+        } else {
+            for i in 0..0x1c {
+                e.mem.set_u32(f + 4 * i, 0);
+            }
         }
         let local = f + 0x20;
         let mut s = state.addr();

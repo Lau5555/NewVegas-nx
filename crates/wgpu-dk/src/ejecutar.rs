@@ -163,6 +163,7 @@ fn grabar(
         }
         let mut extra = Vec::new();
         extra.extend(memoria::grabar(cmd, escrituras, cuenta));
+        crate::rastro_hdr::escrituras(escrituras);
         let todas = crate::riesgos::todas();
         let ligeras = crate::riesgos::ligeras() && !todas;
         let mut riesgos = crate::riesgos::Riesgos::default();
@@ -173,7 +174,9 @@ fn grabar(
             let mut cubiertas = 0;
             for (i, c) in lista.iter().enumerate() {
                 let accesos = crate::riesgos::de(c);
-                if todas || riesgos.choca(&accesos) {
+                let con_barrera = todas || riesgos.choca(&accesos);
+                crate::rastro_hdr::comando(c, con_barrera);
+                if con_barrera {
                     let ligera = ligeras && riesgos.alcanza_ligera(&accesos);
                     barrera(cmd, ligera);
                     cuenta.barreras += 1;

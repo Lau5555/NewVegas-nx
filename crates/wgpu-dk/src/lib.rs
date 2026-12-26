@@ -33,6 +33,7 @@ pub mod overlay;
 mod paquete;
 mod pipelines;
 mod previa;
+pub mod rastro_hdr;
 mod riesgos;
 #[cfg(target_os = "horizon")]
 mod tiempos;

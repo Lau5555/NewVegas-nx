@@ -412,6 +412,7 @@ impl DeviceInterface for Dispositivo {
             propia: true,
         });
         crate::hdr_limpio::creada(&textura);
+        crate::rastro_hdr::creada(&textura);
         DispatchTexture::custom(Textura(textura))
     }
 
@@ -1141,6 +1142,10 @@ impl ShaderDk {
             d.naga();
         }
         d
+    }
+
+    pub(crate) fn etiqueta(&self) -> Option<&str> {
+        self.etiqueta.as_deref()
     }
 
     /// El módulo de naga (parseado y validado la primera vez que se pide).

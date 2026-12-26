@@ -12859,6 +12859,12 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             frame_texture = Some(t);
         }
         self.flush();
+        // El rastro HDR (`NVSW_RASTRO_HDR`): fin del cuadro, en el hilo que envía y tras sus listas.
+        #[cfg(target_os = "horizon")]
+        if wgpu_deko3d::rastro_hdr::activo() {
+            let cuadro = self.presents;
+            self.on_queue(move |_| wgpu_deko3d::rastro_hdr::cuadro(cuadro));
+        }
         // The HDR watch's reads of this frame, mapped once their submit has run.
         if let Some(job) = self.hdr_watch.map_to_ask() {
             self.on_queue(move |_| job());

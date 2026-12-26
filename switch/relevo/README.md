@@ -61,6 +61,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Cola de sonido de 6 bloques (128 ms) en vez de 8 (171 ms) | `NVSW_SONIDO_BUFERES`, 4 a 8 | Que no haya cortes en pelea ni al cargar; disparo menos tarde |
 | Rastro de cada toque de ZR | `NVSW_RASTRO_TIRO=1` (apagado) | `[tiro259] toque N` en `log.txt`. Cada línea sale con el toque siguiente: dar uno de más. `pasos ms:acción/grupo`, con `F` si el juego frena el ataque |
 | Rastro de la mancha gris del suelo (sin probar) | `NVSW_RASTRO_SUELO=1` (apagado) | Bloques `[suelo]` en `log.txt`. Cómo leerlos: PROBLEMAS.md, «Mancha gris en el terreno» |
+| Rastro de la imagen rota (necesita la próxima build, sin probar) | `NVSW_RASTRO_HDR=1` (apagado), con el monitor HDR encendido | Líneas `[rastro-hdr]` en `log.txt`. No sirve para medir FPS. Cómo leerlas: INFORME-B259-IMAGEN-ROTA.md, al final |
 | Física en dos hilos: reserva y creación de hilos comprobadas, señal atómica | `NVSW_FISICA_HILOS=1` (apagado) | Que cargue y no se cierre |
 
 ## Qué trae la b258 y cómo comprobarlo

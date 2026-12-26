@@ -1,6 +1,6 @@
 # Informe: imagen rota y ajustes del usuario con la b259 · 25/12/2026
 
-**Estado (26/12, b261): la falla necesita la compresión del color (`NVSW_COMPRESION`): aparece en 2 de 2 pasadas con ella y en 0 de 2 sin ella. Con la b262 falló en 4 de 4 con compresión, y `NVSW_HDR_LIMPIO=1` NO la arregla. Falta el mecanismo exacto. Empezar por «Resultado con la b262», al final.**
+**Estado (26/12, b261): la falla necesita la compresión del color (`NVSW_COMPRESION`): aparece en 2 de 2 pasadas con ella y en 0 de 2 sin ella. Con la b262 falló en 4 de 4 con compresión, y `NVSW_HDR_LIMPIO=1` NO la arregla. `NV_B_BARRERAS=todas` tampoco. Falta el mecanismo exacto. Empezar por «Preparado para la próxima build», al final.**
 
 ## 1. Imagen rota en el refugio
 
@@ -200,3 +200,22 @@ Refugio, compresión y monitor HDR encendidos, orden no / todas / todas / no.
 - Hace improbable que falte una barrera entre comandos. No cubre los dibujos de una misma pasada.
 - Sin cierres. Partida 17, lista de partidas e ini idénticos; configuración repuesta.
 - **Sigue, con build:** registro de ID de textura, origen y destino, orden de copias y dibujos HDR y compresión efectiva, hasta el primer cuadro inválido; y probar `NVSW_COMPRESION=sin-hdr`.
+
+## Preparado para la próxima build (26/12)
+
+Las dos opciones están escritas y apagadas. Ninguna se probó en la consola.
+
+1. **`NVSW_COMPRESION=sin-hdr`** contra `NVSW_COMPRESION=1`, orden 1 / sin-hdr / sin-hdr / 1, con el monitor HDR encendido: dice si evita la falla y cuántos FPS cuesta.
+2. **`NVSW_RASTRO_HDR=1`**, en una pasada aparte y con compresión normal (`crates/wgpu-dk/src/rastro_hdr.rs`). No usar esa pasada para medir FPS: el monitor lee todos los cuadros.
+   - Necesita el monitor: con `NV_D3D9_HDR_WATCH=off` no escribe nada.
+   - Guarda en memoria los comandos HDR de los últimos 24 cuadros. Sólo escribe cuando el monitor pasa de sano a inválido: del último cuadro sano al malo, hasta 4 cuadros, 400 líneas por cuadro y 3 volcados por sesión.
+
+**Cómo leer `[rastro-hdr]` en `log.txt`:**
+
+- `B` al principio: hubo una barrera antes del comando. `-`: no hubo.
+- `T12:1280x720:Rgba16Float:comp`: número de textura, tamaño, formato y si va comprimida.
+- Cada pasada dice destinos, si carga o limpia, dibujos, mezcla, zonas, recortes, programas y texturas atadas. Atada no asegura que el programa la lea.
+- «¡ES SU DESTINO!»: una textura atada es también la que se está escribiendo.
+- «monitor: lectura N de T…»: en qué punto del orden leyó el monitor. Lo que importa está antes de esa línea.
+
+**Qué buscar:** el primer comando que escribe la textura mala, si carga contenido viejo o lo limpia, y si le falta la `B`.

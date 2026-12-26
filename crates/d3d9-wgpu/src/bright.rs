@@ -38,6 +38,8 @@ const SMALL: u32 = 64;
 const READS: usize = 32;
 /// Read-back buffers, one a watched present on its way.
 const RING: usize = 4;
+/// Read-back buffers with every present watched ([`trail`]).
+const TRAIL_RING: usize = 8;
 /// A read's place in the storage buffer (the storage offset alignment wgpu guarantees).
 const SLOT: u64 = 256;
 /// Judged presents kept for [`Watch::recent`].
@@ -270,7 +272,7 @@ impl Watch {
 
     /// The next frame is present `next` (counted from 1): watched on one in [`EVERY`].
     pub(crate) fn next_present(&mut self, next: u64) {
-        self.armed = self.on && next % EVERY == 1;
+        self.armed = self.on && (next % EVERY == 1 || trail());
         self.now = None;
     }
 
@@ -451,6 +453,14 @@ impl Watch {
             for line in self.judge(present, &reads) {
                 eprintln!("NV_D3D9 wgpu: HDR watch: {line}");
             }
+            #[cfg(target_os = "horizon")]
+            if trail() {
+                let reads: Vec<_> = reads
+                    .iter()
+                    .map(|(t, _, s)| (t.width, t.height, s.not_finite))
+                    .collect();
+                wgpu_deko3d::rastro_hdr::juzgado(present, &reads);
+            }
             let results: Vec<(Target, Seen)> = reads.iter().map(|(t, _, s)| (*t, *s)).collect();
             if self.recent.len() == RECENT {
                 self.recent.pop_front();
@@ -583,6 +593,16 @@ impl Watch {
     }
 }
 
+/// `NVSW_RASTRO_HDR=1` (Switch only, off by default): every present is watched, and the backend
+/// logs the passes and copies on float targets up to the first one that goes wrong
+/// (`wgpu-dk/src/rastro_hdr.rs`).
+fn trail() -> bool {
+    #[cfg(target_os = "horizon")]
+    return wgpu_deko3d::rastro_hdr::activo();
+    #[cfg(not(target_os = "horizon"))]
+    false
+}
+
 fn make_gpu(device: &wgpu::Device) -> Gpu {
     let source = SHADER
         .replace("FLOOR", &format!("{DOT_FLOOR:?}"))
@@ -637,7 +657,7 @@ fn make_gpu(device: &wgpu::Device) -> Gpu {
             | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let backs = (0..RING)
+    let backs = (0..if trail() { TRAIL_RING } else { RING })
         .map(|_| Back {
             buffer: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("HDR watch read-back"),

@@ -428,3 +428,80 @@ fn hdr_limpio_un_clear_por_nivel_y_capa() {
         .collect();
     assert_eq!(vistos, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]);
 }
+
+fn hdr_de_prueba(ancho: u32, uso: wgpu::TextureUsages) -> std::sync::Arc<crate::objetos::TextureDk> {
+    std::sync::Arc::new(crate::objetos::TextureDk {
+        tam: wgpu::Extent3d { width: ancho, height: 720, depth_or_array_layers: 1 },
+        mips: 1,
+        muestras: 1,
+        dimension: wgpu::TextureDimension::D2,
+        formato: wgpu::TextureFormat::Rgba16Float,
+        uso,
+        de_la_pantalla: None,
+        nativa: 0,
+        propia: false,
+    })
+}
+
+/// El rastro HDR anota en orden lo que toca texturas HDR, con número propio para cada una, y sólo eso.
+#[test]
+fn el_rastro_hdr_anota_copias_pasadas_y_lecturas() {
+    use crate::grabacion::{AdjuntoDeColor, Comando, CopiaDeTextura, OrdenDePasada, Pasada};
+    use crate::objetos::{BindGroupDk, DisposicionDk, Ligado, TextureDk, VistaDk};
+    use std::sync::Arc;
+    let uso = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let (a, b) = (hdr_de_prueba(1280, uso), hdr_de_prueba(640, uso));
+    let comun = hdr_de_prueba(64, wgpu::TextureUsages::TEXTURE_BINDING);
+    let lado = |t: &Arc<TextureDk>| CopiaDeTextura { textura: t.clone(), mip: 0, origen: wgpu::Origin3d::ZERO, aspecto: wgpu::TextureAspect::All };
+    let copia = |o: &Arc<TextureDk>, d: &Arc<TextureDk>| Comando::CopiarTexturaATextura { origen: lado(o), destino: lado(d), tam: wgpu::Extent3d::default() };
+    let pasada = |destino: &Arc<TextureDk>, lee: &Arc<TextureDk>| {
+        let grupo = Arc::new(BindGroupDk {
+            disposicion: Arc::new(DisposicionDk { entradas: Vec::new() }),
+            entradas: vec![(0, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(lee, 0, 0))))],
+            dinamicos: vec![false],
+        });
+        let ata = || OrdenDePasada::BindGroup { indice: 0, grupo: Some(grupo.clone()), desplazamientos: Vec::new() };
+        Comando::Pasada(Pasada {
+            etiqueta: Some("escena".into()),
+            colores: vec![Some(AdjuntoDeColor {
+                vista: Arc::new(VistaDk::de_un_nivel(destino, 0, 0)),
+                resolver_en: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            profundidad: None,
+            ordenes: vec![ata(), OrdenDePasada::Dibujar { vertices: 0..3, instancias: 0..1 }, ata()],
+        })
+    };
+    let mut r = crate::rastro_hdr::Rastro::default();
+    r.nueva(&a);
+    r.nueva(&b);
+    r.comando(&copia(&comun, &comun), true);
+    r.comando(&copia(&a, &b), true);
+    r.comando(&pasada(&a, &b), false);
+    r.comando(&pasada(&b, &b), false);
+    r.cuadro(7);
+    let s = r.juzgado(7, &[(1280, 720, 5)]);
+    let l: Vec<_> = s.iter().filter(|l| l.starts_with("B ") || l.starts_with("- ")).collect();
+    assert_eq!(l.len(), 3, "{s:#?}");
+    assert!(l[0].starts_with("B copia") && l[0].contains("T1:1280x720") && l[0].contains("-> T2:640x720"), "{}", l[0]);
+    assert!(l[1].contains("-> T1:") && l[1].contains("(carga)") && l[1].contains("; 1 dibujos"), "{}", l[1]);
+    assert_eq!(l[1].matches("ata T2:").count(), 1, "{}", l[1]);
+    assert!(!l[1].contains("ES SU DESTINO") && l[2].contains("ES SU DESTINO"), "{}\n{}", l[1], l[2]);
+}
+
+/// Escribe sólo al pasar de sano a inválido, desde el último sano, y a lo sumo tres veces.
+#[test]
+fn el_rastro_hdr_vuelca_solo_al_empezar_la_falla() {
+    let mut r = crate::rastro_hdr::Rastro::default();
+    (1..=40).for_each(|n| r.cuadro(n));
+    assert!(r.juzgado(30, &[(1280, 720, 0)]).is_empty());
+    assert!(r.juzgado(31, &[]).is_empty());
+    let s = r.juzgado(32, &[(1280, 720, 0), (640, 360, 9)]);
+    let cuadros: Vec<_> = s.iter().filter(|l| l.starts_with("== cuadro")).map(|l| l[10..13].trim().to_string()).collect();
+    assert_eq!(cuadros, ["30:", "31:", "32:"]);
+    assert!(s[0].contains("el último leído sano, 30"), "{}", s[0]);
+    assert!(r.juzgado(33, &[(1280, 720, 9)]).is_empty());
+    assert!(r.juzgado(34, &[]).is_empty() && r.juzgado(35, &[(1, 1, 1)]).is_empty());
+    let volcados = (0..5).filter(|_| r.juzgado(36, &[(1, 1, 0)]).is_empty() && !r.juzgado(37, &[(1, 1, 1)]).is_empty()).count();
+    assert_eq!(volcados, 2);
+}

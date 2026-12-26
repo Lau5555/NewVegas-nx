@@ -2071,6 +2071,28 @@ fn main() {
                 mods_carpeta::ocultar_pagina();
             }
         }
+        // La fila «Modo prueba» del panel (pestaña nv-rs, `modo-prueba.txt`). Si `entorno.txt` ya trae una variable de
+        // prueba, el panel lo muestra.
+        let (pruebas, arreglos) = host::fixes::test_names(|name| std::env::var(name).ok());
+        let por_guion = !pruebas.is_empty() || !arreglos.is_empty();
+        d3d9_wgpu::frame_rate::panel::test_by_script(por_guion);
+        let elegido = d3d9_wgpu::frame_rate::panel::test_mode_chosen();
+        if elegido {
+            std::env::set_var(host::fixes::PLAY_AS_TEST, "1");
+            // Una prueba sin estas tres corre en `vanilla`, con los hilos de a uno y sin hilo de dibujo. La fila sólo
+            // aparta las claves: si nadie las eligió, quedan como en una partida normal.
+            for (nombre, valor, clave) in [
+                ("NV_PRESET", "fixes", "sPreset"),
+                ("NV_THREADS", "real", "bSteppedThreads"),
+                ("NV_RENDER_THREAD", "1", "bRenderThread"),
+            ] {
+                let puesta = std::env::var(nombre).is_ok_and(|v| !v.trim().is_empty());
+                if !puesta && ajuste_del_panel(clave).is_none() {
+                    std::env::set_var(nombre, valor);
+                }
+            }
+        }
+        log(&format!("[nvhost] modo prueba: fila={elegido} por_guion={por_guion}"));
         // b259: una partida que la corrida anterior apartó y no llegó a reemplazar vuelve a su nombre, antes de que el
         // juego las liste. También el `.ini` de la carpeta de arriba.
         if let Some(saves) = std::env::var_os("NV_SAVE_OUT").map(std::path::PathBuf::from) {

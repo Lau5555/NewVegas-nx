@@ -255,6 +255,8 @@ Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:
 El registro de la b261 dice `runs as a test because of NV_MODS_MENU`; en la b260 se deduce del código. Ponerla en 0 en `entorno.txt` no alcanza: basta con que exista.
 Lo trajo `0db88af1a`. Corregido en el código, sin build todavía: `nvhost.rs` ya no pone la variable (el preset `fixes` enciende la página) y, si viene en `entorno.txt`, la saca del entorno; con 0 oculta sólo la página.
 Falta, en la próxima build: que el registro no diga `runs as a test`, que la página siga en el menú y qué cambia en FPS e imagen.
+**Cuidado:** al volver a leerse las claves, `bHavokRefCounts=1` se enciende si está en el `Fallout-switch.ini`. En la b259 una serie terminó con la física trabada (`hkpcpubroadphasejob...:191`) y esa clave estaba activa; la causa no está probada. Medirla sola antes de recomendarla.
+**Fila «Modo prueba»** (menú rápido, pestaña nv-rs, primera fila; sin build todavía): con «si», el arranque siguiente deja sin leer las claves `[nv-rs ...]` y usa los valores de fábrica, como hacía la b261. Se guarda en `modo-prueba.txt`; los `.ini` no cambian. `nvhost.rs` pone `NV_PLAY_AS_TEST=1` y, si nadie los eligió, deja el preset `fixes`, los hilos en paralelo y el hilo de dibujo propio. «SI (por guion)»: ya era prueba por una variable de `entorno.txt`. Para medir, la fila tiene que estar igual en las dos ramas: el registro la dice en `[nvhost] modo prueba:`.
 
 ## Descartado con medidas: no repetir
 

@@ -1150,6 +1150,28 @@ pub mod panel {
 
     static NVRS: Mutex<Option<NvRs>> = Mutex::new(None);
 
+    /// La fila «Modo prueba», primera de la pestaña nv-rs. Con «si», el arranque siguiente cuenta como prueba: el host
+    /// no lee las claves `[nv-rs ...]` y usa sus valores de fábrica. No es una clave del juego: se guarda sola en
+    /// `modo-prueba.txt` y ni el `Fallout-switch.ini` ni el `settings.ini` cambian.
+    const TEST_MODE: &str = "Modo prueba";
+    const TEST_MODE_NAME: &str = "Modo prueba (ignora las opciones de abajo)";
+    /// Esta partida ya es una prueba por una variable de `entorno.txt`, diga lo que diga la fila.
+    static TEST_BY_SCRIPT: AtomicBool = AtomicBool::new(false);
+
+    fn test_mode_path() -> PathBuf {
+        root().join("modo-prueba.txt")
+    }
+
+    /// Lo elegido en la fila «Modo prueba». Sin archivo, o con cualquier cosa que no sea `1`: no.
+    pub fn test_mode_chosen() -> bool {
+        read(&test_mode_path()).trim() == "1"
+    }
+
+    /// nvhost avisa, al arrancar, que las variables de `entorno.txt` ya hacen de esta partida una prueba.
+    pub fn test_by_script(yes: bool) {
+        TEST_BY_SCRIPT.store(yes, Ordering::Relaxed);
+    }
+
     /// La misma selección de perfil e hilos para nvhost y el menú.
     pub fn startup_setting(section: &str, key: &str) -> Option<String> {
         get(&read(&settings_path()), section, key)
@@ -1159,7 +1181,14 @@ pub mod panel {
     fn load_nvrs() -> NvRs {
         let fallout = read(&fallout_path());
         let settings = read(&settings_path());
-        let list = std::iter::once("nv-rs Switch\tbSaltyNX\tNVSW_SALTYNX\t0")
+        let test_mode = NvKey {
+            section: TEST_MODE.to_string(),
+            key: "bModoPrueba".to_string(),
+            value: u8::from(test_mode_chosen()).to_string(),
+            changed: false,
+            overridden: false,
+        };
+        let keys = std::iter::once("nv-rs Switch\tbSaltyNX\tNVSW_SALTYNX\t0")
             .chain(NVRS_TABLE.lines())
             .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
             .filter_map(|line| {
@@ -1182,8 +1211,8 @@ pub mod panel {
                     get(&fallout, section, key).or_else(|| get(&settings, section, key))
                 }.unwrap_or_else(|| default.to_string()),
                 changed: false,
-            })
-            .collect();
+            });
+        let list = std::iter::once(test_mode).chain(keys).collect();
         NvRs {
             list,
             cursor: 0,
@@ -1262,8 +1291,29 @@ pub mod panel {
         false
     }
 
-    /// Guarda lo cambiado en la pestaña nv-rs en `Fallout-switch.ini` y en `settings.ini`.
+    /// Guarda lo cambiado en la pestaña nv-rs en `Fallout-switch.ini` y en `settings.ini`; la fila «Modo prueba», en su
+    /// propio archivo.
     fn save_nvrs(nv: &mut NvRs) {
+        let mut test_said = None;
+        if let Some(row) = nv.list.iter_mut().find(|k| k.changed && k.section == TEST_MODE) {
+            match write(&test_mode_path(), &format!("{}\n", row.value)) {
+                Ok(()) => {
+                    row.changed = false;
+                    test_said = Some(format!(
+                        "Modo prueba: {} (al reiniciar)",
+                        if row.value == "1" { "si" } else { "no" }
+                    ));
+                }
+                Err(e) => {
+                    *SAID.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(format!("no guardo el modo prueba: {e}"));
+                    return;
+                }
+            }
+        }
+        if test_said.is_some() {
+            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = test_said;
+        }
         let changed: Vec<&NvKey> = nv.list.iter().filter(|k| k.changed).collect();
         if changed.is_empty() {
             return;
@@ -1314,6 +1364,26 @@ pub mod panel {
         }
     }
 
+    /// Una fila de la pestaña nv-rs.
+    fn nvrs_line(k: &NvKey, cursor: char, by_script: bool) -> String {
+        let section = k.section.trim_start_matches("nv-rs ");
+        let is_test = k.section == TEST_MODE;
+        let value = match (k.key.starts_with('b'), k.value.trim()) {
+            _ if is_test && by_script && !k.changed => "SI (por guion)",
+            (true, "1") => "si",
+            (true, _) => "no",
+            (false, v) => v,
+        };
+        let mark = if k.changed { '+' } else { ' ' };
+        let env = if k.overridden { '!' } else { ' ' };
+        let name: String = if is_test {
+            TEST_MODE_NAME.to_string()
+        } else {
+            format!("{section}: {}", k.key).chars().take(44).collect()
+        };
+        format!("{cursor} {name:<44}{value:>6}{mark}{env}\n")
+    }
+
     /// El texto de la pestaña nv-rs.
     fn nvrs_text() -> String {
         let mut guard = NVRS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1332,16 +1402,7 @@ pub mod panel {
         for i in nv.top..end {
             let k = &nv.list[i];
             let cursor = if i == nv.cursor { '>' } else { ' ' };
-            let section = k.section.trim_start_matches("nv-rs ");
-            let value = match (k.key.starts_with('b'), k.value.trim()) {
-                (true, "1") => "si",
-                (true, _) => "no",
-                (false, v) => v,
-            };
-            let mark = if k.changed { '+' } else { ' ' };
-            let env = if k.overridden { '!' } else { ' ' };
-            let name: String = format!("{section}: {}", k.key).chars().take(44).collect();
-            out.push_str(&format!("{cursor} {name:<44}{value:>6}{mark}{env}\n"));
+out.push_str(&nvrs_line(k, cursor, TEST_BY_SCRIPT.load(Ordering::Relaxed)));
         }
         if nv.list.len() > MOD_ROWS {
             out.push_str(&format!(" {}-{} de {}\n", nv.top + 1, end, nv.list.len()));
@@ -1766,6 +1827,38 @@ Matar enemigos cercanos | killall
             for (i, row) in ROWS.iter().enumerate() {
                 assert_eq!(*row as usize, i, "{row:?}");
             }
+        }
+
+        /// La única prueba que pone `NV_SETTINGS_DIR`.
+        #[test]
+        fn test_mode_is_kept_in_its_own_file() {
+            let dir = std::env::temp_dir().join(format!("nv-modo-prueba-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var("NV_SETTINGS_DIR", &dir);
+            let ini = "[nv-rs Fixes]\r\nbHavokRefCounts=1\r\n";
+            std::fs::write(fallout_path(), ini).unwrap();
+            assert!(!test_mode_chosen());
+
+            let mut nv = load_nvrs();
+            assert_eq!((nv.list[0].section.as_str(), nv.list[0].value.as_str()), (TEST_MODE, "0"));
+            assert!(nvrs_line(&nv.list[0], '>', false).contains("no"));
+            assert!(nvrs_line(&nv.list[0], '>', true).contains("SI (por guion)"));
+            for value in ["1", "0", "1"] {
+                nv.list[0].value = value.to_string();
+                nv.list[0].changed = true;
+                save_nvrs(&mut nv);
+                assert!(!nv.list[0].changed);
+                assert_eq!(test_mode_chosen(), value == "1");
+                assert_eq!(load_nvrs().list[0].value, value);
+            }
+            assert!(nvrs_line(&nv.list[0], '>', false).contains(" si"));
+            // Ni los `.ini` ni las demás filas se enteran.
+            assert_eq!(std::fs::read_to_string(fallout_path()).unwrap(), ini);
+            assert!(!settings_path().exists());
+            assert!(nv.list[1..].iter().all(|k| k.section != TEST_MODE && !k.changed));
+
+            std::env::remove_var("NV_SETTINGS_DIR");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]

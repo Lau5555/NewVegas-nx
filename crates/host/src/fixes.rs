@@ -1436,7 +1436,12 @@ const TEST_VARIABLES: &[&str] = &[
     "NV_NATIVE_DRAW_CHECK",
     "NV_NATIVE_DRAW_STATS",
     DRAW_THREAD_CHECK,
+    PLAY_AS_TEST,
 ];
+
+/// `NV_PLAY_AS_TEST=1`: nothing but a test's variable. The Switch port's «Modo prueba» row sets it, so a play run takes
+/// the pinned defaults and leaves the player's `[nv-rs ...]` keys unread.
+pub const PLAY_AS_TEST: &str = "NV_PLAY_AS_TEST";
 
 /// `NV_DRAW_THREAD_CHECK=1`: the drawing thread's own check work, the only run that may turn the drawing-thread row on
 /// while its first posted frame still stops the run (`crate::draw_thread::refusal`). A test's variable.
@@ -1450,6 +1455,22 @@ pub const DRAW_THREAD_CHECK: &str = "NV_DRAW_THREAD_CHECK";
 /// line).
 pub fn is_play_run(env: impl Fn(&str) -> Option<String>) -> bool {
     env("NV_SETTINGS").is_some()
+}
+
+/// The variables in the environment that make a run a test: a test's own ([`TEST_VARIABLES`]), then the fixes'.
+pub fn test_names(env: impl Fn(&str) -> Option<String>) -> (Vec<&'static str>, Vec<&'static str>) {
+    let tests: Vec<&'static str> = TEST_VARIABLES
+        .iter()
+        .copied()
+        .filter(|name| env(name).is_some())
+        .collect();
+    let fixes: Vec<&'static str> = FIXES
+        .iter()
+        .map(|f| f.env)
+        .chain(crate::crash_fixes::PARTS.iter().map(|p| p.env))
+        .filter(|name| env(name).is_some())
+        .collect();
+    (tests, fixes)
 }
 
 /// A start-up line when a launcher's play run ([`is_play_run`]) runs as a test because the
@@ -1470,17 +1491,7 @@ pub fn play_run_taken_as_test(
     if !is_play_run(&env) {
         return None;
     }
-    let tests: Vec<&str> = TEST_VARIABLES
-        .iter()
-        .copied()
-        .filter(|name| env(name).is_some())
-        .collect();
-    let fixes: Vec<&str> = FIXES
-        .iter()
-        .map(|f| f.env)
-        .chain(crate::crash_fixes::PARTS.iter().map(|p| p.env))
-        .filter(|name| env(name).is_some())
-        .collect();
+    let (tests, fixes) = test_names(&env);
     if tests.is_empty() && fixes.is_empty() {
         return None;
     }

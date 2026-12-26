@@ -129,6 +129,30 @@ pub(in crate::havok) fn velocity(
     hsum(add(angular, mul(dv, ld(e, lin))))
 }
 
+// No hay escrituras entre ambas filas. No conservar nada después de aplicar
+// el impulso: la fila siguiente ya puede ver otras velocidades.
+#[inline]
+fn pair_errors(e: &Engine, a: u32, b: u32, row: u32) -> (f32, f32) {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| {
+        cfg!(target_os = "horizon")
+            && std::env::var("NVSW_VELOCIDADES_PAR").is_ok_and(|v| v.trim() == "1")
+    }) {
+        let s1 = fl(e, row + 0xc) - velocity(e, a, b, row, row + 0x10, row + 0x20);
+        let s2 = fl(e, row + 0x3c) - velocity(e, a, b, row + 0x30, row + 0x40, row + 0x50);
+        return (s1, s2);
+    }
+    let dv = sub(ld(e, a + LINEAR), ld(e, b + LINEAR));
+    let wb = ld(e, b + ANGULAR);
+    let wa = ld(e, a + ANGULAR);
+    let error = |base: u32| {
+        let angular = add(mul(wb, ld(e, base + 0x20)), mul(wa, ld(e, base + 0x10)));
+        fl(e, base + 0xc) - hsum(add(angular, mul(dv, ld(e, base))))
+    };
+    (error(row), error(row + 0x30))
+}
+
 /// An angular row's velocity: lane by lane `B's angular * ang_b + A's angular * ang_a`, summed.
 pub(in crate::havok) fn angular_velocity(
     e: &Engine,
@@ -871,8 +895,7 @@ pub(in crate::havok) fn angular_motor<R: Real>(
 /// zero; else the second alone with its own mass (`+0x4c`) when that keeps its sum above zero;
 /// else the first alone with its own mass (`+0x1c`), kept at or above zero.
 pub(in crate::havok) fn contact_pair<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let s1 = fl(e, row + 0xc) - velocity(e, a, b, row, row + 0x10, row + 0x20);
-    let s2 = fl(e, row + 0x3c) - velocity(e, a, b, row + 0x30, row + 0x40, row + 0x50);
+    let (s1, s2) = pair_errors(e, a, b, row);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let shared = x::<R>(fl(e, row + 0x60));
     let first = f(r2 * shared + r1 * x::<R>(fl(e, row + 0x2c)));
@@ -935,8 +958,7 @@ pub(in crate::havok) fn root<R: Real>(e: &mut Engine, value: f32) -> f32 {
 /// shared `+0x60`), kept within the circle of the radius at `+0x64` (the factor to the third
 /// accumulator).
 pub(in crate::havok) fn friction_2d<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let s1 = fl(e, row + 0xc) - velocity(e, a, b, row, row + 0x10, row + 0x20);
-    let s2 = fl(e, row + 0x3c) - velocity(e, a, b, row + 0x30, row + 0x40, row + 0x50);
+    let (s1, s2) = pair_errors(e, a, b, row);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let radius = x::<R>(fl(e, row + 0x64));
     let limit_squared = f(radius * radius);
@@ -987,8 +1009,7 @@ pub(in crate::havok) fn angular_friction_2d<R: Real>(
 /// kept within the sphere of the radius at `+0x84` (one over the root of the sum, times the
 /// radius; the factor to the fourth accumulator); the twist then times `+0x88`.
 pub(in crate::havok) fn friction_3d<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let s1 = fl(e, row + 0xc) - velocity(e, a, b, row, row + 0x10, row + 0x20);
-    let s2 = fl(e, row + 0x3c) - velocity(e, a, b, row + 0x30, row + 0x40, row + 0x50);
+    let (s1, s2) = pair_errors(e, a, b, row);
     let s3 = fl(e, row + 0x7c) - angular_velocity(e, a, b, row + 0x60, row + 0x70);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let mut twist = f(x::<R>(s3) * x::<R>(fl(e, row + 0x6c)));

@@ -74,6 +74,16 @@ No se cambió la imagen. En PC pasaron 396 pruebas de d3d9-wgpu, una omitida.
 Se corrigió el recuento esperado en el test de las 16 combinaciones.
 Falta medir en consola y atribuir los dibujos extra.
 
+## 26/12/2026 · Datos de la pelea grande, b253
+
+Rama `local/codex-datos`, informe `f0dd6cc7b`, base `3fc463cac`.
+[Cinco candidatos](DATOS-PELEA.md) con lectores, escritores y riesgos.
+Se recalcularon 31 090 muestras y 475 cuadros. La familia solver suma
+unos 12,16 ms/cuadro propios. Falta aislar el costo de memoria.
+Sólo informe, sin interruptor nuevo. Antes de cambiar código medir
+`NVSW_INTEGRA_LOCAL`, `NVSW_CUERPOS_FILA` y `NVSW_PRODUCTO_TRI` por separado.
+Riesgo principal al copiar datos, usar velocidades o contactos desactualizados.
+
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 
 **Corrección de la entrada anterior.** En el refugio hubo fallas en las

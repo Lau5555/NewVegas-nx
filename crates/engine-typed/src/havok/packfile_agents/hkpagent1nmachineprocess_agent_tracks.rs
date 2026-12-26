@@ -15,7 +15,27 @@ enum Flow {
     Continue,
     Finished,
 }
+type MatrixBits = [[u32; 4]; 4];
+
+struct LastProduct {
+    a: MatrixBits,
+    b: MatrixBits,
+    result: MatrixBits,
+}
+
+fn matrix_bits(e: &Engine, at: u32) -> MatrixBits {
+    [0, 16, 32, 48].map(|d| e.mem.u32x4(at + d))
+}
+
+fn reuse_product() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(target_os = "horizon")
+        && *ON.get_or_init(|| std::env::var("NVSW_PRODUCTO_TRI").is_ok_and(|v| v.trim() == "1"))
+}
+
 struct One {
+    reuse: bool,
+    last: Option<LastProduct>,
     s: u32,
     provider: u32,
     state: u32,
@@ -99,6 +119,8 @@ pub fn hk_agent1n_machine_process(
         e.mem.set_u8(s + 0x1a, 0);
         e.mem.set_u8(s + 0x19, 0);
         let mut run = One {
+            reuse: reuse_product(),
+            last: None,
             s,
             provider,
             state,
@@ -539,6 +561,50 @@ fn toggle_state(e: &mut Engine, state: u32, saved: u32) {
 }
 
 impl One {
+    // Only create and transformed need this product. The provider can reuse
+    // pointers and change their contents. Compare every bit after its calls.
+    fn product(&mut self, e: &mut Engine, dst: u32, a: u32, b: u32) {
+        const ADDR: u32 = 0x00cb_22f0;
+        if !self.reuse
+            || dst.abs_diff(a) < 64
+            || dst.abs_diff(b) < 64
+            || [dst, a, b].iter().any(|&p| p > u32::MAX - 63)
+            || !e.typed_direct(FAMILY, ADDR)
+        {
+            return typed_call!(
+                FAMILY,
+                ADDR,
+                crate::havok::maths::set_mul_inverse_mul(
+                    e,
+                    Ptr::new(dst),
+                    Ptr::new(a),
+                    Ptr::new(b)
+                )
+            );
+        }
+        // Same direct-call bookkeeping as typed_call!, before reading any input.
+        if cfg!(debug_assertions) && e.typed_noting_direct() {
+            e.typed_note_direct(ADDR, &[dst, a, b]);
+        }
+        e.typed_slice_step(ADDR);
+        let left = matrix_bits(e, a);
+        let right = matrix_bits(e, b);
+        if let Some(last) = &self.last {
+            if left == last.a && right == last.b {
+                for (i, column) in last.result.iter().enumerate() {
+                    e.mem.set_u32x4(dst + 16 * i as u32, *column);
+                }
+                return;
+            }
+        }
+        crate::havok::maths::set_mul_inverse_mul(e, Ptr::new(dst), Ptr::new(a), Ptr::new(b));
+        self.last = Some(LastProduct {
+            a: left,
+            b: right,
+            result: matrix_bits(e, dst),
+        });
+    }
+
     /// The context copy at `s + 0x70`.
     fn ctx(&self) -> u32 {
         self.s + 0x70
@@ -803,16 +869,7 @@ impl One {
         e.mem.set_u32(ctx + 4, result);
         let first = e.mem.u32(e.mem.u32(ctx) + 8);
         let second = e.mem.u32(result + 8);
-        typed_call!(
-            FAMILY,
-            0x00cb_22f0,
-            crate::havok::maths::set_mul_inverse_mul(
-                e,
-                Ptr::new(ctx + 0x20),
-                Ptr::new(first),
-                Ptr::new(second)
-            )
-        );
+        self.product(e, ctx + 0x20, first, second);
     }
 
     /// Handles the entry at the write position by its type.
@@ -903,16 +960,7 @@ impl One {
         let result_shape = e.mem.u32(result);
         let first = e.mem.u32(e.mem.u32(ctx) + 8);
         let second = e.mem.u32(result + 8);
-        typed_call!(
-            FAMILY,
-            0x00cb_22f0,
-            crate::havok::maths::set_mul_inverse_mul(
-                e,
-                Ptr::new(ctx + 0x20),
-                Ptr::new(first),
-                Ptr::new(second)
-            )
-        );
+        self.product(e, ctx + 0x20, first, second);
         e.mem.set_u32(entry + 4, 0xffff_ffff);
         e.mem.set_u32(entry + 8, self.key);
         let collision_input = e.mem.u32(ctx + 0xc);

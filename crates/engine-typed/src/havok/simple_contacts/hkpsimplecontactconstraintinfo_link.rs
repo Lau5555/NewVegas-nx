@@ -143,23 +143,15 @@ fn reciprocal_length(e: &Engine, sum: Vec4, zero: Vec4) -> Vec4 {
 }
 
 fn rotate(e: &Engine, accumulator: u32, v: Vec4) -> Vec4 {
+    rotate_with(v, |offset| load_vec(e, accumulator.wrapping_add(offset)))
+}
+
+fn rotate_with(v: Vec4, load: impl Fn(u32) -> Vec4) -> Vec4 {
     let sum = addps(
-        mulps(
-            shufps(v, v, 0x55),
-            load_vec(e, accumulator.wrapping_add(0x60)),
-        ),
-        mulps(
-            shufps(v, v, 0x00),
-            load_vec(e, accumulator.wrapping_add(0x50)),
-        ),
+        mulps(shufps(v, v, 0x55), load(0x60)),
+        mulps(shufps(v, v, 0x00), load(0x50)),
     );
-    addps(
-        sum,
-        mulps(
-            shufps(v, v, 0xaa),
-            load_vec(e, accumulator.wrapping_add(0x70)),
-        ),
-    )
+    addps(sum, mulps(shufps(v, v, 0xaa), load(0x70)))
 }
 
 fn round_trip(value: f64) -> f64 {
@@ -205,6 +197,35 @@ pub(in crate::havok) fn unpckhps(dest: Vec4, source: Vec4) -> Vec4 {
 pub(in crate::havok) fn xorps(dest: Vec4, source: Vec4) -> Vec4 {
     let (d, s) = (lane_bits(dest), lane_bits(source));
     from_lane_bits(std::array::from_fn(|lane| d[lane] ^ s[lane]))
+}
+
+// Called after the header. Only the contact loop is covered: its writes
+// reach back one row (paired contacts), advance at most 0x40 per point,
+// and touch four bytes at property+4. Reject wrapping and any possible
+// overlap with the five vectors read from each accumulator.
+fn stable_bodies(bodies: [u32; 2], schema: u32, property: u32, stride: u8, count: u32) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !cfg!(target_os = "horizon")
+        || count < 2
+        || schema < 0x30
+        || !*ON.get_or_init(|| std::env::var("NVSW_CUERPOS_FILA").is_ok_and(|v| v.trim() == "1"))
+    {
+        return false;
+    }
+    const END: u64 = 1 << 32;
+    let rows = u64::from(schema);
+    let props = u64::from(property);
+    let rows_end = rows + 0x40 * u64::from(count);
+    let props_end = props + 8 + u64::from(stride) * u64::from(count - 1);
+    rows_end <= END
+        && props_end <= END
+        && bodies.iter().all(|&body| {
+            let start = u64::from(body) + 0x30;
+            let end = u64::from(body) + 0x80;
+            end <= END
+                && (end <= rows - 0x30 || start >= rows_end)
+                && (end <= props + 4 || start >= props_end)
+        })
 }
 
 // Typed from 00d72190
@@ -265,13 +286,21 @@ pub fn hk_simple_contact_constraint_data_build_jacobian(
     // m_impulseApplied -0xc, m_internalSolverData -0x8, m_maxImpulse +0x2, m_flags +0x3,
     // m_internalDataA +0x4.
     let mut property = properties.wrapping_add(0xc);
+    let bodies = [body_a, body_b];
+    let saved = stable_bodies(bodies, schema, property, striding, count).then(|| {
+        bodies.map(|base| [0x30, 0x40, 0x50, 0x60, 0x70].map(|offset| load_vec(e, base + offset)))
+    });
+    let vector = |e: &Engine, side: usize, offset: u32| match &saved {
+        Some(pair) => pair[side][((offset - 0x30) / 16) as usize],
+        None => load_vec(e, bodies[side].wrapping_add(offset)),
+    };
     let mut index: i32 = 0;
     loop {
         let paired = e.mem.u8(property.wrapping_add(3)) & 2;
         let position = load_vec(e, point.wrapping_sub(0x10));
         let normal = load_vec(e, point);
-        let ra = subps(position, load_vec(e, body_a.wrapping_add(0x40)));
-        let rb = subps(position, load_vec(e, body_b.wrapping_add(0x40)));
+        let ra = subps(position, vector(e, 0, 0x40));
+        let rb = subps(position, vector(e, 1, 0x40));
         let n_c9 = shufps(normal, normal, 0xc9);
         let n_d2 = shufps(normal, normal, 0xd2);
         let cross_a = subps(
@@ -282,10 +311,10 @@ pub fn hk_simple_contact_constraint_data_build_jacobian(
             mulps(shufps(rb, rb, 0xd2), n_c9),
             mulps(shufps(rb, rb, 0xc9), n_d2),
         );
-        let angular_a = rotate(e, body_a, cross_a);
-        let angular_b = rotate(e, body_b, cross_b);
-        let masses_b = inverse_masses(e, body_b);
-        let masses_a = inverse_masses(e, body_a);
+        let angular_a = rotate_with(cross_a, |offset| vector(e, 0, offset));
+        let angular_b = rotate_with(cross_b, |offset| vector(e, 1, offset));
+        let masses_b = vector(e, 1, 0x30);
+        let masses_a = vector(e, 0, 0x30);
         store_vec(e, schema.wrapping_add(0x20), angular_b);
         let sum = mass_sum(
             mulps(mulps(angular_b, angular_b), masses_b),
@@ -367,8 +396,8 @@ pub fn hk_simple_contact_constraint_data_build_jacobian(
             let previous_b = load_vec(e, schema.wrapping_sub(0x10));
             let current_mass = fld(e, schema.wrapping_add(0x2c));
             let previous_a = load_vec(e, schema.wrapping_sub(0x20));
-            let masses_a = inverse_masses(e, body_a);
-            let masses_b = inverse_masses(e, body_b);
+            let masses_a = vector(e, 0, 0x30);
+            let masses_b = vector(e, 1, 0x30);
             let normals = mulps(previous, current);
             let terms = addps(
                 mulps(

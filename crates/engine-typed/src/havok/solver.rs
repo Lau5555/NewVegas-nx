@@ -333,6 +333,10 @@ fn iterations<R: Real>(e: &mut Engine, solve: &Solve, schema: u32, accumulators:
     if e.mem.i32(info + 0x114) <= 0 {
         return;
     }
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let cache = cfg!(target_os = "horizon")
+        && *CACHE
+            .get_or_init(|| std::env::var("NVSW_INTEGRA_LOCAL").is_ok_and(|v| v.trim() == "1"));
     let mut iteration = 0i32;
     loop {
         e.mem.set_i32(solve.block, iteration);
@@ -347,7 +351,11 @@ fn iterations<R: Real>(e: &mut Engine, solve: &Solve, schema: u32, accumulators:
             }
         }
         let last = iteration == e.mem.i32(info + 0x114).wrapping_sub(1);
-        integrate(e, solve, last, splat(scale));
+        if cache {
+            integrate::<true>(e, solve, last, splat(scale));
+        } else {
+            integrate::<false>(e, solve, last, splat(scale));
+        }
         iteration += 1;
         if iteration >= e.mem.i32(info + 0x114) {
             return;
@@ -1092,7 +1100,7 @@ pub(in crate::havok) fn angular_to_linear(e: &mut Engine, a: u32, b: u32, row: u
 /// inverse mass times the gravity, or times the acceleration at `01267e30` for types 1 and 2), in
 /// the last the velocities keep the difference and the pseudo velocities are scaled by
 /// `scale` (`solver_info + 0x120` times `solver_info + 0x40`).
-fn integrate(e: &mut Engine, solve: &Solve, last: bool, scale: Vec4) {
+fn integrate<const KEEP: bool>(e: &mut Engine, solve: &Solve, last: bool, scale: Vec4) {
     let info = solve.info;
     let mut element = solve.elements;
     while element != u32::MAX {
@@ -1112,23 +1120,34 @@ fn integrate(e: &mut Engine, solve: &Solve, last: bool, scale: Vec4) {
             ld(e, CONSTANT_ACCELERATION)
         };
         let gravity = mul(splat(factor), acceleration);
-        let dl = sub(linear, ld(e, element + PSEUDO_LINEAR));
-        let da = sub(angular, ld(e, element + PSEUDO_ANGULAR));
+        // [0x40,0x50) and [0x50,0x60) are disjoint. Keep all stores and
+        // reload the rate: info+0x30 may overlap the first store.
+        let read = |e: &Engine, offset, local| {
+            if KEEP {
+                local
+            } else {
+                ld(e, element + offset)
+            }
+        };
+        let pl = ld(e, element + PSEUDO_LINEAR);
+        let dl = sub(linear, pl);
+        let pa = ld(e, element + PSEUDO_ANGULAR);
+        let da = sub(angular, pa);
         let rate = splat(fl(e, info + 0x30));
-        let v = add(ld(e, element + PSEUDO_LINEAR), mul(rate, dl));
+        let v = add(read(e, PSEUDO_LINEAR, pl), mul(rate, dl));
         st(e, element + PSEUDO_LINEAR, v);
         let rate = splat(fl(e, info + 0x30));
-        let pseudo_angular = add(mul(rate, da), ld(e, element + PSEUDO_ANGULAR));
+        let pseudo_angular = add(mul(rate, da), read(e, PSEUDO_ANGULAR, pa));
         st(e, element + PSEUDO_ANGULAR, pseudo_angular);
         let (linear, angular) = if last {
-            let v = mul(scale, ld(e, element + PSEUDO_LINEAR));
+            let v = mul(scale, read(e, PSEUDO_LINEAR, v));
             st(e, element + PSEUDO_LINEAR, v);
-            let v = mul(ld(e, element + PSEUDO_ANGULAR), scale);
+            let v = mul(read(e, PSEUDO_ANGULAR, pseudo_angular), scale);
             st(e, element + PSEUDO_ANGULAR, v);
             (dl, da)
         } else {
             (
-                add(add(ld(e, element + PSEUDO_LINEAR), dl), gravity),
+                add(add(read(e, PSEUDO_LINEAR, v), dl), gravity),
                 add(pseudo_angular, da),
             )
         };

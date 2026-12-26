@@ -272,6 +272,16 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 **Cuidado:** al volver a leerse las claves, `bHavokRefCounts=1` se enciende si está en el `Fallout-switch.ini`. En la b259 una serie terminó con la física trabada (`hkpcpubroadphasejob...:191`) y esa clave estaba activa; la causa no está probada. Medirla sola antes de recomendarla.
 **Fila «Modo prueba»** (menú rápido, pestaña nv-rs, primera fila; sin build todavía): con «si», el arranque siguiente deja sin leer las claves `[nv-rs ...]` y usa los valores de fábrica, como hacía la b261. Se guarda en `modo-prueba.txt`; los `.ini` no cambian. `nvhost.rs` pone `NV_PLAY_AS_TEST=1` y, si nadie los eligió, deja el preset `fixes`, los hilos en paralelo y el hilo de dibujo propio. «SI (por guion)»: ya era prueba por una variable de `entorno.txt`. Para medir, la fila tiene que estar igual en las dos ramas: el registro la dice en `[nvhost] modo prueba:`.
 
+### Cierre de la b261 durante la carga (26/12, una vez): la cola de Havok se llama a sí misma sin fin
+
+- **Qué pasó:** en la segunda pasada del monitor HDR (apagado) el juego se cerró antes de terminar la carga. Informe de Atmosphère `01798306335`, copiado en `~/fnv/medidas/claude-b261-monitor-hdr-1420/`.
+- **Causa directa (vista en el informe):** un hilo del juego llenó su pila de 1 MiB. La dirección que falla está 32 bytes por debajo del límite. `00cf7c10` (vaciar la cola de operaciones pendientes) se llama a sí misma y gasta 288 bytes por vuelta: unas 3.500 vueltas (cuenta estimada; el informe muestra sólo 32 niveles).
+- **Por qué no termina:** la operación 22 llama a `rigid_body_warped` (`00ca8700`). Si el contador del mundo `+0x94` no es 0, en vez de ejecutarse se vuelve a encolar, y la cola se vacía de nuevo.
+- **Sospecha fuerte, sin probar:** dos hilos a la vez. En ese instante otro hilo movía un esqueleto (`hk_to_ni` → `apply_hard_keyframe` → `rigid_body_warped`) y esperaba el candado de esa misma cola. El contador `+0x94` se lee y se escribe sin candado en `rigid_body_warped`/`unlock_world`.
+- **El monitor HDR no aparece en la pila que falló.** Pasó una sola vez; no se sabe cada cuánto.
+- **Arreglo pensado, sin escribir:** en `00cf7c10`, si tras una operación `+0x94` sigue distinto de 0, no volver a entrar: dejar lo pendiente para cuando se suelte el mundo. Falta comprobar que quien lo suelta siempre vacíe la cola y mantener el orden. Agrandar la pila no lo arregla.
+- **Monitor HDR:** encendido, norte 30,67 y 31,53 FPS. Apagado, ninguna pasada completa: sin comparación.
+
 ## Descartado con medidas: no repetir
 
 - **PGO (b257, 25/12):** misma versión con y sin perfil, ABBA, dos pasadas: celdas −0,1 % y +0,7 % a favor de la normal; casa, salón y Wrangler entre −1,2 % y +2,5 % para PGO, todo dentro del ruido. La ruta de peleas se

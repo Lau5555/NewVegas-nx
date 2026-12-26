@@ -1,6 +1,6 @@
 # Informe: imagen rota y ajustes del usuario con la b259 · 25/12/2026
 
-**Estado: retomado el 26/12 a pedido del usuario. Hay un arreglo de prueba apagado, sin probar en consola. La causa no está confirmada. La b259 sigue sin aprobar; para jugar, la b257.**
+**Estado (26/12, b261): la falla necesita la compresión del color (`NVSW_COMPRESION`): aparece en 2 de 2 pasadas con ella y en 0 de 2 sin ella. Falta el mecanismo exacto y probar el arreglo. Empezar por «Para hacer el arreglo», al final.**
 
 ## 1. Imagen rota en el refugio
 
@@ -12,7 +12,7 @@
 
 ### Qué se sabe de la causa
 
-- **Sospecha, sin probar:** la compresión del color (`NVSW_COMPRESION`). Está encendida por defecto desde la b258; el registro de la b257 dice «no» y el de la b259, «sí». El daño son bloques y sólo en la escena.
+- **Sospecha del 25/12 (confirmada el 26/12, ver el final):** la compresión del color (`NVSW_COMPRESION`). Está encendida por defecto desde la b258; el registro de la b257 dice «no» y el de la b259, «sí». El daño son bloques y sólo en la escena.
 - **En contra o sin saber:** las dos pasadas anteriores, también con compresión, terminaron la ruta, pero sin fotos: no se sabe si se vieron bien. Tampoco se sabe si falla con los ajustes actuales del usuario.
 - **Idea del usuario, posible y sin probar: compresión y HDR juntos.** `textura_nativa` (`crates/wgpu-dk/src/objetos.rs`) comprime todos los destinos de color 2D que no son de cómputo, sin mirar el formato; entra también `Rgba16Float`. En los registros de la serie, ese formato aparece en la pasada con los cinco efectos y no en la de ajustes actuales. Los halos alrededor de los bloques hacen pensar que el brillo del HDR agranda el daño, aunque no sea su origen. Si `NVSW_COMPRESION=0` lo arregla, el paso siguiente sería excluir sólo ese formato (build nueva) para conservar el resto de la mejora.
 - **Prueba empezada y cancelada:** sin y con compresión, con fotos. Se detuvo en el arranque de la primera pasada, por pedido del usuario. No hay ninguna foto: **no aporta nada a favor ni en contra**.
@@ -83,3 +83,53 @@ Comprobado en la PC: 17/17 pruebas de `wgpu-dk`; `bridge.c` compila para Switch 
 1. `mira`: ¿hay líneas con inválidas justo antes de un `HDR watch`, con las mismas medidas? Si las hay, la hipótesis gana fuerza; si el aviso sale con las texturas limpias de nacimiento, se descarta.
 2. `1`: el aviso no debería volver. Es intermitente: una serie limpia no lo prueba.
 3. Aparte, `NVSW_COMPRESION=0`, que no necesita build.
+
+## Para hacer el arreglo (prueba del 26/12 con la b261)
+
+### Qué se probó
+
+Misma build, HDR y los otros cuatro efectos encendidos, sin mods. Cinco idas de Lucky 38 al refugio (`coc Vault3b`) por pasada. Sólo cambia `NVSW_COMPRESION`.
+
+| Pasada | Compresión | Lecturas del HDR | Con valores inválidos | Con puntos brillantes sueltos | Fotos rotas |
+|---|---|---:|---:|---:|---|
+| 1 | no | 709 | 0 | 0 | ninguna |
+| 2 | sí | 559 | 454 | 369 | 009, 011, 014, 015 |
+| 3 | sí | 712 | 606 | 414 | 014 (en Lucky 38) |
+| 4 | no | 711 | 0 | 0 | ninguna |
+
+- **Cuándo empieza:** justo después de la primera entrada al refugio, en las dos pasadas con compresión (cuadros 1785 y 1777).
+- **Qué cambia en ese momento:** hay una textura HDR de 1280x720 más (de 4 a 5, unos 7 MB). También pasa sin compresión, y ahí no falla.
+- **Se propaga:** en el primer aviso de la pasada 2 hay 7.510 píxeles inválidos en 1280x720, y también en 640x256, 256x256, 64x64 y 16x16. Después sigue fuera del refugio.
+- **No siempre se ve:** la pasada 3 tuvo inválidos en 606 lecturas y una sola foto rota. Una foto limpia no alcanza para aprobar: hay que mirar el contador.
+- **FPS medios, pasadas 1 a 4 (sin, con, con, sin):** Lucky 38 22,5 / 22,9 / 22,9 / 22,6; refugio quieto 18,1 / 16,9 / 19,1 / 19,5; refugio girando 20,0 / 18,9 / 21,8 / 22,6. Es ruido: en esta ruta no se ve ventaja de la compresión. El +2 a +4 % se midió con la b256, en otra ruta.
+- Las cuatro terminaron sin cierres. Chip: 46,2 °C como máximo.
+
+### Qué está demostrado y qué no
+
+- **Demostrado:** sin compresión la falla no apareció; con compresión apareció siempre, en el mismo punto.
+- **Hipótesis:** la textura nueva recibe memoria con marcas de compresión viejas, y la GPU lee mal los bloques que nadie escribió antes.
+  - `textura_nativa` (`crates/wgpu-dk/src/objetos.rs`) comprime todo destino de color 2D que no sea de cómputo.
+  - `make_memory_from` (`crates/wgpu-dk/native/bridge.c`) reutiliza bloques con sólo mirar tamaño y flags. No sabe si la textura anterior era comprimida, ni limpia nada.
+  - `wgpu` promete que una textura nueva se lee como ceros; `wgpu-dk` no lo cumple.
+- **Otra explicación posible:** `dkp_end_pass` descarta el color con `dkCmdBufDiscardColor`. Si algo lee después esa textura comprimida, el resultado también sería basura. La limpieza inicial no arreglaría ese caso.
+
+### Arreglos posibles, en orden
+
+1. **Limpiar con la GPU cada textura comprimida nueva, una vez, antes de usarla.** Conserva la compresión; el costo es una limpieza por textura creada, no por cuadro. Ya está escrito para las HDR: `NVSW_HDR_LIMPIO=1` (`crates/wgpu-dk/src/hdr_limpio.rs`, commit `f82157796`), apagado y sin probar en consola. Si funciona:
+   - usar la misma condición que pone `DkImageFlags_HwCompression`, no sólo los formatos en coma flotante;
+   - comprobar que limpia todas las capas y todos los niveles;
+   - dejarlo encendido por defecto.
+2. **Si 1 no alcanza, revisar los descartes:** no descartar el color de una textura que se lee después.
+3. **Separar los bloques reutilizados** de texturas comprimidas y sin comprimir en `make_memory_from`. No alcanza solo: una comprimida puede heredar marcas de otra comprimida.
+4. **Último recurso: no comprimir las HDR.** Conserva la compresión en el resto; se pierde una parte de la mejora, sin medir.
+
+Mientras tanto, `NVSW_COMPRESION=0` en `entorno.txt` evita la falla en esta prueba, sin build nueva.
+
+### Cómo comprobarlo (build nueva, con permiso)
+
+1. Misma ruta, compresión siempre encendida: `NVSW_HDR_LIMPIO` en 0, 1, 1, 0.
+2. **Aprobado:** 0 lecturas con inválidos en las pasadas con 1, y que las de 0 sigan fallando. Si las de 0 no fallan, la prueba no sirve.
+3. Repetir 1 con los ajustes del usuario y medir FPS contra `NVSW_COMPRESION=0`.
+4. `NVSW_HDR_LIMPIO=mira` no puede descartar la hipótesis: lee la memoria con la CPU y no ve las marcas de compresión.
+
+**Datos locales:** `~/fnv/medidas/claude-b261-refugio-compresion-1319` (registros y fotos). **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-compresion-261.sh`.

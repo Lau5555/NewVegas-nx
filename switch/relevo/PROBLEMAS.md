@@ -19,7 +19,7 @@ Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no un
 | 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
 
 - **Tiempos de GPU con la b261 (26/12), una pasada por celdas, `NV_B_GPU_TIEMPOS=1`** (medir cuesta: sus FPS no se comparan con otras series). Norte: ~22 ms de GPU por envío, cuadro mediano 32,5 ms. Oeste: ~27 ms y 40,0 ms. En las dos la GPU termina antes que el cuadro: el límite está sobre todo en la CPU. Reparto promedio (24,7 ms, 5.628 envíos): escena principal 1280x720 20,5; pasadas de 256x256 2,4; cómputo 1,0; copia final 0,3; 640x256 0,2. Dentro de la escena los que más cuestan son `fs87a1af23` (4,5 ms, 31 dibujos), `fs5160981d` (3,8; 20), `fs8d2b688b` (3,6; 10) y `fs2d363dc0` (3,5; 4). Falta saber a qué material corresponde cada uno.
-- **Imagen rota del refugio:** retomada el 26/12. `NVSW_HDR_LIMPIO` (apagado) escrito, sin probar en consola; espera la próxima build. Ver `INFORME-B259-IMAGEN-ROTA.md`.
+- **Imagen rota del refugio:** retomada el 26/12. Con la b261 falla 2 de 2 pasadas con `NVSW_COMPRESION` y 0 de 2 sin ella. Arreglo candidato que conserva la compresión: `NVSW_HDR_LIMPIO=1`, escrito, sin probar; espera la próxima build. Ver `INFORME-B259-IMAGEN-ROTA.md`.
 - **Sin medir:** cuánto pesa The Living Desert (unos 1.167 personajes y criaturas más). Para comparar FPS con medidas viejas, apagarlo, con el OK del usuario y una partida que no se haya guardado con él.
 - **Se puede avanzar sin consola** en 1 y en el diseño de 2: ver «Por dónde empezar sin consola». Antes, leer «Descartado con medidas».
 
@@ -383,7 +383,7 @@ Falta saber si `fn_00948310` rechaza la pulsación y dispara después por el bot
 - **Sonido con 4 búferes:** el margen real tras devolver uno es de 64 ms, no 85. Probar 6 y 4 por separado. No vaciar las dos listas de mensajes en el mismo cuadro: cambia el orden.
 - **Foto al final:** si el dibujo no responde, la espera no tiene plazo. Probar sólo en ranuras descartables.
 
-## Imagen rota en el refugio con la b259 (25/12): sin causa confirmada
+## Imagen rota en el refugio con la b259 (25/12): necesita la compresión del color (26/12, b261)
 
 - **Qué se vio:** en `coc Vault3b`, tercera pasada de una serie de medición, la escena salió tapada por bloques blancos y de colores; el HUD se veía bien. En la captura siguiente, 13 s después, la imagen era normal. El usuario cerró el juego a mano. El juego seguía a 22 y 15 FPS, y en `log.txt` no hay error ni aviso de cuadros detenidos.
 - **Con qué:** HDR, profundidad de campo, desenfoque radial y agua completos (puestos con `NVSW_INI`), compresión del color encendida. La pasada 2, con lo mismo, terminó la ruta; no hay fotos de esa pasada, así que no se sabe si se vio bien.

@@ -4,6 +4,21 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Humanos, criaturas e IA
+
+El usuario observa más costo con humanos. La ruta existente mezcla bandidos
+y necrófagos (4+4 u 8+8) y prueba aparte seis hormigas. Cambian cantidad,
+posición y ataques. En el hilo 32 de b253, `sequence_3` incluye el paso de
+Havok (55,56 %), movimiento (3,81 %) y detección (~2,2 %). El nombre del
+hilo no mide por sí mismo decisiones de IA. El 31 también procesa combate.
+
+Para separar causas, comparar ocho criaturas cuerpo a cuerpo, ocho humanos
+cuerpo a cuerpo y ocho humanos armados a distancia en la misma zona,
+contra el jugador, con igual cámara, distancia y duración. Medir desde
+antes de entrar en combate hasta la primera muerte y separar las bajas.
+Comparar tiempo por cuadro en decisiones y rutas, animación, Havok,
+impactos y GPU. Falta la comparación controlada. Sin consola.
+
 ## 26/12/2026 · [Peleas grandes, 20 pasadas](PELEAS-CODEX.md)
 
 En las cinco pasadas de b261 con CSV, los segundos 6–14 de tiros

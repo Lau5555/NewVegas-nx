@@ -20,6 +20,9 @@ porque el trabajo de lectura se desplazó antes de la marca 5a.
 Pasaron las 12 pruebas del módulo exe con NV_EXE local, incluida la
 comparación de bytes e importaciones y los errores de rechazo. La prueba
 opcional de GOG no tuvo un segundo archivo. engine-core, 1291 aprobadas.
+En la suite completa fallan dos pruebas de typed/mod.rs, ya presentes en la
+base (detalle en la entrada siguiente).
+Sin compilar host ni probar el arranque en consola.
 
 ## 26/12/2026 · Esperas en eventos y semáforos
 
@@ -44,9 +47,7 @@ Las dos pruebas esperan que registrar otra función quite el bit de
 toda la familia. En typed/mod.rs, replaced (bloque 32) mantiene
 el bit en modo on y desvía sólo la dirección reemplazada. Los valores
 observados conservan precisamente los bits 40 y 3 respectivamente.
-Pendiente verificar la base por separado, sin modificar esa política.
-Sin compilar host ni probar el arranque en consola.
-
+Verificado después: en la base `3fc463cac` fallan igual, no las causan estas ramas.
 Falta verificar el archivo de tirones y el costo en Switch.
 
 ## 26/12/2026 · Dibujos de b262 por tipo

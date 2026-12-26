@@ -84,6 +84,116 @@ Sólo informe, sin interruptor nuevo. Antes de cambiar código medir
 `NVSW_INTEGRA_LOCAL`, `NVSW_CUERPOS_FILA` y `NVSW_PRODUCTO_TRI` por separado.
 Riesgo principal al copiar datos, usar velocidades o contactos desactualizados.
 
+## 26/12/2026 · Mojave Conservation Initiative (MCI)
+
+[Phase](https://github.com/phase-1ne/mojave-ci/tree/6bc608f9394299bc875b24db678843c01c510db9)
+continúa nv-rs. Comparados 174 commits desde la revisión b4d2d8fff hasta
+6bc608f93 en una copia temporal. Port de referencia d2f48a230. Sólo lectura
+y documentación. Sin integrar, compilar ni medir en consola.
+
+- **Primero, esperas.** d0d0f3229 registra eventos y semáforos del
+  principal en el diagnóstico de tirones. Contrastar con la espera de IA
+  y la de presentación por cuadro. Medir con hilos reales y distinguir
+  espera de trabajo propio. 13a7a021b separa estadísticas de entrada ya
+  presentes en nuestro frame_log.rs. No supone una reducción de latencia.
+- **Pruebas.** b75a2611e y f08ca3db4 graban entradas, reloj y respuestas
+  de consultas GPU. En PC sirven de modelo para encontrar la primera
+  divergencia con hilos por turnos. En Switch conservar las rutas y medir
+  FPS con hilos reales. Comparar antes del primer impacto y luego usar
+  varias pasadas. No asumir que repetir controles reproduce toda la pelea.
+- **Havok.** 97cd897a7 y e9e1a8557 corrigen redondeos en rayos al borde
+  de una división MOPP y de cajas cuantizadas. El port conserva las
+  expresiones anteriores. Probar rayos en el límite y a ambos lados,
+  candidatos y orden de impactos, respetando x87 y la lectura vectorial
+  local. Es corrección de colisiones. No hay cambio en solver.rs,
+  agents.rs, packfile_agents ni shared_step.rs en el intervalo.
+- **Independencia del EXE.** host/src/lib.rs:121,145 aún llama a
+  Engine::with_exe (engine-core/src/engine.rs:651–655). La migración de
+  objetos a memoria nativa de typed/moved.rs ya existe en el port.
+  La separación de módulos y sus pruebas sirve de referencia.
+- **Evitar una sustitución completa.** MCI prioriza el juego base,
+  modifica la integración de extensores y retira arreglos (4af2d5c12).
+  Conservar deko3d, soporte de mods y NV_SCRIPTS_AFTER_AI_TASKS.
+  Usar como referencia según las reglas del proyecto.
+
+## 26/12/2026 · Dependencia del EXE y orden del arranque
+
+Lectura de la rama de integración hasta `d2f48a230`. El camino revisado
+de carga en host y engine-core sigue igual que en b262. Proyecto separado
+NVRS-Native en `08dbf66`. No se modificó ninguno de los dos motores.
+
+**Qué usa.** `nvswitch/src/bin/nvhost.rs:2238` entra por
+`host/src/lib.rs:251`. Las funciones traducidas corren en Rust.
+`engine-core/src/exe.rs:23,222,251` comprueba la versión y mapea
+`.rdata`, `.data`, `.tls` y `CONST` (2.694.604 bytes de tamaño virtual
+total). Incluyen cadenas, constantes, tablas de métodos, globales y
+estado inicial de hilo. `engine.rs:685,746` usa además las importaciones
+para conectar direcciones con funciones de plataforma y fija el directorio.
+La comprobación del perfil GOG incluye la sección de código, que no se ejecuta.
+
+**Por qué no basta con Engine::new.** `static_init.rs:34,578` recorre
+dos listas en la memoria del juego. La tabla Rust describe qué hacer
+con muchas entradas, pero no sustituye su orden ni todos sus datos.
+El arranque b262 informa 50.324 funciones traducidas y 17.736 inicializadores
+(16.936 por tabla, 798 por dirección, 2 por plataforma, ninguno omitido).
+Es una cuenta del arranque, no una prueba de independencia del archivo.
+
+**Cambio útil en el port.** En Horizon hay tres lecturas completas en
+`verify`, `map_data_sections` y `Engine::with_exe`. Cada análisis de
+secciones también copia los bytes a vectores (`exe.rs:104–116`).
+En 12 registros de las tres series del refugio b262 el intervalo 5b–5d
+dio 1,4–1,7 s, mediana 1,5 s. Incluye mapear y registrar, excluye la
+primera verificación. No es el ahorro esperado. Probar una sola lectura,
+validar una vez y conservar únicamente las cuatro secciones necesarias
+y la lista de importaciones hasta instalar ambas. Liberar el archivo antes
+de crear el motor para limitar el pico de RAM. Conservar los errores de
+versión, los perfiles admitidos, directorio y orden. Comparar arranque en
+frío, RAM máxima, importaciones e inicializadores. Otra simplificación
+es compartir el recorrido de inicializadores con un aviso de progreso
+para Switch en lugar de duplicarlo en `host/src/lib.rs:940`.
+
+**Independencia real.** Separar el lector de archivo del consumidor de
+datos. Inventariar por subsistema las lecturas previas a la primera escritura,
+incluidas las de memoria directa, con trazas de arranque, carga, juego,
+mods y guardado en pruebas aisladas. Las trazas dan cobertura parcial.
+Migrar por familias a estructuras y tablas propias, comprobar cada familia
+contra el arranque de referencia y detectar accesos residuales. No cambiar
+direcciones globalmente ni distribuir secciones, volcados o tablas del juego.
+Una caché generada desde el EXE seguiría dependiendo del original.
+
+**Proyecto separado.** NVRS-Native 004 lee estáticos de dos celdas desde
+ESM/BSA y dibuja tres vistas en PC sin EXE. Siguen materiales y texturas
+(005) y cámara (006). Aún faltan simulación, actores, guiones, guardado y
+compatibilidad con mods. Para FPS del port actual importa agrupar datos
+de uso frecuente y reducir trabajo por cuadro. Reordenar archivos o
+ahorrar lecturas del arranque por sí solo no acelera una pelea.
+
+## 26/12/2026 · Humanos, criaturas e IA
+
+El usuario observa más costo con humanos. La ruta existente mezcla bandidos
+y necrófagos (4+4 u 8+8) y prueba aparte seis hormigas. Cambian cantidad,
+posición y ataques. En el hilo 32 de b253, `sequence_3` incluye el paso de
+Havok (55,56 %), movimiento (3,81 %) y detección (~2,2 %). El nombre del
+hilo no mide por sí mismo decisiones de IA. El 31 también procesa combate.
+
+Para separar causas, comparar ocho criaturas cuerpo a cuerpo, ocho humanos
+cuerpo a cuerpo y ocho humanos armados a distancia en la misma zona,
+contra el jugador, con igual cámara, distancia y duración. Medir desde
+antes de entrar en combate hasta la primera muerte y separar las bajas.
+Comparar tiempo por cuadro en decisiones y rutas, animación, Havok,
+impactos y GPU. Falta la comparación controlada. Sin consola.
+
+## 26/12/2026 · [Peleas grandes, 20 pasadas](PELEAS-CODEX.md)
+
+En las cinco pasadas de b261 con CSV, los segundos 6–14 de tiros
+tardaron más que los últimos seis. Medianas de 100 y 77 ms por cuadro.
+Los pares aumentan en las muestras finales. Falta medir el costo por tipo.
+El perfil b253 mezcla oleadas. En el hilo 32 el tipo 4 de los agentes de
+triángulos dedica 7,16 % a una llamada incluidos sus cálculos. El ELF b262
+conserva una reserva dinámica para cuatro filas de geometría. Prioridad
+a perfilar la pelea de 16 en b262 y probar arreglos fijos. Sólo análisis
+local, sin cambios al motor ni consola.
+
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 
 **Corrección de la entrada anterior.** En el refugio hubo fallas en las

@@ -155,7 +155,7 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 
 - **El descarte del color era una sospecha falsa.** `dkp_end_pass` sólo descarta con `StoreOp::Discard`, y ningún crate del motor lo pide.
 - **Causa: todavía sin saber.** Leyendo deko3d quedan estas candidatas, todas sin probar:
-  1. ~~Barrera corta~~ al leer un destino comprimido: `DkBarrier_Primitives` en vez de `Full`. **Probada: no es** (abajo).
+  1. ~~Barrera corta~~ al leer un destino comprimido: `DkBarrier_Primitives` en vez de `Full`. **La barrera pedida ya era `Full`**; falta ver si se omite alguna (abajo).
   2. **Bloque reutilizado:** la misma memoria pasa de un tipo de compresión a otro (32 a 64 bits) y se le cambia el mapa sin más.
   3. **Copias entre imágenes comprimidas**, con el copiador o el motor 2D.
 - **Opción nueva, necesita la próxima build:** `NVSW_COMPRESION=sin-hdr` no comprime los destinos en coma flotante y conserva la compresión en los demás. Sin valor, todo queda como antes. Es un rodeo, no la causa: la escena HDR pierde la compresión, así que puede perder parte del +2 a +4 %.
@@ -173,7 +173,8 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 | 4 | normal | 561 | 455 | 1781 |
 
 - Falla 4 de 4, igual con las dos. FPS dentro del ruido. Sin cierres.
-- Descarta que la barrera pedida sea floja. No descarta que falte pedir alguna: `full` sólo refuerza las que ya se piden.
+- **La prueba no cambiaba nada (lo vio Codex; comprobado):** con `NVSW_BARRERA_LIGERA=0` toda barrera pedida incluye la L2 y `bridge.c` ya elige `Full`. Registros: 0 ligeras de unas 55.000 a 59.000 en las cuatro pasadas. Valen como cuatro repeticiones de la falla.
+- **Prueba que sí sirve, sin build:** `NV_B_BARRERAS=todas` pone una barrera entre cada comando de las listas (no entre dibujos de una misma pasada). Orden: sin ajuste, todas, todas, sin ajuste; comprobar que suba la cantidad de barreras.
 - **Datos:** `~/fnv/medidas/claude-b262-refugio-barrera-1611`. **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-barrera-262.sh`.
 
 ### La memoria reciclada tampoco parece ser (registros de la serie de la limpieza)
@@ -181,4 +182,4 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 - En las pasadas 2 y 3, la textura 1280x720 `Rgba16Float` creada al entrar al refugio vino en un **bloque nuevo y en cero**, y se limpió. La falla sale justo después (cuadros 1781 y 1809).
 - Eso descarta la reserva de bloques de `bridge.c` para esa textura. No descarta marcas de compresión viejas del lado del sistema o de la GPU.
 - Al fallar hay **dos texturas 1280x720 con la misma cantidad exacta** de píxeles inválidos (7349 y 7349; 6787 y 6787): una parece copia de la otra. Las más chicas también salen mal, probablemente heredado.
-- **Primera sospechosa ahora, sin probar:** la copia entre imágenes comprimidas (candidata 3). Falta ver qué camino usa esa copia y escribir una opción apagada que la haga de otra forma.
+- **Corrección (Codex, comprobado):** los pares no prueban una copia directa. `StretchRect` de color de una muestra dibuja un triángulo, y las dos texturas figuran como destinos de dibujo; en las pasadas 1 y 2 de la serie de barreras hay una sola (36024 y 36199). `copy_for_sampling` sí copia directo, pero su destino no va comprimido. Antes de cambiar el copiador, registrar ID de origen y destino, orden y compresión de copias y dibujos HDR. Detalle: `codex.md` de `local/codex-cierre-cola` (`201b9b2eb`).

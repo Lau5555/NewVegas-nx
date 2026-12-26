@@ -271,6 +271,7 @@ Lo trajo `0db88af1a`. Corregido en el código, sin build todavía: `nvhost.rs` y
 Falta, en la próxima build: que el registro no diga `runs as a test`, que la página siga en el menú y qué cambia en FPS e imagen.
 **Cuidado:** al volver a leerse las claves, `bHavokRefCounts=1` se enciende si está en el `Fallout-switch.ini`. En la b259 una serie terminó con la física trabada (`hkpcpubroadphasejob...:191`) y esa clave estaba activa; la causa no está probada. Medirla sola antes de recomendarla.
 **Fila «Modo prueba»** (menú rápido, pestaña nv-rs, primera fila; sin build todavía): con «si», el arranque siguiente deja sin leer las claves `[nv-rs ...]` y usa los valores de fábrica, como hacía la b261. Se guarda en `modo-prueba.txt`; los `.ini` no cambian. `nvhost.rs` pone `NV_PLAY_AS_TEST=1` y, si nadie los eligió, deja el preset `fixes`, los hilos en paralelo y el hilo de dibujo propio. «SI (por guion)»: ya era prueba por una variable de `entorno.txt`. Para medir, la fila tiene que estar igual en las dos ramas: el registro la dice en `[nvhost] modo prueba:`.
+- **Comprobado con la b262 (26/12):** las claves se leen otra vez (4 de 4 pasadas y arranque normal). La fila «Modo prueba» se activa y se desactiva desde el panel y vale al reiniciar, en los dos sentidos.
 
 ### Cierre de la b261 durante la carga (26/12, una vez): la cola de Havok se llama a sí misma sin fin
 
@@ -401,7 +402,7 @@ Falta saber si `fn_00948310` rechaza la pulsación y dispara después por el bot
 - **Con qué:** HDR, profundidad de campo, desenfoque radial y agua completos (puestos con `NVSW_INI`), compresión del color encendida. La pasada 2, con lo mismo, terminó la ruta; no hay fotos de esa pasada, así que no se sabe si se vio bien.
 - **Primera sospechosa, sin probar:** la compresión del color (`NVSW_COMPRESION`), encendida por defecto desde la b258: el daño son bloques y sólo en la escena. La b257 no la trae encendida.
 - **Cómo comprobarlo sin build nueva:** `ruta-interiores.txt` (o sólo `Vault3b`) con fotos, varias veces con `NVSW_COMPRESION=0` y sin ella. Es intermitente: una pasada limpia no prueba nada. Frena la aprobación de la b259.
-- **Retomado el 26/12** (la prueba del 25 se canceló antes de la primera foto). Segunda sospechosa: texturas HDR nuevas con basura; interruptor `NVSW_HDR_LIMPIO` (`mira` anota, `1` limpia). Informe: `INFORME-B259-IMAGEN-ROTA.md`.
+- **Retomado el 26/12** (la prueba del 25 se canceló antes de la primera foto). Segunda sospechosa: texturas HDR nuevas con basura; interruptor `NVSW_HDR_LIMPIO` (`mira` anota, `1` limpia). **Probado con la b262: no la arregla** (falla en 4 de 4 con compresión, con y sin limpieza). Informe: `INFORME-B259-IMAGEN-ROTA.md`.
 
 ## Ajustes del usuario contra los anteriores (b259, 25/12)
 

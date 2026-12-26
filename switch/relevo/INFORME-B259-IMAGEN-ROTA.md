@@ -1,6 +1,6 @@
 # Informe: imagen rota y ajustes del usuario con la b259 · 25/12/2026
 
-**Estado (26/12, b261): la falla necesita la compresión del color (`NVSW_COMPRESION`): aparece en 2 de 2 pasadas con ella y en 0 de 2 sin ella. Falta el mecanismo exacto y probar el arreglo. Empezar por «Para hacer el arreglo», al final.**
+**Estado (26/12, b261): la falla necesita la compresión del color (`NVSW_COMPRESION`): aparece en 2 de 2 pasadas con ella y en 0 de 2 sin ella. Con la b262 falló en 4 de 4 con compresión, y `NVSW_HDR_LIMPIO=1` NO la arregla. Falta el mecanismo exacto. Empezar por «Resultado con la b262», al final.**
 
 ## 1. Imagen rota en el refugio
 
@@ -93,7 +93,7 @@ Misma build, HDR y los otros cuatro efectos encendidos, sin mods. Cinco idas de 
 | Pasada | Compresión | Lecturas del HDR | Con valores inválidos | Con puntos brillantes sueltos | Fotos rotas |
 |---|---|---:|---:|---:|---|
 | 1 | no | 709 | 0 | 0 | ninguna |
-| 2 | sí | 559 | 454 | 369 | 009, 011, 014, 015 |
+| 2 | sí | 559 | 454 | 369 | 014, 015 (009 y 011 son fuego de un ataque) |
 | 3 | sí | 712 | 606 | 414 | 014 (en Lucky 38) |
 | 4 | no | 711 | 0 | 0 | ninguna |
 
@@ -130,3 +130,24 @@ Mientras tanto, `NVSW_COMPRESION=0` en `entorno.txt` evita la falla en esta prue
 4. `NVSW_HDR_LIMPIO=mira` no puede descartar la hipótesis: lee la memoria con la CPU y no ve las marcas de compresión.
 
 **Datos locales:** `~/fnv/medidas/claude-b261-refugio-compresion-1319` (registros y fotos). **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-compresion-261.sh`.
+
+## Resultado con la b262 (26/12): la limpieza no la arregla
+
+Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_HDR_LIMPIO`.
+
+| Pasada | Limpieza | Lecturas del HDR | Con valores inválidos | Con puntos brillantes sueltos | Primer cuadro malo | Fotos rotas |
+|---|---|---:|---:|---:|---:|---|
+| 1 | no | 711 | 606 | 66 | 1777 | ninguna |
+| 2 | sí | 710 | 605 | 64 | 1781 | 008 |
+| 3 | sí | 553 | 448 | 61 | 1809 | 008 |
+| 4 | no | 560 | 454 | 61 | 1785 | ninguna |
+
+- **La prueba vale:** las dos pasadas sin limpieza fallaron. Con limpieza también, en el mismo momento (primera entrada al refugio) y con la misma cantidad de píxeles (6.761 a 7.349 en 1280x720).
+- **La limpieza corrió:** 65 texturas limpiadas en cada pasada con `1`.
+- **Descartado como arreglo:** limpiar una vez cada textura nueva. El contenido inicial no parece ser la causa; se puede ensuciar después.
+- **Sigue en pie:** hace falta la compresión (0 inválidos en las dos pasadas sin ella, b261).
+- **Próxima sospechosa, sin probar:** el punto 2 de los arreglos, `dkCmdBufDiscardColor` en `dkp_end_pass` sobre una textura que después se lee.
+- **Las fotos no alcanzan:** `fotos-rotas.py` cuenta blanco puro y confunde el fuego de un ataque con la falla. Manda el contador `HDR watch` de `log.txt`.
+- **FPS:** diferencias dentro del ruido. Las cuatro terminaron sin cierres.
+
+**Datos locales:** `~/fnv/medidas/claude-b262-refugio-limpio-1529`. **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-limpio-262.sh`.

@@ -254,4 +254,4 @@ Datos: `medidas/claude-b263-refugio-sinhdr-1841`, `-1913` y `-fps-1920`. La `-19
 
 Fue en la pasada 4, con compresión normal. Puntero nulo en `havok::casts::phantom_cast_ray`, llamado desde `ragdoll_cast_ray` y `bhk_ragdoll_penetration_util_update` en el hilo principal: la zona de detección ya no tenía mundo físico y el código lo lee igual. Que venga de un cambio de celda es una sospecha. Las opciones nuevas de física estaban apagadas. Ocurrió 1 vez en 9 pasadas de la b263.
 
-Arreglo propuesto, sin escribir: en `crates/engine-typed/src/havok/casts.rs`, no pedir el filtro si el mundo es nulo. Sólo compila en el CI.
+Arreglo escrito el 26/12 en `crates/engine-typed/src/havok/casts.rs`: si el mundo es nulo, no se pide el filtro. La primera vuelta recorre la misma lista sin leer el mundo y no falló, por eso alcanza con esa lectura. **Sin compilar ni probar:** compila en el CI, que no corre las pruebas de física que cubren esta función.

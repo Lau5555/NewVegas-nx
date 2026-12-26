@@ -128,8 +128,14 @@ pub fn phantom_cast_ray(e: &mut Engine, this: Ptr, input: Ptr, collector: u32) {
     let filter_info = e.mem.u32(ray.wrapping_add(0x24));
     let mut filter_pointer = 0;
     if e.mem.u8(ray.wrapping_add(0x20)) != 0 {
+        // Un phantom ya sacado del mundo tiene +8 en cero: el juego leía 0x7c y se cerraba (b263,
+        // `ragdoll_cast_ray`). Sin mundo no hay filtro, igual que con un mundo sin filtro.
         let world = e.mem.u32(me.wrapping_add(8));
-        let filter = e.mem.u32(world.wrapping_add(0x7c));
+        let filter = if world == 0 {
+            0
+        } else {
+            e.mem.u32(world.wrapping_add(0x7c))
+        };
         if filter != 0 {
             filter_pointer = filter.wrapping_add(0x10);
         }

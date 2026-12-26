@@ -232,6 +232,29 @@ La división sale del nombre de cada función: es aproximada.
 - **Conclusión:** no hay una función cara para arreglar; el costo es la cantidad de choques. Orden: `NVSW_FISICA_CUENTA=1` (pares que no mueven nada, cadáveres despiertos),
   después `NVSW_CAJA_TERRENO=1`. Según la cuenta, saltar los pares inertes, viendo antes quién escucha esos contactos.
 
+### Medido en la b261 (26/12): no hay pares inertes
+
+Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:
+
+| Tramo | Cuerpos despiertos | Animados | Pares | Inertes | Cadáver contra algo fijo |
+|---|---|---|---|---|---|
+| Tiros (20 s) | 502 y 530 | 334 y 380 | 376 y 408 | 0 | 81 y 88 |
+| Tras la 3.ª granada (4 s, 2 muestras) | 570 y 610 | 138 y 304 | 841 y 718 | 0 | 528 y 303 |
+| Giro (15 s) | 260 y 365 | 124 y 194 | 287 y 364 | 0 | 77 y 125 |
+| Todos muertos (30 s) | 68 y 44 | 21 y 21 | 41 y 67 | 0 | 32 y 40 |
+
+- El contador sí reconoce animados y fijos (otros campos los cuentan): esos pares no están en la lista. **Descartado saltarlos.**
+- Los cadáveres contra algo fijo son cerca de un quinto de los pares con tiros y entre 42 y 63 % tras la tercera granada. Hace razonable probar
+  `NVSW_CAJA_TERRENO=1`; el ahorro no está medido.
+- Con todos muertos quedan cuerpos despiertos los 30 s, casi sin bajar, pero con pocos pares.
+- Los FPS de estas pasadas (10,2 y 10,8 con tiros) no se comparan con los de otras builds: ver el error siguiente.
+
+### Error de la b260 y la b261: se ignoran las claves `[nv-rs ...]` del `Fallout.ini`
+
+`nvhost.rs` pone siempre `NV_MODS_MENU=1`, y `play_run_taken_as_test` (`crates/host/src/fixes.rs`) toma la variable de un arreglo como señal de prueba.
+El registro de la b261 dice `runs as a test because of NV_MODS_MENU`; en la b260 se deduce del código. Ponerla en 0 en `entorno.txt` no alcanza: basta con que exista.
+Lo trajo `0db88af1a`. Falta corregirlo y ver qué cambia en FPS e imagen.
+
 ## Descartado con medidas: no repetir
 
 - **PGO (b257, 25/12):** misma versión con y sin perfil, ABBA, dos pasadas: celdas −0,1 % y +0,7 % a favor de la normal; casa, salón y Wrangler entre −1,2 % y +2,5 % para PGO, todo dentro del ruido. La ruta de peleas se

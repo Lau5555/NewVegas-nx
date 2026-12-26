@@ -265,7 +265,9 @@ impl Host {
         // version is checked first, so a wrong FalloutNV.exe is said as such (status 1, a report
         // asked) and not as the expected stop (review of #631, round 5).
         #[cfg(not(windows))]
-        stop_off_windows(&exe, &engine::exe::verify)?;
+        let image = engine::exe::prepare(&exe)?;
+        #[cfg(not(windows))]
+        not_provided_here()?;
         start_mark("[start] 2 el exe es el de 1.4.0.525");
         // Linux and macOS: the game's code page, chosen before anything turns a name or a text
         // (the exe's own path, the save guard, the mod files, the INIs the extenders read, the
@@ -281,7 +283,9 @@ impl Host {
         start_mark("[start] 4 save_out::prepare");
         save_out::prepare(data);
         start_mark("[start] 5 Engine::with_exe");
-        let mut engine = Box::new(Engine::with_exe(&exe)?);
+        #[cfg(windows)]
+        let image = engine::exe::prepare(&exe)?;
+        let mut engine = Box::new(Engine::with_prepared_exe(image)?);
         start_mark("[start] 6 engine listo");
         // Mods' own files (JIP's INI and file commands) kept beside the saves, never
         // in the game's folder (`mod_files`).

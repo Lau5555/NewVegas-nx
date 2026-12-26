@@ -111,12 +111,12 @@ Misma build, HDR y los otros cuatro efectos encendidos, sin mods. Cinco idas de 
   - `textura_nativa` (`crates/wgpu-dk/src/objetos.rs`) comprime todo destino de color 2D que no sea de cómputo.
   - `make_memory_from` (`crates/wgpu-dk/native/bridge.c`) reutiliza bloques con sólo mirar tamaño y flags. No sabe si la textura anterior era comprimida, ni limpia nada.
   - `wgpu` promete que una textura nueva se lee como ceros; `wgpu-dk` no lo cumple.
-- **Otra explicación posible:** `dkp_end_pass` descarta el color con `dkCmdBufDiscardColor`. Si algo lee después esa textura comprimida, el resultado también sería basura. La limpieza inicial no arreglaría ese caso.
+- **Otra explicación posible (falsa, ver «Repaso del código» al final):** `dkp_end_pass` descarta el color con `dkCmdBufDiscardColor`. Si algo lee después esa textura comprimida, el resultado también sería basura. La limpieza inicial no arreglaría ese caso.
 
 ### Arreglos posibles, en orden
 
 1. **Limpiar con la GPU cada textura comprimida nueva, una vez, antes de usarla.** Conserva la compresión; el costo es una limpieza por textura creada, no por cuadro. Ya está escrito para todas las comprimidas y las HDR, en todos sus niveles y capas: `NVSW_HDR_LIMPIO=1` (`crates/wgpu-dk/src/hdr_limpio.rs`, commit `f82157796` y el siguiente que lo extiende), apagado y sin probar en consola. La condición es la misma que pone la compresión (`comprimible`, en `objetos.rs`). Si funciona, dejarlo encendido por defecto.
-2. **Si 1 no alcanza, revisar los descartes:** no descartar el color de una textura que se lee después.
+2. ~~Revisar los descartes~~: no aplica, el motor nunca pide descartar el color (ver el final).
 3. **Separar los bloques reutilizados** de texturas comprimidas y sin comprimir en `make_memory_from`. No alcanza solo: una comprimida puede heredar marcas de otra comprimida.
 4. **Último recurso: no comprimir las HDR.** Conserva la compresión en el resto; se pierde una parte de la mejora, sin medir.
 
@@ -146,8 +146,19 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 - **La limpieza corrió:** 65 texturas limpiadas en cada pasada con `1`.
 - **Descartado como arreglo:** limpiar una vez cada textura nueva. El contenido inicial no parece ser la causa; se puede ensuciar después.
 - **Sigue en pie:** hace falta la compresión (0 inválidos en las dos pasadas sin ella, b261).
-- **Próxima sospechosa, sin probar:** el punto 2 de los arreglos, `dkCmdBufDiscardColor` en `dkp_end_pass` sobre una textura que después se lee.
 - **Las fotos no alcanzan:** `fotos-rotas.py` cuenta blanco puro y confunde el fuego de un ataque con la falla. Manda el contador `HDR watch` de `log.txt`.
 - **FPS:** diferencias dentro del ruido. Las cuatro terminaron sin cierres.
 
 **Datos locales:** `~/fnv/medidas/claude-b262-refugio-limpio-1529`. **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-limpio-262.sh`.
+
+## Repaso del código (26/12): el descarte no es, y qué probar
+
+- **El descarte del color era una sospecha falsa.** `dkp_end_pass` sólo descarta con `StoreOp::Discard`, y ningún crate del motor lo pide.
+- **Causa: todavía sin saber.** Leyendo deko3d quedan estas candidatas, todas sin probar:
+  1. **Barrera corta** al leer un destino comprimido: `DkBarrier_Primitives` en vez de `Full`.
+  2. **Bloque reutilizado:** la misma memoria pasa de un tipo de compresión a otro (32 a 64 bits) y se le cambia el mapa sin más.
+  3. **Copias entre imágenes comprimidas**, con el copiador o el motor 2D.
+- **Opción nueva, sin build:** `NVSW_COMPRESION=sin-hdr` no comprime los destinos en coma flotante y conserva la compresión en los demás. Sin valor, todo queda como antes. Es un rodeo, no la causa: la escena HDR pierde la compresión, así que puede perder parte del +2 a +4 %.
+- **Orden de prueba, mismo refugio y contador HDR:**
+  1. `DKP_BARRIER=full` con la b262, sin build nueva. Si da 0 inválidos, es una barrera y el arreglo conserva la compresión entera.
+  2. Con la build siguiente, `NVSW_COMPRESION=sin-hdr`: inválidos y FPS contra `NVSW_COMPRESION` en `1` y en `0`.

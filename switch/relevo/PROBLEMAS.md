@@ -240,6 +240,10 @@ La división sale del nombre de cada función: es aproximada.
 - **Conclusión:** no hay una función cara para arreglar; el costo es la cantidad de choques. Orden: `NVSW_FISICA_CUENTA=1` (pares que no mueven nada, cadáveres despiertos),
   después `NVSW_CAJA_TERRENO=1`. Según la cuenta, saltar los pares inertes, viendo antes quién escucha esos contactos.
 
+### Peleas por tipo de enemigo (b262, 26/12): los que disparan cuestan más, y frena la GPU
+
+Ocho enemigos, dos pasadas: criaturas 17,9 FPS, humanos cuerpo a cuerpo 15,9 y 17,3, humanos con armas de fuego 14,7 y 13,8. La cola pasa la mayor parte del cuadro esperando a la GPU; decisiones, rutas y animación pesan poco. Tablas, límites y qué sigue: [PELEAS-TIPOS-B262.md](PELEAS-TIPOS-B262.md).
+
 ### Medido en la b261 (26/12): no hay pares inertes
 
 Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:

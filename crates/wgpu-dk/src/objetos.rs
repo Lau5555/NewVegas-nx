@@ -737,6 +737,14 @@ pub(crate) fn compresion() -> bool {
     *SI
 }
 
+/// Las que reciben la compresión, si está encendida: destinos de color 2D que no son de cómputo.
+pub(crate) fn comprimible(uso: wgpu::TextureUsages, dimension: wgpu::TextureDimension, formato: wgpu::TextureFormat) -> bool {
+    uso.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        && !uso.contains(wgpu::TextureUsages::STORAGE_BINDING)
+        && dimension == wgpu::TextureDimension::D2
+        && !formato.is_depth_stencil_format()
+}
+
 /// La imagen de deko3d para una textura (como `create_texture` del puente del port anterior).
 pub(crate) fn textura_nativa(
     size: wgpu::Extent3d,
@@ -776,11 +784,7 @@ pub(crate) fn textura_nativa(
     }
     if storage {
         flags |= dk::DkImageFlags_UsageLoadStore;
-    } else if uso.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
-        && dimension == wgpu::TextureDimension::D2
-        && !formato.is_depth_stencil_format()
-        && compresion()
-    {
+    } else if comprimible(uso, dimension, formato) && compresion() {
         // Plan 6b, E4c: compresión del hardware en los render targets de color (como la swapchain y los
         // ejemplos de deko3d): menos ancho de banda en las pasadas que leen y escriben pantallas enteras
         // (el desenfoque del Pip-Boy). Sin validar en la consola: a pedido.

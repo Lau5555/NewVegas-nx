@@ -72,7 +72,7 @@ Es compatible con los bloques blancos y de colores. El registro no dice en qué 
 
 La memoria nueva del montón tampoco se limpia: no hace falta que el bloque sea reutilizado para que traiga basura. wgpu promete texturas nuevas en cero y este backend no lo cumple.
 
-**Escrito, apagado: `NVSW_HDR_LIMPIO`** (`crates/wgpu-dk/src/hdr_limpio.rs`). Sólo toca texturas 2D nuevas, de color en coma flotante, en las que se dibuja.
+**Escrito, apagado: `NVSW_HDR_LIMPIO`** (`crates/wgpu-dk/src/hdr_limpio.rs`). Toca las texturas 2D nuevas en las que se dibuja: las de color en coma flotante y, con la compresión encendida, todas las comprimidas.
 - Sin poner: nada cambia.
 - `mira`: anota y no limpia. Líneas `[hdr-limpio] nueva WxH FMT: bloque reutilizado|nuevo, N de M muestras con basura, K inválidas` (tope 200). Sirve para ver si nacen sucias.
 - `1`: anota y las limpia antes de cualquier uso.
@@ -115,10 +115,7 @@ Misma build, HDR y los otros cuatro efectos encendidos, sin mods. Cinco idas de 
 
 ### Arreglos posibles, en orden
 
-1. **Limpiar con la GPU cada textura comprimida nueva, una vez, antes de usarla.** Conserva la compresión; el costo es una limpieza por textura creada, no por cuadro. Ya está escrito para las HDR: `NVSW_HDR_LIMPIO=1` (`crates/wgpu-dk/src/hdr_limpio.rs`, commit `f82157796`), apagado y sin probar en consola. Si funciona:
-   - usar la misma condición que pone `DkImageFlags_HwCompression`, no sólo los formatos en coma flotante;
-   - comprobar que limpia todas las capas y todos los niveles;
-   - dejarlo encendido por defecto.
+1. **Limpiar con la GPU cada textura comprimida nueva, una vez, antes de usarla.** Conserva la compresión; el costo es una limpieza por textura creada, no por cuadro. Ya está escrito para todas las comprimidas y las HDR, en todos sus niveles y capas: `NVSW_HDR_LIMPIO=1` (`crates/wgpu-dk/src/hdr_limpio.rs`, commit `f82157796` y el siguiente que lo extiende), apagado y sin probar en consola. La condición es la misma que pone la compresión (`comprimible`, en `objetos.rs`). Si funciona, dejarlo encendido por defecto.
 2. **Si 1 no alcanza, revisar los descartes:** no descartar el color de una textura que se lee después.
 3. **Separar los bloques reutilizados** de texturas comprimidas y sin comprimir en `make_memory_from`. No alcanza solo: una comprimida puede heredar marcas de otra comprimida.
 4. **Último recurso: no comprimir las HDR.** Conserva la compresión en el resto; se pierde una parte de la mejora, sin medir.

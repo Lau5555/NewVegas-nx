@@ -355,7 +355,7 @@ fn los_canales_valen_solo_adentro() {
     assert_eq!(crate::canales(), [2, 3, 4, 5]);
 }
 
-/// `NVSW_HDR_LIMPIO`: sólo «1» limpia, y sólo destinos de color 2D en coma flotante.
+/// `NVSW_HDR_LIMPIO`: sólo «1» limpia: los destinos de color 2D en coma flotante y, con compresión, todos los comprimidos.
 #[test]
 fn hdr_limpio_modos_y_formatos() {
     use crate::hdr_limpio::{corresponde, modo_de, Modo};
@@ -365,11 +365,16 @@ fn hdr_limpio_modos_y_formatos() {
     assert_eq!(modo_de(Some("mira")), Modo::Mira);
     assert_eq!(modo_de(Some(" 1 ")), Modo::Limpia);
     let destino = U::RENDER_ATTACHMENT | U::TEXTURE_BINDING;
-    assert!(corresponde(destino, D::D2, F::Rgba16Float));
-    assert!(!corresponde(U::TEXTURE_BINDING, D::D2, F::Rgba16Float));
-    assert!(!corresponde(destino, D::D3, F::Rgba16Float));
-    assert!(!corresponde(destino, D::D2, F::Bgra8Unorm));
-    assert!(!corresponde(destino, D::D2, F::Depth32Float));
+    for compresion in [false, true] {
+        assert!(corresponde(destino, D::D2, F::Rgba16Float, compresion));
+        // La de cómputo no se comprime, pero sigue siendo HDR.
+        assert!(corresponde(destino | U::STORAGE_BINDING, D::D2, F::Rgba16Float, compresion));
+        assert!(!corresponde(U::TEXTURE_BINDING, D::D2, F::Rgba16Float, compresion));
+        assert!(!corresponde(destino, D::D3, F::Rgba16Float, compresion));
+        assert!(!corresponde(destino, D::D2, F::Depth32Float, compresion));
+        assert!(!corresponde(destino | U::STORAGE_BINDING, D::D2, F::Bgra8Unorm, compresion));
+        assert_eq!(corresponde(destino, D::D2, F::Bgra8Unorm, compresion), compresion);
+    }
 }
 
 /// Un clear por nivel y capa, cada uno sobre su nivel y su capa.

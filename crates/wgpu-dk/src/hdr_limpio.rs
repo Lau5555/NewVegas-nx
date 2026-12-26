@@ -1,4 +1,5 @@
-//! `NVSW_HDR_LIMPIO`: las texturas HDR nuevas, ¿nacen con basura? (la imagen rota del refugio, b259).
+//! `NVSW_HDR_LIMPIO`: las texturas HDR o comprimidas nuevas, ¿nacen con basura? (la imagen rota del refugio, b259).
+//! Con la b261 la falla apareció sólo con la compresión del color: por eso abarca todas las comprimidas.
 //!
 //! wgpu promete texturas nuevas en cero; este backend no lo cumplía: `bridge.c` da el bloque como viene,
 //! sea uno guardado o uno del montón. Si el juego carga (`LoadOp::Load`) o lee una textura de color en coma
@@ -31,8 +32,17 @@ fn modo() -> Modo {
     *MODO
 }
 
-/// Las que interesan: destinos de color 2D en coma flotante.
-pub(crate) fn corresponde(uso: wgpu::TextureUsages, dimension: wgpu::TextureDimension, formato: wgpu::TextureFormat) -> bool {
+/// Las que interesan: todas las comprimidas y, con o sin compresión, los destinos de color 2D en coma flotante.
+pub(crate) fn corresponde(
+    uso: wgpu::TextureUsages,
+    dimension: wgpu::TextureDimension,
+    formato: wgpu::TextureFormat,
+    compresion: bool,
+) -> bool {
+    (compresion && crate::objetos::comprimible(uso, dimension, formato)) || es_hdr(uso, dimension, formato)
+}
+
+fn es_hdr(uso: wgpu::TextureUsages, dimension: wgpu::TextureDimension, formato: wgpu::TextureFormat) -> bool {
     use wgpu::TextureFormat as F;
     uso.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
         && dimension == wgpu::TextureDimension::D2
@@ -48,7 +58,7 @@ static NUEVAS: Mutex<Vec<Arc<TextureDk>>> = Mutex::new(Vec::new());
 /// Una textura recién creada.
 pub(crate) fn creada(t: &Arc<TextureDk>) {
     let modo = modo();
-    if modo == Modo::Apagado || t.nativa == 0 || !corresponde(t.uso, t.dimension, t.formato) {
+    if modo == Modo::Apagado || t.nativa == 0 || !corresponde(t.uso, t.dimension, t.formato, crate::objetos::compresion()) {
         return;
     }
     #[cfg(target_os = "horizon")]
@@ -62,13 +72,15 @@ pub(crate) fn creada(t: &Arc<TextureDk>) {
 #[cfg(target_os = "horizon")]
 fn anotar(t: &TextureDk, modo: Modo) {
     use std::sync::atomic::{AtomicU32, Ordering};
-    static LINEAS: AtomicU32 = AtomicU32::new(0);
-    if LINEAS.fetch_add(1, Ordering::Relaxed) >= 200 {
+    // Cada grupo con su tope: que las comunes no dejen sin líneas a las HDR.
+    static LINEAS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    let hdr = es_hdr(t.uso, t.dimension, t.formato);
+    if LINEAS[usize::from(hdr)].fetch_add(1, Ordering::Relaxed) >= 200 {
         return;
     }
     let mut m = [0u32; 4];
     unsafe { crate::ffi::dkp_texture_sample(crate::nativo::ptr(t.nativa), m.as_mut_ptr()) };
-    // «inválidos» mira medios flotantes: en los formatos de 32 bits no dice nada.
+    // «inválidos» mira medios flotantes: en los demás formatos no dice nada.
     crate::marca(&format!(
         "[hdr-limpio] nueva {}x{} {:?}: bloque {}, {} de {} muestras con basura, {} inválidas (f16); {}",
         t.tam.width,
@@ -99,7 +111,7 @@ pub(crate) fn clears(t: &Arc<TextureDk>) -> Vec<Comando> {
         .flat_map(|mip| (0..capas).map(move |capa| (mip, capa)))
         .map(|(mip, capa)| {
             Comando::Pasada(Pasada {
-                etiqueta: Some("limpiar HDR nueva".into()),
+                etiqueta: Some("limpiar textura nueva".into()),
                 colores: vec![Some(AdjuntoDeColor {
                     vista: Arc::new(VistaDk::de_un_nivel(t, mip, capa)),
                     resolver_en: None,

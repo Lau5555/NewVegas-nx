@@ -37,19 +37,15 @@ pub(crate) fn corresponde(
     uso: wgpu::TextureUsages,
     dimension: wgpu::TextureDimension,
     formato: wgpu::TextureFormat,
-    compresion: bool,
+    compresion: crate::objetos::Compresion,
 ) -> bool {
-    (compresion && crate::objetos::comprimible(uso, dimension, formato)) || es_hdr(uso, dimension, formato)
+    compresion.abarca(uso, dimension, formato) || es_hdr(uso, dimension, formato)
 }
 
 fn es_hdr(uso: wgpu::TextureUsages, dimension: wgpu::TextureDimension, formato: wgpu::TextureFormat) -> bool {
-    use wgpu::TextureFormat as F;
     uso.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
         && dimension == wgpu::TextureDimension::D2
-        && matches!(
-            formato,
-            F::R16Float | F::Rg16Float | F::Rgba16Float | F::R32Float | F::Rg32Float | F::Rgba32Float | F::Rg11b10Ufloat
-        )
+        && crate::objetos::es_flotante(formato)
 }
 
 /// Las creadas desde el último envío que faltan limpiar.

@@ -105,7 +105,7 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
             cuenta.ligeras,
             cuenta.barreras,
             u8::from(crate::riesgos::ligeras()),
-            if crate::objetos::compresion() { "sí" } else { "no" }
+            crate::objetos::compresion().nombre()
         ));
         crate::marca(&format!(
             "[wgpu-dk] envío {n}: {} pasadas, {} dibujos ({} salteados), {} despachos, {} clears, {} copias, \

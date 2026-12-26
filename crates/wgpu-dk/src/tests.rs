@@ -365,7 +365,8 @@ fn hdr_limpio_modos_y_formatos() {
     assert_eq!(modo_de(Some("mira")), Modo::Mira);
     assert_eq!(modo_de(Some(" 1 ")), Modo::Limpia);
     let destino = U::RENDER_ATTACHMENT | U::TEXTURE_BINDING;
-    for compresion in [false, true] {
+    use crate::objetos::Compresion as C;
+    for compresion in [C::No, C::SinHdr, C::Todo] {
         assert!(corresponde(destino, D::D2, F::Rgba16Float, compresion));
         // La de cómputo no se comprime, pero sigue siendo HDR.
         assert!(corresponde(destino | U::STORAGE_BINDING, D::D2, F::Rgba16Float, compresion));
@@ -373,7 +374,29 @@ fn hdr_limpio_modos_y_formatos() {
         assert!(!corresponde(destino, D::D3, F::Rgba16Float, compresion));
         assert!(!corresponde(destino, D::D2, F::Depth32Float, compresion));
         assert!(!corresponde(destino | U::STORAGE_BINDING, D::D2, F::Bgra8Unorm, compresion));
-        assert_eq!(corresponde(destino, D::D2, F::Bgra8Unorm, compresion), compresion);
+        assert_eq!(corresponde(destino, D::D2, F::Bgra8Unorm, compresion), compresion != C::No);
+    }
+}
+
+/// `NVSW_COMPRESION`: sin valor comprime todo, como antes; «sin-hdr» deja fuera sólo los destinos en coma flotante.
+#[test]
+fn compresion_modos_y_formatos() {
+    use crate::objetos::Compresion as C;
+    use wgpu::{TextureDimension as D, TextureFormat as F, TextureUsages as U};
+    for v in [None, Some("1"), Some("")] {
+        assert_eq!(C::de(v), C::Todo);
+    }
+    assert_eq!(C::de(Some(" 0 ")), C::No);
+    assert_eq!(C::de(Some(" sin-hdr ")), C::SinHdr);
+    let destino = U::RENDER_ATTACHMENT | U::TEXTURE_BINDING;
+    for (modo, comun, hdr) in [(C::No, false, false), (C::SinHdr, true, false), (C::Todo, true, true)] {
+        assert_eq!(modo.abarca(destino, D::D2, F::Bgra8Unorm), comun);
+        assert_eq!(modo.abarca(destino, D::D2, F::Rgba16Float), hdr);
+        assert_eq!(modo.abarca(destino, D::D2, F::Rg11b10Ufloat), hdr);
+        assert!(!modo.abarca(destino, D::D2, F::Depth32Float));
+        assert!(!modo.abarca(destino | U::STORAGE_BINDING, D::D2, F::Bgra8Unorm));
+        assert!(!modo.abarca(destino, D::D3, F::Bgra8Unorm));
+        assert!(!modo.abarca(U::TEXTURE_BINDING, D::D2, F::Bgra8Unorm));
     }
 }
 

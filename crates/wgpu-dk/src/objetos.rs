@@ -731,10 +731,56 @@ impl Drop for TextureDk {
 /// b256 dio +2 a +4 % en celdas e interiores, y la misma imagen. b254: sólo los
 /// de color, como la swapchain: la unidad de texturas no lee la profundidad comprimida, y para leerla hay que
 /// descomprimirla antes (`dkCmdBufResolveDepthValues`), que acá no se hace.
-pub(crate) fn compresion() -> bool {
-    static SI: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| !std::env::var("NVSW_COMPRESION").is_ok_and(|v| v.trim() == "0"));
-    *SI
+///
+/// `NVSW_COMPRESION=sin-hdr` deja sin comprimir sólo los destinos en coma flotante: la imagen rota del refugio
+/// (b259 a b262) aparece en la textura HDR y sólo con compresión. Sin medir en la consola.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compresion {
+    No,
+    SinHdr,
+    Todo,
+}
+
+impl Compresion {
+    pub(crate) fn de(valor: Option<&str>) -> Self {
+        match valor.map(str::trim) {
+            Some("0") => Self::No,
+            Some("sin-hdr") => Self::SinHdr,
+            _ => Self::Todo,
+        }
+    }
+
+    /// ¿Se comprime una textura así?
+    pub(crate) fn abarca(self, uso: wgpu::TextureUsages, dimension: wgpu::TextureDimension, formato: wgpu::TextureFormat) -> bool {
+        match self {
+            Self::No => false,
+            Self::SinHdr => comprimible(uso, dimension, formato) && !es_flotante(formato),
+            Self::Todo => comprimible(uso, dimension, formato),
+        }
+    }
+
+    pub(crate) fn nombre(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::SinHdr => "sí, menos HDR",
+            Self::Todo => "sí",
+        }
+    }
+}
+
+pub(crate) fn compresion() -> Compresion {
+    static MODO: std::sync::LazyLock<Compresion> =
+        std::sync::LazyLock::new(|| Compresion::de(std::env::var("NVSW_COMPRESION").ok().as_deref()));
+    *MODO
+}
+
+/// Los formatos de color en coma flotante que usa la escena HDR.
+pub(crate) fn es_flotante(formato: wgpu::TextureFormat) -> bool {
+    use wgpu::TextureFormat as F;
+    matches!(
+        formato,
+        F::R16Float | F::Rg16Float | F::Rgba16Float | F::R32Float | F::Rg32Float | F::Rgba32Float | F::Rg11b10Ufloat
+    )
 }
 
 /// Las que reciben la compresión, si está encendida: destinos de color 2D que no son de cómputo.
@@ -784,7 +830,7 @@ pub(crate) fn textura_nativa(
     }
     if storage {
         flags |= dk::DkImageFlags_UsageLoadStore;
-    } else if comprimible(uso, dimension, formato) && compresion() {
+    } else if compresion().abarca(uso, dimension, formato) {
         // Plan 6b, E4c: compresión del hardware en los render targets de color (como la swapchain y los
         // ejemplos de deko3d): menos ancho de banda en las pasadas que leen y escriben pantallas enteras
         // (el desenfoque del Pip-Boy). Sin validar en la consola: a pedido.

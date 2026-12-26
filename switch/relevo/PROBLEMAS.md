@@ -280,7 +280,8 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - **Sospecha fuerte, sin probar:** dos hilos a la vez. En ese instante otro hilo movía un esqueleto (`hk_to_ni` → `apply_hard_keyframe` → `rigid_body_warped`) y esperaba el candado de esa misma cola. El contador `+0x94` se lee y se escribe sin candado en `rigid_body_warped`/`unlock_world`.
 - **El monitor HDR no aparece en la pila que falló.** Pasó una sola vez; no se sabe cada cuánto.
 - **Arreglo pensado, sin escribir:** en `00cf7c10`, si tras una operación `+0x94` sigue distinto de 0, no volver a entrar: dejar lo pendiente para cuando se suelte el mundo. Falta comprobar que quien lo suelta siempre vacíe la cola y mantener el orden. Agrandar la pila no lo arregla.
-- **Monitor HDR:** encendido, norte 30,67 y 31,53 FPS. Apagado, ninguna pasada completa: sin comparación.
+- **Monitor HDR, medido después (26/12, b261, on/off/off/on, sin cierres):** apagarlo dio norte 30,68 → 31,50 FPS (+2,7 %) y oeste 24,55 → 25,18 (+2,5 %, «otra posición»). Las dos pasadas apagadas ganan a las dos encendidas en ambos tramos, pero en la serie cortada una pasada encendida dio 31,53 al norte: la diferencia es del tamaño de la variación entre series. Ganancia chica y probable, no segura.
+- **Arreglo de Codex, revisado leyendo, sin unir:** `NVSW_COLA_HAVOK=1` (apagado), `5e85661e1` en `local/codex-cierre-cola`. Corta la repetición; no corrige quién deja `+0x94` alto. Sin compilar entero. Se decide después de probar la b262 (pedido del usuario).
 
 ## Descartado con medidas: no repetir
 

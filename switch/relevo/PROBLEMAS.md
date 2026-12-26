@@ -249,6 +249,12 @@ Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:
 - Con todos muertos quedan cuerpos despiertos los 30 s, casi sin bajar, pero con pocos pares.
 - Los FPS de estas pasadas (10,2 y 10,8 con tiros) no se comparan con los de otras builds: ver el error siguiente.
 
+### `NVSW_CAJA_TERRENO=1` en la b261 (26/12): ahorra búsquedas, no da FPS
+
+Pelea grande, con/sin/sin/con, sin mods, con los contadores encendidos en las cuatro. Evita cerca del 86 % de las búsquedas en el terreno.
+Promedio de dos pasadas, con contra sin: tiros 11,6 / 11,3 FPS · granadas 13,0 / 14,0 · giro 15,8 / 16,0 · después 20,5 / 19,2. Dos pasadas iguales difieren hasta 6,5 FPS: no se ve ganancia.
+En una quinta pasada con fotos los cadáveres apoyan bien en el piso. Sin cierres. Queda apagada; no repetir en esta pelea.
+
 ### Error de la b260 y la b261: se ignoran las claves `[nv-rs ...]` del `Fallout.ini`
 
 `nvhost.rs` pone siempre `NV_MODS_MENU=1`, y `play_run_taken_as_test` (`crates/host/src/fixes.rs`) toma la variable de un arreglo como señal de prueba.

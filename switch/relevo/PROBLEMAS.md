@@ -18,6 +18,7 @@ Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no un
 | 3 | **Tirones** (hasta 2 s) | Varias causas distintas; la de 2,0 s no se conoce y no se repite a pedido | Cruce de celdas y pipelines creadas en el momento | §3 |
 | 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
 
+- **Tiempos de GPU con la b261 (26/12), una pasada por celdas, `NV_B_GPU_TIEMPOS=1`** (medir cuesta: sus FPS no se comparan con otras series). Norte: ~22 ms de GPU por envío, cuadro mediano 32,5 ms. Oeste: ~27 ms y 40,0 ms. En las dos la GPU termina antes que el cuadro: el límite está sobre todo en la CPU. Reparto promedio (24,7 ms, 5.628 envíos): escena principal 1280x720 20,5; pasadas de 256x256 2,4; cómputo 1,0; copia final 0,3; 640x256 0,2. Dentro de la escena los que más cuestan son `fs87a1af23` (4,5 ms, 31 dibujos), `fs5160981d` (3,8; 20), `fs8d2b688b` (3,6; 10) y `fs2d363dc0` (3,5; 4). Falta saber a qué material corresponde cada uno.
 - **Imagen rota del refugio:** retomada el 26/12. `NVSW_HDR_LIMPIO` (apagado) escrito, sin probar en consola; espera la próxima build. Ver `INFORME-B259-IMAGEN-ROTA.md`.
 - **Sin medir:** cuánto pesa The Living Desert (unos 1.167 personajes y criaturas más). Para comparar FPS con medidas viejas, apagarlo, con el OK del usuario y una partida que no se haya guardado con él.
 - **Se puede avanzar sin consola** en 1 y en el diseño de 2: ver «Por dónde empezar sin consola». Antes, leer «Descartado con medidas».
@@ -157,7 +158,7 @@ Quieto al aire libre (perfil de la b253, 56 ms por cuadro) espera cerca del 2 %.
 
 ### Pruebas anotadas para más adelante (pedido del usuario, 25/12)
 
-1. Cerrar y abrir el juego y cargar una partida guardada con `NV_SAVE_PICTURE_LATER=1`. Riesgo bajo.
+1. **Hecho (26/12, b261):** cerrar y abrir el juego y cargar una partida guardada con `NV_SAVE_PICTURE_LATER=1`: cargó, se ve bien y no hubo cierre. Una sola carga, desde la consola del juego; sin mirar la foto en el menú Cargar. Sigue apagado.
 2. `NV_B_GPU_TIEMPOS=1` en la ruta de zonas: sólo mide. Riesgo bajo.
 3. Con la próxima build: `NVSW_SUENO=1` y `NVSW_FISICA_CUENTA=1` en la pelea grande. Sólo miden. Riesgo bajo.
 4. Después, de a una: `NVSW_MOPP_BLOQUES=1` y `NVSW_VELOCIDADES_PAR=1`. Riesgo medio.

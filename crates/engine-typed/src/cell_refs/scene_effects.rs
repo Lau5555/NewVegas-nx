@@ -6736,6 +6736,7 @@ pub fn tes_object_cell_attach_reference_3d(
             e.set(this, TESObjectCELL::fLodFadeInPercent, percent);
             e.set(this, TESObjectCELL::bFadingToHighDetail, false);
             e.set(this, TESObjectCELL::bFadingToLowDetail, false);
+            engine_core::rastro_suelo::detalle(e, this.addr(), true);
             e.set(this, TESObjectCELL::bDisplayHighDetail, true);
         } else {
             let slot_holder = engine_core::typed_call!(

@@ -1,3 +1,4 @@
+use engine_core::rastro_suelo;
 use engine_core::typed::leaf;
 use engine_core::x87::x87_step;
 use engine_core::x87::{
@@ -1336,6 +1337,7 @@ fn update_segments(
     world: u32,
     fading_check: Option<u32>,
 ) {
+    let mut pasada = rastro_suelo::Pasada::empezar();
     let mut row = 0u32;
     while row < e.get(this, BGSTerrainNode::level) {
         let mut column = 0u32;
@@ -1375,6 +1377,9 @@ fn update_segments(
                 } else {
                     false
                 };
+                if let Some(pasada) = &mut pasada {
+                    pasada.trozo(e, (shape.addr(), index), (x, y), cell, disable);
+                }
                 if disable {
                     e.call(SHAPE_DISABLE_SEGMENT, &args![shape, index]);
                 } else {
@@ -1385,11 +1390,30 @@ fn update_segments(
         }
         row += 1;
     }
+    if let Some(pasada) = pasada {
+        let (level, base) = rastro_lugar(e, this);
+        pasada.terminar(fading_check.is_none(), level, base);
+    }
     typed_call!(
         draw::FAMILY,
         0x00a8_7040,
         draw::shapes::merge_enabled_segments(e, shape.cast())
     );
+}
+
+/// El nivel y la primera celda del bloque, para [`rastro_suelo`].
+fn rastro_lugar(e: &Engine, this: Ptr<BGSTerrainNode>) -> (u32, (i32, i32)) {
+    let x = e.get(this, BGSTerrainNode::base_x) as i32;
+    let y = e.get(this, BGSTerrainNode::base_y) as i32;
+    (e.get(this, BGSTerrainNode::level), (x, y))
+}
+
+/// Para [`rastro_suelo`]: la malla va a mostrarse entera.
+fn rastro_entero(e: &Engine, this: Ptr<BGSTerrainNode>, shape: Ptr, water: bool) {
+    if rastro_suelo::encendido() {
+        let (level, base) = rastro_lugar(e, this);
+        rastro_suelo::vuelve_entero(e, shape.addr(), water, level, base);
+    }
 }
 
 // Typed from 006fee90
@@ -1424,6 +1448,7 @@ pub fn update_block_visibility(e: &mut Engine, this: Ptr<BGSTerrainNode>, _unuse
                     update_segments(e, this, shape, world, Some(CELL_ALL_3D_FADING_IN));
                 }
             } else if !shape.is_null() {
+                rastro_entero(e, this, shape, false);
                 e.call(SHAPE_ENABLE_ALL_SEGMENTS, &args![shape]);
             }
         }
@@ -1494,6 +1519,7 @@ pub fn update_water_visibility(
     if typed_call!(FAMILY, 0x006f_ede0, intersects_loaded_grid(e, this)) {
         update_segments(e, this, shape, world, None);
     } else {
+        rastro_entero(e, this, shape, true);
         e.call(SHAPE_ENABLE_ALL_SEGMENTS, &args![shape]);
     }
 }

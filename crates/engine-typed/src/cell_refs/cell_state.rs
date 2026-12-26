@@ -6343,6 +6343,7 @@ pub fn finish_detail_fade(e: &mut Engine, this: Ptr<TESObjectCELL>) {
     });
     let fade: f32 = e.global(LOD_FADE_VALUE);
     e.set(this, TESObjectCELL::fLodFadeInPercent, fade);
+    engine_core::rastro_suelo::detalle(e, this.addr(), true);
     e.set(this, TESObjectCELL::bDisplayHighDetail, true);
     e.set(this, TESObjectCELL::bFadingToHighDetail, false);
     e.set(this, TESObjectCELL::bFadingToLowDetail, false);
@@ -6362,6 +6363,7 @@ pub fn prepare_cell_detach(e: &mut Engine, this: Ptr<TESObjectCELL>) {
     e.set(this, TESObjectCELL::bFadingToHighDetail, false);
     let fade: f32 = e.global(LOD_FADE_VALUE);
     e.set(this, TESObjectCELL::fLodFadeInPercent, fade);
+    engine_core::rastro_suelo::detalle(e, this.addr(), false);
     e.set(this, TESObjectCELL::bDisplayHighDetail, false);
     engine_core::typed_call!(
         crate::game_update::FAMILY,

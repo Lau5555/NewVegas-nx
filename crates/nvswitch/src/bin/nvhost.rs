@@ -1663,6 +1663,9 @@ fn latido() {
         if perdidos != 0 {
             avisar(&format!("[avisos] {perdidos} avisos perdidos: no entraban"));
         }
+        if let Some(texto) = engine_core::rastro_suelo::sacar() {
+            avisar(&texto);
+        }
         #[cfg(target_os = "horizon")]
         if let Some(linea) = d3d9_wgpu::pad_timing::resumen() {
             avisar(&linea);

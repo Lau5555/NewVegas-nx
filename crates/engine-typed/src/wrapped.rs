@@ -32,6 +32,7 @@ pub fn file_entry_offset(e: &mut Engine, this: Ptr) -> u32 {
 // Typed from 004512a0
 pub fn set_cell_state(e: &mut Engine, cell: Ptr, state: u8) {
     const FIELD: u32 = 0x26;
+    engine_core::rastro_suelo::estado(e, cell.addr(), state);
     e.mem.set_u8(cell.addr().wrapping_add(FIELD), state);
 }
 

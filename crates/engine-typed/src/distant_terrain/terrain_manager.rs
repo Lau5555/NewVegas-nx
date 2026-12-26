@@ -263,6 +263,7 @@ fn publish_view(e: &mut Engine) {
             0x00b4_f300,
             crate::shader::manager::set_viewport(e, rect.addr())
         );
+        engine_core::rastro_suelo::rectangulo(e);
     });
 }
 

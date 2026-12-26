@@ -30,19 +30,23 @@ const COMPARE_PAIRS: u32 = 0x00cf_74b0;
 
 const REMOVE_REFERENCE_UNCHECKED: u32 = 0x00c9_03b0;
 
-fn run_merges(e: &mut Engine, queue: u32) {
+fn run_merges(e: &mut Engine, queue: u32, guard: bool) -> bool {
     let pending = e.mem.u32(queue + 0x14);
     if pending == 0 {
-        return;
+        return true;
     }
     if (pending as i32) > 1 {
         let data = e.mem.u32(queue + 0x10);
         typed_call!(FAMILY,0x00cf_8510, crate::havok::handle_and_word_helpers::support_91_compares_the_second_words_when_the_first_words_match_group::sort_20_orders_ascending_through_the_hidden_result(e, data, 0i32, pending as i32 - 1i32, COMPARE_MERGES));
     }
     if e.mem.u32(queue + 0x14) == 0 {
-        return;
+        return true;
     }
     loop {
+        // 00cb5570 can put the same merge back while the world is locked.
+        if guard && blocked(e, e.mem.u32(queue + 0xc)) {
+            return false;
+        }
         let count = e.mem.u32(queue + 0x14);
         let data = e.mem.u32(queue + 0x10);
         let request = data
@@ -74,7 +78,7 @@ fn run_merges(e: &mut Engine, queue: u32) {
         e.call(REMOVE_REFERENCE, &args![first]);
         e.call(REMOVE_REFERENCE, &args![second]);
         if e.mem.u32(queue + 0x14) == 0 {
-            break;
+            return true;
         }
     }
 }
@@ -774,18 +778,64 @@ pub fn flush_pairs_sorts_calls_the_listeners_and_releases(e: &mut Engine, this: 
     })
 }
 
-// Typed from 00cf7c10
-pub fn execute_runs_entity_operations_and_releases_their_objects(e: &mut Engine, this: Ptr) {
-    visit_execute_runs_entity_operations_and_releases_their_objects(e, this)
+fn blocked(e: &Engine, world: u32) -> bool {
+    e.mem.u32(world + 0x94) != 0 || e.mem.u8(world + 0x9c) != 0
 }
 
-fn visit_execute_runs_entity_operations_and_releases_their_objects(e: &mut Engine, this: Ptr) {
+// Publish both arrays before checking for an unlock. Operation 12 lives in array two.
+fn rearm(e: &mut Engine, queue: u32, world: u32) -> bool {
+    let pending = e.mem.u32(queue + 4).wrapping_add(e.mem.u32(queue + 0x14));
+    e.mem.set_u32(world + 0x8c, pending);
+    pending != 0 && !blocked(e, world)
+}
+
+// Children precede the untouched suffix of their parent. Move the owning words,
+// including any batch pointer, without enqueueing or adjusting references again.
+// The two arrays have separate storage after the swap. Only the destination grows.
+fn append_suffix(e: &mut Engine, queue: u32, mut src: u32, remaining: i32) {
+    if remaining <= 0 {
+        return;
+    }
+    let alloc = allocator(e);
+    for _ in 0..remaining {
+        grow_if_full(e, alloc, queue);
+        let size = e.mem.u32(queue + 4);
+        let dst = e.mem.u32(queue).wrapping_add(size.wrapping_mul(0x14));
+        for offset in [0, 4, 8, 12, 16] {
+            let word = e.mem.u32(src + offset);
+            e.mem.set_u32(dst + offset, word);
+        }
+        e.mem.set_u32(queue + 4, size.wrapping_add(1));
+        src = src.wrapping_add(0x14);
+    }
+}
+
+// Typed from 00cf7c10
+pub fn execute_runs_entity_operations_and_releases_their_objects(e: &mut Engine, this: Ptr) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let guard = *ON.get_or_init(|| std::env::var("NVSW_COLA_HAVOK").is_ok_and(|v| v.trim() == "1"));
+    // An unlock during deferral can miss the pending count cleared by 00c91120.
+    // Retry only after unwinding the frame, never wait for a lock holder here.
+    while drain_once(e, this, guard) {}
+}
+
+fn drain_once(e: &mut Engine, this: Ptr, guard: bool) -> bool {
     // The exe aligns ESP, then `SUB ESP,0x84` and three pushes: a 0x90-byte frame with the
     // swapped-out array at +0x34 (00cf7c29), the answer bytes at +0x1a and +0x1b, the action's
     // entity array at +0x28 and the operation vectors at +0x40..+0x70 (see `run_record`).
     with_aligned_frame(e, 0x90, |e, frame| {
         let queue = this.addr();
         typed_call!(FAMILY,0x00c9_0490, crate::havok::world_utilities::hkreferencedobject_dispatch::lock_enter_takes_the_critical_section_once_and_recurses(e));
+        let world = e.mem.u32(queue + 0xc);
+        if guard && blocked(e, world) {
+            let retry = rearm(e, queue, world);
+            typed_call!(
+                FAMILY,
+                0x00c9_04e0,
+                crate::havok::components::hkreferencedobject_initialize_globals(e)
+            );
+            return retry;
+        }
         let local = frame + 0x34;
         e.mem.set_u32(local, 0);
         e.mem.set_u32(local + 4, 0);
@@ -795,31 +845,53 @@ fn visit_execute_runs_entity_operations_and_releases_their_objects(e: &mut Engin
             0x00d9_ec10,
             crate::havok::data_containers::initialize_offset(e, Ptr::new(local), Ptr::new(queue))
         );
-        let world = e.mem.u32(queue + 0xc);
         let nesting = e.mem.u32(world + 0xa4);
         e.mem.set_u32(world + 0xa4, nesting.wrapping_add(1));
-        run_merges(e, queue);
-        let count = e.mem.u32(local + 4) as i32;
-        if count > 0 {
-            let mut record = e.mem.u32(local);
-            for _ in 0..count {
-                run_record(e, queue, record, frame);
-                if e.mem.u32(queue + 4) != 0 {
-                    engine_core::typed_call!(
-                        crate::havok::FAMILY,
-                        0x00cf_7c10,
-                        execute_runs_entity_operations_and_releases_their_objects(e, this)
-                    );
+        if guard {
+            // Recursive 00cf7c10 bypasses 00c91120. Count only new work from here.
+            e.mem.set_u32(world + 0x8c, 0);
+        }
+        let mut deferred = !run_merges(e, queue, guard);
+        let mut remaining = e.mem.u32(local + 4) as i32;
+        let mut record = e.mem.u32(local);
+        while !deferred && remaining > 0 {
+            if guard && blocked(e, world) {
+                deferred = true;
+                break;
+            }
+            run_record(e, queue, record, frame);
+            record = record.wrapping_add(0x14);
+            remaining -= 1;
+            if e.mem.u32(queue + 4) != 0 {
+                if guard && blocked(e, world) {
+                    deferred = true;
+                    break;
                 }
-                record = record.wrapping_add(0x14);
+                engine_core::typed_call!(
+                    crate::havok::FAMILY,
+                    0x00cf_7c10,
+                    execute_runs_entity_operations_and_releases_their_objects(e, this)
+                );
+                // A child that stopped left its work in the shared queue.
+                deferred = guard && e.mem.u32(queue + 4) != 0;
             }
         }
-        typed_call!(
-            FAMILY,
-            0x00d9_ec10,
-            crate::havok::data_containers::initialize_offset(e, Ptr::new(local), Ptr::new(queue))
-        );
-        e.mem.set_u32(queue + 4, 0);
+        let mut retry = false;
+        if deferred || (guard && e.mem.u32(queue + 4) != 0) {
+            append_suffix(e, queue, record, remaining);
+            retry = rearm(e, queue, world);
+        } else {
+            typed_call!(
+                FAMILY,
+                0x00d9_ec10,
+                crate::havok::data_containers::initialize_offset(
+                    e,
+                    Ptr::new(local),
+                    Ptr::new(queue)
+                )
+            );
+            e.mem.set_u32(queue + 4, 0);
+        }
         let world = e.mem.u32(queue + 0xc);
         let nesting = e.mem.u32(world + 0xa4);
         e.mem.set_u32(world + 0xa4, nesting.wrapping_sub(1));
@@ -835,7 +907,102 @@ fn visit_execute_runs_entity_operations_and_releases_their_objects(e: &mut Engin
             let data = e.mem.u32(local);
             e.vcall(alloc, 0x10, &args![data, bytes]);
         }
+        retry
     })
+}
+
+#[test]
+fn warped_body_waits_for_unlock_before_its_sibling() {
+    let mut e = Engine::new();
+    let world = e.mem.alloc(0x100);
+    let queue = e.mem.alloc(0x30);
+    let first = e.mem.alloc(0x20);
+    let second = e.mem.alloc(0x20);
+    let data = e.mem.alloc(0x28);
+    let children = e.mem.alloc(0x28);
+    let log = e.mem.alloc(0x20);
+    e.mem.set_u32(world + 0xa4, 1);
+    e.mem.set_u32(queue + 0xc, world);
+    e.mem.set_u32(queue, data);
+    e.mem.set_u32(queue + 4, 2);
+    e.mem.set_u32(queue + 8, NO_OWNED_MEMORY | 2);
+    for (slot, body) in [(data, first), (data + 0x14, second)] {
+        e.mem.set_u32(slot, 22);
+        e.mem.set_u32(slot + 4, body);
+        e.mem.set_u32(body + 8, world);
+        e.mem.set_u32(body, 1);
+    }
+    for addr in [0x00c9_0490, 0x00c9_04e0] {
+        e.register_double(addr, move |e, _| {
+            let depth = e.mem.u32(log);
+            e.mem.set_u32(
+                log,
+                if addr == 0x00c9_0490 {
+                    depth + 1
+                } else {
+                    depth - 1
+                },
+            );
+            Ret::default()
+        });
+    }
+    e.register_double(0x00d9_ec10, |e, a| {
+        for offset in [0, 4, 8] {
+            let tmp = e.mem.u32(a[0] + offset);
+            let other = e.mem.u32(a[1] + offset);
+            e.mem.set_u32(a[0] + offset, other);
+            e.mem.set_u32(a[1] + offset, tmp);
+        }
+        Ret::default()
+    });
+    let router = e.mem.alloc(0x20);
+    e.register_double(0x00c8_5750, move |_, _| Ret {
+        eax: router,
+        ..Ret::default()
+    });
+    e.register_double(REMOVE_REFERENCE, |e, a| {
+        let refs = e.mem.u32(a[0]);
+        e.mem.set_u32(a[0], refs - 1);
+        Ret::default()
+    });
+    e.register_double(0x00ca_8700, move |e, a| {
+        // Simulate a lock acquired after the precheck and 00ca8700 requeueing 22.
+        assert_eq!(e.mem.u32(world + 0xa4), 2);
+        let n = e.mem.u32(log + 4);
+        e.mem.set_u32(log + 4, n + 1);
+        if n == 0 {
+            assert_eq!(a[0], first);
+            e.mem.set_u32(world + 0x94, 1);
+            e.mem.set_u32(world + 0x8c, 1);
+            e.mem.set_u32(queue, children);
+            e.mem.set_u32(queue + 4, 1);
+            e.mem.set_u32(queue + 8, NO_OWNED_MEMORY | 2);
+            e.mem.set_u32(children, 22);
+            e.mem.set_u32(children + 4, first);
+            e.mem.set_u32(first, 2);
+        } else {
+            assert_eq!(a[0], [first, second][n as usize - 1]);
+        }
+        Ret::default()
+    });
+    // 00c91120 already cleared +8c. Nothing may run while +94 is held.
+    e.mem.set_u32(world + 0x94, 1);
+    assert!(!drain_once(&mut e, Ptr::new(queue), true));
+    assert_eq!(e.mem.u32(log + 4), 0);
+    assert_eq!(e.mem.u32(world + 0x8c), 2);
+    for expected in [1, 3] {
+        e.mem.set_u32(world + 0x94, 0);
+        e.mem.set_u32(world + 0x8c, 0);
+        assert!(!drain_once(&mut e, Ptr::new(queue), true));
+        assert_eq!(e.mem.u32(log + 4), expected);
+        assert_eq!(e.mem.u32(log), 0);
+        assert_eq!(e.mem.u32(world + 0xa4), 1);
+        let held = u32::from(expected == 1);
+        assert_eq!(e.mem.u32(queue + 4), 2 * held);
+        assert_eq!(e.mem.u32(world + 0x8c), 2 * held);
+        assert_eq!(e.mem.u32(first), held);
+        assert_eq!(e.mem.u32(second), held);
+    }
 }
 
 // Typed from 00cf83c0

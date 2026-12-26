@@ -253,7 +253,8 @@ Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:
 
 `nvhost.rs` pone siempre `NV_MODS_MENU=1`, y `play_run_taken_as_test` (`crates/host/src/fixes.rs`) toma la variable de un arreglo como señal de prueba.
 El registro de la b261 dice `runs as a test because of NV_MODS_MENU`; en la b260 se deduce del código. Ponerla en 0 en `entorno.txt` no alcanza: basta con que exista.
-Lo trajo `0db88af1a`. Falta corregirlo y ver qué cambia en FPS e imagen.
+Lo trajo `0db88af1a`. Corregido en el código, sin build todavía: `nvhost.rs` ya no pone la variable (el preset `fixes` enciende la página) y, si viene en `entorno.txt`, la saca del entorno; con 0 oculta sólo la página.
+Falta, en la próxima build: que el registro no diga `runs as a test`, que la página siga en el menú y qué cambia en FPS e imagen.
 
 ## Descartado con medidas: no repetir
 

@@ -2048,8 +2048,6 @@ fn main() {
         // compararse con el 96 (escena fija 5,8 FPS / 172 ms). `NV_NATIVE_DRAW=0` en el entorno lo
         // vuelve a apagar.
         log("[nvhost] bloque 100: base nueva nv-rs main@a3ec639; bloque 101: dibujo nativo encendido (valor por defecto de main)");
-        // La página «Mods» del menú principal: va encendida; `NV_MODS_MENU=0` en `entorno.txt` la apaga.
-        std::env::set_var("NV_MODS_MENU", "1");
         // Bloque 113: `entorno.txt` de la SD, líneas `CLAVE=valor` (`#` comenta), puestas en el
         // entorno después de las de arriba (pueden pisarlas): para probar las opciones de nv-rs
         // (`NV_PAR_TASKS`, `NV_PAR_BONES`…) sin compilar otra vez.
@@ -2062,6 +2060,15 @@ fn main() {
                     }
                     log(&format!("[nvhost] bloque 113: entorno {}={}", k.trim(), v.trim()));
                 }
+            }
+        }
+        // La página «Mods» del menú principal ya va encendida en el preset `fixes`; `NV_MODS_MENU=0` en `entorno.txt` la
+        // oculta. La variable no puede quedar puesta: es la de un arreglo del host, que con ella toma la partida por
+        // una prueba y no lee las claves `[nv-rs ...]` del `Fallout.ini` (b260 y b261).
+        if let Some(valor) = std::env::var_os("NV_MODS_MENU") {
+            std::env::remove_var("NV_MODS_MENU");
+            if valor.to_str().is_some_and(|v| v.trim() == "0") {
+                mods_carpeta::ocultar_pagina();
             }
         }
         // b259: una partida que la corrida anterior apartó y no llegó a reemplazar vuelve a su nombre, antes de que el

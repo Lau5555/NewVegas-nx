@@ -249,3 +249,15 @@ fn el_maestro_no_se_mueve_ni_se_apaga_y_el_orden_se_conserva() {
     std::fs::remove_dir_all(j.0.join("mods/Uno")).unwrap();
     assert_eq!(nombres(&j.lista()), [("FalloutNV.esm", true), ("DeadMoney.esm", true), ("Nuevo", false)]);
 }
+
+/// La página del menú: sólo con la carpeta preparada, y se puede ocultar sin apagar la capa.
+#[test]
+fn la_pagina_se_oculta_y_la_capa_sigue() {
+    assert!(!con_pagina());
+    let j = Juego::nuevo();
+    instalar(&j.0.join("Data"), &j.0.join("Plugins.txt"));
+    assert!(con_pagina());
+    ocultar_pagina();
+    assert!(!con_pagina());
+    assert!(instalada());
+}

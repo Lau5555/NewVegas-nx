@@ -158,7 +158,7 @@ fn con_estado<R>(f: impl FnOnce(&mut Estado) -> R) -> R {
 /// Después de `CreateMenuElements`: agrega «Mods» debajo de «Settings», sólo en el menú principal
 /// y sólo si se preparó la carpeta (`mods_carpeta::instalar`).
 pub fn agregar_opcion(e: &mut Engine) {
-    if mods_carpeta::instalada() {
+    if mods_carpeta::con_pagina() {
         con_estado(|s| s.agregar_opcion(e));
     }
 }

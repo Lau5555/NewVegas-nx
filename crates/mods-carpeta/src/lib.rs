@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -632,6 +633,19 @@ pub fn instalar(data: &Path, plugins_txt: &Path) -> Vec<String> {
         let _ = CAPA.set(capa);
     }
     dicho
+}
+
+/// La página «Mods» del menú principal, apagada a mano (`NV_MODS_MENU=0`).
+static SIN_PAGINA: AtomicBool = AtomicBool::new(false);
+
+/// Oculta la página «Mods» del menú principal en esta corrida; la capa de mods sigue igual.
+pub fn ocultar_pagina() {
+    SIN_PAGINA.store(true, Ordering::Relaxed);
+}
+
+/// Si el menú principal lleva la página «Mods».
+pub fn con_pagina() -> bool {
+    instalada() && !SIN_PAGINA.load(Ordering::Relaxed)
 }
 
 /// Si esta corrida pasó por [`instalar`]: sin eso no hay menús de mods.

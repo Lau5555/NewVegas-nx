@@ -4,6 +4,58 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Dependencia del EXE y orden del arranque
+
+Lectura de la rama de integración hasta `d2f48a230`. El camino revisado
+de carga en host y engine-core sigue igual que en b262. Proyecto separado
+NVRS-Native en `08dbf66`. No se modificó ninguno de los dos motores.
+
+**Qué usa.** `nvswitch/src/bin/nvhost.rs:2238` entra por
+`host/src/lib.rs:251`. Las funciones traducidas corren en Rust.
+`engine-core/src/exe.rs:23,222,251` comprueba la versión y mapea
+`.rdata`, `.data`, `.tls` y `CONST` (2.694.604 bytes de tamaño virtual
+total). Incluyen cadenas, constantes, tablas de métodos, globales y
+estado inicial de hilo. `engine.rs:685,746` usa además las importaciones
+para conectar direcciones con funciones de plataforma y fija el directorio.
+La comprobación del perfil GOG incluye la sección de código, que no se ejecuta.
+
+**Por qué no basta con Engine::new.** `static_init.rs:34,578` recorre
+dos listas en la memoria del juego. La tabla Rust describe qué hacer
+con muchas entradas, pero no sustituye su orden ni todos sus datos.
+El arranque b262 informa 50.324 funciones traducidas y 17.736 inicializadores
+(16.936 por tabla, 798 por dirección, 2 por plataforma, ninguno omitido).
+Es una cuenta del arranque, no una prueba de independencia del archivo.
+
+**Cambio útil en el port.** En Horizon hay tres lecturas completas en
+`verify`, `map_data_sections` y `Engine::with_exe`. Cada análisis de
+secciones también copia los bytes a vectores (`exe.rs:104–116`).
+En 12 registros de las tres series del refugio b262 el intervalo 5b–5d
+dio 1,4–1,7 s, mediana 1,5 s. Incluye mapear y registrar, excluye la
+primera verificación. No es el ahorro esperado. Probar una sola lectura,
+validar una vez y conservar únicamente las cuatro secciones necesarias
+y la lista de importaciones hasta instalar ambas. Liberar el archivo antes
+de crear el motor para limitar el pico de RAM. Conservar los errores de
+versión, los perfiles admitidos, directorio y orden. Comparar arranque en
+frío, RAM máxima, importaciones e inicializadores. Otra simplificación
+es compartir el recorrido de inicializadores con un aviso de progreso
+para Switch en lugar de duplicarlo en `host/src/lib.rs:940`.
+
+**Independencia real.** Separar el lector de archivo del consumidor de
+datos. Inventariar por subsistema las lecturas previas a la primera escritura,
+incluidas las de memoria directa, con trazas de arranque, carga, juego,
+mods y guardado en pruebas aisladas. Las trazas dan cobertura parcial.
+Migrar por familias a estructuras y tablas propias, comprobar cada familia
+contra el arranque de referencia y detectar accesos residuales. No cambiar
+direcciones globalmente ni distribuir secciones, volcados o tablas del juego.
+Una caché generada desde el EXE seguiría dependiendo del original.
+
+**Proyecto separado.** NVRS-Native 004 lee estáticos de dos celdas desde
+ESM/BSA y dibuja tres vistas en PC sin EXE. Siguen materiales y texturas
+(005) y cámara (006). Aún faltan simulación, actores, guiones, guardado y
+compatibilidad con mods. Para FPS del port actual importa agrupar datos
+de uso frecuente y reducir trabajo por cuadro. Reordenar archivos o
+ahorrar lecturas del arranque por sí solo no acelera una pelea.
+
 ## 26/12/2026 · Humanos, criaturas e IA
 
 El usuario observa más costo con humanos. La ruta existente mezcla bandidos

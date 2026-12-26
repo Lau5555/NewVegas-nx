@@ -3,6 +3,7 @@
 //! despiertos, y si es porque se mueven o porque comparten isla con uno que se mueve.
 
 use engine_core::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,47 @@ const EVERY: Duration = Duration::from_secs(2);
 fn encendida() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("NVSW_FISICA_CUENTA").is_ok_and(|v| v.trim() == "1"))
+}
+
+// Sólo con NVSW_FISICA_CUENTA y NVSW_SUENO. Eventos por isla, no por hueso.
+// No retenemos punteros entre pasos (Havok puede mover o destruir la isla).
+fn detalle() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| encendida() && std::env::var("NVSW_SUENO").is_ok_and(|v| v.trim() == "1"))
+}
+
+pub(super) enum Evento {
+    Veto,
+    Duerme,
+    Despierta,
+    Fusion,
+    Cancelada,
+}
+
+static EVENTOS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+
+fn muerto(e: &Engine, entity: u32) -> bool {
+    e.mem.u32(entity + 0x2c) & 0x7f == LAYER_DEAD_BIPED
+}
+
+pub(super) fn evento(e: &Engine, island: u32, tipo: Evento) {
+    if !detalle() {
+        return;
+    }
+    let entities = e.mem.u32(island + ISLAND_ENTITIES);
+    let size = e.mem.u32(island + ISLAND_ENTITY_COUNT);
+    if (0..size).any(|i| muerto(e, e.mem.u32(entities + 4 * i))) {
+        EVENTOS[tipo as usize].fetch_add(1, Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct Sueno {
+    huesos: u32,
+    sin_sueno: u32,
+    pendientes: u32,
+    retenidos: u32,
+    por_otros: u32,
 }
 
 /// Los pares de choque de una isla despierta.
@@ -109,19 +151,40 @@ pub fn tras_paso(e: &Engine, world: u32) {
     // Islas despiertas donde algunos cuerpos ya están quietos y otros no.
     let mut held = 0u32;
     let mut pairs = Pares::default();
+    let mut sueno = Sueno::default();
+    let medir = detalle();
     for index in 0..count {
         let island = e.mem.u32(islands + 4 * index);
         let entities = e.mem.u32(island + ISLAND_ENTITIES);
         let size = e.mem.u32(island + ISLAND_ENTITY_COUNT);
         let mut quiet = 0u32;
+        let mut dead = 0u32;
+        let mut pending = 0u32;
         for slot in 0..size {
-            let motion = e.mem.u32(entities + 4 * slot) + ENTITY_MOTION;
+            let entity = e.mem.u32(entities + 4 * slot);
+            let motion = entity + ENTITY_MOTION;
             if e.mem.u8(motion + 8) == MOTION_KEYFRAMED {
                 keyframed += 1;
             }
             let checks = |at: u32| e.mem.u16(motion + at) & 0x7f;
-            if checks(0xa).max(checks(0xc)) > STILL_CHECKS {
+            let ready = checks(0xa).max(checks(0xc)) > STILL_CHECKS;
+            if medir && muerto(e, entity) {
+                dead += 1;
+                pending += u32::from(!ready);
+                sueno.sin_sueno += u32::from(e.mem.u8(motion + 9) == 0xff);
+            }
+            if ready {
                 quiet += 1;
+            }
+        }
+        if dead != 0 {
+            sueno.huesos += dead;
+            sueno.pendientes += pending;
+            if quiet < size {
+                sueno.retenidos += dead - pending;
+                if pending == 0 {
+                    sueno.por_otros += dead;
+                }
             }
         }
         pairs.sumar(e, island);
@@ -136,4 +199,13 @@ pub fn tras_paso(e: &Engine, world: u32) {
         "[fisica258] pasos={steps} islas={count} dormidas={asleep} cuerpos={bodies} animados={keyframed} quietos={still} mayor={largest} mezcladas={held} busquedas={searches} ahorradas={reuses} pares={} inertes={} inertes_vivos={} cadaver_fijo={}",
         pairs.todos, pairs.inertes, pairs.inertes_vivos, pairs.cadaver_fijo
     ));
+    if medir {
+        let [veto, duerme, despierta, fusion, cancelada] =
+            EVENTOS.each_ref().map(|v| v.swap(0, Relaxed));
+        let habilitado = e.mem.u8(world + 0xd5);
+        engine_core::avisos::dejar(format!(
+            "[sueno] mundo={habilitado} huesos={} sin_sueno={} pendientes={} retenidos={} por_otros={} veto={veto} duerme={duerme} despierta={despierta} fusion={fusion} cancelada={cancelada}",
+            sueno.huesos, sueno.sin_sueno, sueno.pendientes, sueno.retenidos, sueno.por_otros
+        ));
+    }
 }

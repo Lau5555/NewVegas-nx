@@ -4,6 +4,89 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
+
+**Corrección de la entrada anterior.** En el refugio hubo fallas en las
+cuatro pasadas de la comparación con `DKP_BARRIER=full`. En las pasadas
+2 y 3 de limpieza, la textura HDR nueva salió de un bloque nuevo y en cero.
+Baja la prioridad de cambiar la reutilización en el puente.
+
+**Registros.** En el primer aviso HDR de 1280×720 de cada pasada, la serie
+de limpieza mostró dos lecturas con iguales cantidades de píxeles no finitos
+(6844, 7349, 6787 y 6761 por par). En la serie de barreras pasó en las dos
+últimas (7217 y 7439). En los seis pares también coinciden los puntos
+brillantes y el máximo. En las primeras dos de barreras apareció una sola
+línea de ese tamaño (36024 y 36199). Los totales no indican coordenadas.
+
+**Qué identifica el código.** En `crates/d3d9-wgpu/src/bright.rs:279–292`
+el monitor evita repetir un ID por cuadro. En `judge` guarda el ID pero no lo
+imprime. Los pares dicen `drawn into, then left` (`device.rs:3752`).
+Son dos ID distintos observados al dejar el destino de dibujo. Ninguna de
+esas lecturas está marcada como destino de StretchRect. El monitor sólo
+toma la primera lectura de cada ID y no reconstruye su historial.
+
+- `device.rs:8564–8655` usa copia directa para profundidad. Para color
+  de una muestra, StretchRect llama a `blit_into` y dibuja un triángulo
+  (`8542`). La ruta de varias muestras puede resolver primero.
+- `copy_for_sampling` (`4401–4432`) copia cuando un dibujo lee su propio
+  destino. Crea el auxiliar de color con `target=false`. Por
+  `texture_usage` (2853) y `wgpu-dk/src/objetos.rs:741` ese auxiliar
+  no lleva compresión de render. También existen copias directas en
+  `update_texture` y `get_render_target_data` (11755 y 12211).
+- Las copias directas pasan por `wgpu-dk/src/ejecutar.rs:272` y
+  `native/bridge.c:2232`. ReNuT Ultimate (5c5e409a) usa la misma llamada
+  en `plume_deko3d_commands.cpp:2205,2389`. Su copia regional además acota
+  el rectángulo a las dos imágenes. En deko3d 0.5.0 `dkCmdBufCopyImage`
+  usa `BlitCopyEngine` (`dk_image.cpp:506–548`). La comprobación
+  `m_blockW > 1` ahí se refiere a formatos de bloques, no a la compresión
+  de color por hardware. ReNuT también permite comparar copia directa
+  con un dibujo de pantalla completa (`gpu/render/fxaa.cpp:431–452`).
+  Sólo interesa la técnica de copia.
+
+**Conclusión y próximo paso.** Falta demostrar que hubo una copia directa
+entre ambos destinos comprimidos. También podrían compartir una entrada
+dañada. Antes de reemplazar el copiador, registrar en los cuadros
+observados el ID que ya tiene el monitor, los ID de origen y destino
+de copias y dibujos HDR, su orden y la compresión efectiva. Si aparece
+una copia directa, comparar el origen antes y el destino después de ella.
+Si ambos ya estaban dañados, seguir el primer dibujo que los alimenta.
+Sólo lectura de código y ocho registros, sin compilar ni usar la consola.
+
+## 26/12/2026 · Refugio en b262, ReNuT y deko3d
+
+**Medido.** En las cuatro pasadas del refugio con compresión, el contador
+HDR detectó inválidos incluso con limpieza. Últimos totales de barreras
+en los registros de b262, en orden de pasada, 55.558 / 56.233 / 58.429 /
+58.523. Cero ligeras en todas. El cierre de carga de b261 tiene otra traza,
+en Havok. No hay evidencia que lo atribuya a deko3d.
+
+**Corrección al orden de prueba del informe de imagen rota.** En b262
+(`eb1a01e73`), `DKP_BARRIER=full` sería redundante en esas condiciones.
+Con `NVSW_BARRERA_LIGERA=0`, `wgpu-dk/src/ejecutar.rs:175–178,222–225`
+incluye L2. `native/bridge.c:1364–1376` ya elige Full y el final también
+la fuerza. Ese ajuste sólo cambia la intensidad de una barrera solicitada.
+ReNuT Ultimate (`5c5e409a`, `gpu/render/textures.cpp:3222`) espera también
+al salir de copia. En nuestro puente `copied` fuerza Full en la próxima
+barrera, pero la decisión de pedirla depende de los accesos registrados.
+
+**Pista para probar.** ReNuT guarda imágenes por formato, dimensiones,
+muestras, niveles, flags y teselas, y separa las pendientes de la GPU
+(`plume_deko3d.cpp:818–825,2399–2431`). Nuestro `make_memory_from`
+(`bridge.c:460–478,854–861`) compara tamaño alineado y flags del bloque.
+deko3d 0.5.0 elige el tipo de memoria en `dk_image.cpp:453–456,496`
+y para tipos especiales remapea en `MemBlock::getGpuAddrForImage`.
+Esto permite investigar cambios de tipo al reutilizar un bloque. No
+demuestra corrupción ni un defecto de la biblioteca.
+
+**Siguiente prueba con permiso.** En b262, mismo recorrido, compresión
+activa y monitor HDR encendido, comparar sin ajuste / `NV_B_BARRERAS=todas`
+/ todas / sin ajuste. La clave está en el ELF y `riesgos.rs:85–93`.
+Verificar que aumenten las barreras y comparar los inválidos por cuadro.
+Agrega barreras entre comandos de las listas, no entre dibujos del mismo
+pase. Si mejora, localizar la transición omitida y controlar el efecto
+del cambio de tiempos. Si persiste, aislar la reutilización entre formatos
+con una clave de imagen como la de ReNuT. Sólo revisión local, sin consola.
+
 ## 26/12/2026 · Cierre en la carga de b261
 
 El ELF confirma recursión en la cola de Havok. El original también recurre.

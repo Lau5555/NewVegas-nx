@@ -155,10 +155,23 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 
 - **El descarte del color era una sospecha falsa.** `dkp_end_pass` sólo descarta con `StoreOp::Discard`, y ningún crate del motor lo pide.
 - **Causa: todavía sin saber.** Leyendo deko3d quedan estas candidatas, todas sin probar:
-  1. **Barrera corta** al leer un destino comprimido: `DkBarrier_Primitives` en vez de `Full`.
+  1. ~~Barrera corta~~ al leer un destino comprimido: `DkBarrier_Primitives` en vez de `Full`. **Probada: no es** (abajo).
   2. **Bloque reutilizado:** la misma memoria pasa de un tipo de compresión a otro (32 a 64 bits) y se le cambia el mapa sin más.
   3. **Copias entre imágenes comprimidas**, con el copiador o el motor 2D.
-- **Opción nueva, sin build:** `NVSW_COMPRESION=sin-hdr` no comprime los destinos en coma flotante y conserva la compresión en los demás. Sin valor, todo queda como antes. Es un rodeo, no la causa: la escena HDR pierde la compresión, así que puede perder parte del +2 a +4 %.
+- **Opción nueva, necesita la próxima build:** `NVSW_COMPRESION=sin-hdr` no comprime los destinos en coma flotante y conserva la compresión en los demás. Sin valor, todo queda como antes. Es un rodeo, no la causa: la escena HDR pierde la compresión, así que puede perder parte del +2 a +4 %.
 - **Orden de prueba, mismo refugio y contador HDR:**
   1. `DKP_BARRIER=full` con la b262, sin build nueva. Si da 0 inválidos, es una barrera y el arreglo conserva la compresión entera.
   2. Con la build siguiente, `NVSW_COMPRESION=sin-hdr`: inválidos y FPS contra `NVSW_COMPRESION` en `1` y en `0`.
+
+### `DKP_BARRIER=full` con la b262 (26/12): no arregla
+
+| Pasada | Barrera | Lecturas | Con valores inválidos | Primer cuadro malo |
+|---|---|---:|---:|---:|
+| 1 | normal | 706 | 600 | 1801 |
+| 2 | full | 707 | 603 | 1789 |
+| 3 | full | 713 | 606 | 1777 |
+| 4 | normal | 561 | 455 | 1781 |
+
+- Falla 4 de 4, igual con las dos. FPS dentro del ruido. Sin cierres.
+- Descarta que la barrera pedida sea floja. No descarta que falte pedir alguna: `full` sólo refuerza las que ya se piden.
+- **Datos:** `~/fnv/medidas/claude-b262-refugio-barrera-1611`. **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-barrera-262.sh`.

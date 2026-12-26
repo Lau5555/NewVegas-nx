@@ -24,6 +24,7 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 | **b258** | La b257 (memoria contigua) más lo de la lista de abajo. Jugada 22 minutos sin cierres. **No aprobada:** un toque corto de ZR a veces no dispara (visto jugando; el 3 de 20 de las pruebas era un error de medición) y hay disparos que suenan tarde o faltan | No |
 | **b259** | La b258 más guardado seguro, menos cola de sonido y el rastro de ZR (lista de abajo). ZR 60 de 60 en prueba, sonido sin cortes de cola y guardado bien (PROBLEMAS.md). **En la ruta B.** El usuario jugó una partida con el rastro (144 toques) y ZR todavía pierde algunos: el arreglo va para la b260 | Todavía no: el usuario no la aprobó (25/12) |
 | **b260** | Todo lo de la b259 más ZR, el menú «Mods», la carpeta `mods` y los ajustes del usuario del 25/12 (lista de abajo). Commit `f50e20b29`, CI `51895859841`: **compiló bien e instalada en la ruta B el 26/12. Sin probar.** Hereda `NVSW_COMPRESION=1`, sospechosa de la imagen rota de la b259 | No, hasta probarla |
+| **b261** | La b260 con el arreglo del cierre al activar un mod de carpeta, el aviso «Mods saved» y el guardado en cada cambio. Commit `a98447cc0`. **Instalada y jugada por el usuario el 26/12**; sin medir FPS. |
 
 - El código de la b258 está en `local/switch-phase-b222`, ya unido con la b257 (`local/switch-phase-b255-cinco`).
 - **Qué parte de la b257 ayuda: la memoria contigua** (tabla en PROBLEMAS.md). `NV_PAR_RENDER` y `NVSW_ADELANTO` no suman nada visible en pelea.

@@ -4,8 +4,23 @@ Para un agente que llega de cero. Port de nv-rs (Fallout: New Vegas en Rust) a u
 relojes de fábrica y calidad de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráficos. Reglas y mapa del proyecto: [README.md](README.md).
 
 **Builds:** la **b256** está terminada. La **b257** (memoria contigua, `NV_PAR_RENDER`, lectura adelantada) es la más rápida medida y no tuvo cierres; le falta una sesión larga.
-La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** compiló y se instaló el 26/12; falta probarla. La b254 y la b255 no se usan (error del compilador, ya resuelto).
+La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** se cierra al abrir con un mod de carpeta activo. La **b261** (commit `a98447cc0`) lo arregla y es la instalada: el usuario la jugó el 26/12, abre, el menú «Mods» anda y The Living Desert carga ([guía](../MODS.md)); faltan rutas de FPS y una sesión larga. La b254 y la b255 no se usan (error del compilador, ya resuelto).
 Todos los ms son por cuadro y los porcentajes salen de perfiles, con el perfilador puesto. Los renglones inclusivos se solapan: no se suman.
+
+## Lo más difícil ahora (26/12) — leer primero
+
+Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no una medida.
+
+| # | Problema | Por qué cuesta | Próximo paso | Detalle |
+|---|---|---|---|---|
+| 1 | **Peleas grandes: 5 a 14 FPS** | El paso de Havok es el 55,5 % del cuadro (b253) y no hay una función cara: el costo es la cantidad de choques. Dos hilos (`NVSW_FISICA_HILOS=1`) dieron poco o ruido | Medir `NVSW_FISICA_CUENTA=1` (pares que no mueven nada, cadáveres despiertos); después `NVSW_CAJA_TERRENO=1` | §1 y «Física» en §7 |
+| 2 | **30 FPS al aire libre: frenan el principal y la GPU** | Los dos tienen que bajar de 33,3 ms. El trabajo del principal está muy repartido. El cuadro solapado es lo que más podría dar y lo más riesgoso | Medir los tiempos de GPU (`NV_B_GPU_TIEMPOS=1`). Después, `NVSW_CANALES_VISTA=1` y `NVSW_ALFA_GPU=1`: escritos, apagados, sin compilar enteros para la consola; no están en la b261 | §2 |
+| 3 | **Tirones** (hasta 2 s) | Varias causas distintas; la de 2,0 s no se conoce y no se repite a pedido | Cruce de celdas y pipelines creadas en el momento | §3 |
+| 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | Un registro apagado que diga cuándo carga cada celda y cuándo se oculta su trozo lejano. Propuesto; sin OK del usuario | §7 |
+
+- **En pausa por decisión del usuario:** la imagen rota del refugio. No retomar.
+- **Sin medir:** cuánto pesa The Living Desert (unos 1.167 personajes y criaturas más). Para comparar FPS con medidas viejas, apagarlo, con el OK del usuario y una partida que no se haya guardado con él.
+- **Se puede avanzar sin consola** en 1 y en el diseño de 2: ver «Por dónde empezar sin consola». Antes, leer «Descartado con medidas».
 
 ## Dónde estamos
 

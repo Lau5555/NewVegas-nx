@@ -1779,7 +1779,11 @@ pub fn internal_activate_island(e: &mut Engine, world: Ptr, island: Ptr, flag: u
     #[cfg(target_os = "horizon")]
     {
         use super::cuenta::{evento, Evento};
-        let tipo = if flag == 0 { Evento::Fusion } else { Evento::Despierta };
+        let tipo = if flag == 0 {
+            Evento::Fusion
+        } else {
+            Evento::Despierta
+        };
         evento(e, island, tipo);
     }
     let inactive_data = e.mem.u32(world + WORLD_INACTIVE_ISLANDS);

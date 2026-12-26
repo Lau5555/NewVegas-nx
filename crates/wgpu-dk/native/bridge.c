@@ -291,6 +291,7 @@ typedef struct {
     Context *ctx;
     DkMemBlock memory;
     DkImage image;
+    uint32_t flags; // as make_memory_from took them, for destroy_memory
     bool reused; // `memory` came from the pool of parked blocks
 } Texture;
 
@@ -453,6 +454,46 @@ void dkBhReport(DkResult result, const char *message) {
     debug_message(NULL, "deko3d", result, message);
 }
 
+// `NVSW_COMPRESION_JUSTA=1` (off by default; the broken HDR image of b259). deko3d maps every image
+// block a third time with a compressible kind (`MemBlock::initialize`, NvKind_C32_2CRA), compressed
+// image or not. If the system hands out compression tags per mapping, thousands of plain textures
+// take them too. With the option only the blocks whose image needs a special kind get that mapping;
+// for the rest it is made with the plain kind, at an address nothing uses.
+static bool exact_compression(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("NVSW_COMPRESION_JUSTA");
+        on = v && strtoul(v, NULL, 10) != 0;
+    }
+    return on != 0;
+}
+
+// Set around dkMemBlockCreate, on the thread that makes the block.
+static _Thread_local bool plain_block;
+// Mappings asked with the compressible kind, and how many were made plain.
+static uint64_t compressible_maps[2];
+
+// Pool only, never handed to deko3d: a block whose compressible mapping is plain. Kept apart so a
+// compressed image never takes one.
+#define PLAIN_BLOCK (1u << 31)
+
+Result __real_nvAddressSpaceMap(NvAddressSpace *a, u32 handle, bool cacheable, NvKind kind, iova_t *out);
+Result __wrap_nvAddressSpaceMap(NvAddressSpace *a, u32 handle, bool cacheable, NvKind kind, iova_t *out) {
+    if (kind == NvKind_C32_2CRA) {
+        __atomic_fetch_add(&compressible_maps[0], 1, __ATOMIC_RELAXED);
+        if (plain_block) {
+            __atomic_fetch_add(&compressible_maps[1], 1, __ATOMIC_RELAXED);
+            kind = NvKind_Generic_16BX2;
+        }
+    }
+    return __real_nvAddressSpaceMap(a, handle, cacheable, kind, out);
+}
+
+void dkp_compression_stats(uint64_t *out) {
+    out[0] = __atomic_load_n(&compressible_maps[0], __ATOMIC_RELAXED);
+    out[1] = __atomic_load_n(&compressible_maps[1], __ATOMIC_RELAXED);
+}
+
 // The parked blocks given back, the pool left open ([`make_memory`] after a refusal).
 static void shed_pool(void);
 
@@ -480,7 +521,8 @@ static DkMemBlock make_memory_from(DkDevice device, uint64_t size, uint32_t flag
     mutexUnlock(&pool_lock);
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, device, wanted);
-    maker.flags = flags;
+    maker.flags = flags & ~PLAIN_BLOCK;
+    plain_block = (flags & PLAIN_BLOCK) != 0;
     uint64_t started = armGetSystemTick();
     DkMemBlock block = dkMemBlockCreate(&maker);
     stat_end(stat_block_create, started);
@@ -492,6 +534,7 @@ static DkMemBlock make_memory_from(DkDevice device, uint64_t size, uint32_t flag
         block = dkMemBlockCreate(&maker);
         stat_end(stat_block_create, started);
     }
+    plain_block = false;
     if (block) {
         __atomic_fetch_add(&live_blocks, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&live_bytes, wanted, __ATOMIC_RELAXED);
@@ -851,7 +894,10 @@ void *dkp_texture(void *ptr, const DkpTextureDesc *desc) {
         maker.tileSize = (DkTileSize)tile;
     }
     dkImageLayoutInitialize(&layout, &maker);
-    texture->memory = make_memory_from(ctx->device, dkImageLayoutGetSize(&layout), DkMemBlockFlags_Image | gpu_flags,
+    const bool special = (maker.flags & DkImageFlags_HwCompression) ||
+                         (desc->format >= DkImageFormat_S8 && desc->format <= DkImageFormat_ZF32_X24S8);
+    texture->flags = DkMemBlockFlags_Image | gpu_flags | (!special && exact_compression() ? PLAIN_BLOCK : 0);
+    texture->memory = make_memory_from(ctx->device, dkImageLayoutGetSize(&layout), texture->flags,
                                        &texture->reused);
     if (!texture->memory) {
         free(texture);
@@ -888,7 +934,7 @@ void dkp_texture_free(void *ptr) {
     Texture *texture = ptr;
     if (!texture)
         return;
-    destroy_memory(texture->memory, DkMemBlockFlags_Image | gpu_flags);
+    destroy_memory(texture->memory, texture->flags);
     free(texture);
 }
 

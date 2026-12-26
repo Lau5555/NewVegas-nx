@@ -222,6 +222,7 @@ unsafe extern "C" {
     /// Plan 6b, E4b: atados, el mismo pipeline otra vez, pipeline nuevo con los mismos shaders.
     pub fn dkp_bind_stats(out: *mut u64);
     pub fn dkp_program_stats(out: *mut u64);
+    pub fn dkp_compression_stats(out: *mut u64);
 
     pub fn dkp_uam_compile(stage: i32, glsl: *const c_char, size: *mut usize) -> *mut u8;
     pub fn dkp_uam_free(dksh: *mut c_void);

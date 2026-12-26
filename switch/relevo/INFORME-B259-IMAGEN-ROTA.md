@@ -246,7 +246,7 @@ FPS, orden normal / `sin-hdr` / `sin-hdr` / normal (promedio de dos pasadas):
 
 **Qué significa:** la falla necesita destinos HDR comprimidos. `sin-hdr` es un rodeo, no el arreglo, y cuesta alrededor de 1 FPS en el refugio y medio o menos afuera.
 
-**Sin comprobar:** el primer comando que daña la imagen (`NVSW_RASTRO_HDR=1` sigue sin probarse), el costo en peleas, y si la imagen rota altera los FPS de la compresión normal en el refugio.
+**Sin comprobar:** el primer comando que daña la imagen (ver el rastro, al final), el costo en peleas, y si la imagen rota altera los FPS de la compresión normal en el refugio.
 
 Datos: `medidas/claude-b263-refugio-sinhdr-1841`, `-1913` y `-fps-1920`. La `-1912` no arrancó.
 
@@ -259,3 +259,38 @@ Arreglo escrito el 26/12 en `crates/engine-typed/src/havok/casts.rs`: si el mund
 ## Primer intento con `NVSW_RASTRO_HDR=1` (b263, 26/12, 20:00): sin datos
 
 El juego se cerró al entrar al refugio por la cola de la física (ver `PROBLEMAS.md`, `NVSW_COLA_HAVOK`), antes de guardar una línea del registro. No dice nada sobre la imagen. Hay que repetirla.
+
+## Rastro HDR completo (b263, 26/12, 20:05): dónde nace la falla
+
+Una pasada, con `NVSW_RASTRO_HDR=1` y `NVSW_COLA_HAVOK=1`. Terminó sin cierres. Una sola pasada no demuestra que esa protección evite el cierre.
+
+Primer cuadro malo: 1759, primera entrada al refugio. Último leído sano: 1488. Desde el 1759, todos malos. T9 y T14 son 1280x720, Rgba16Float, comprimidas. Orden en el 1759:
+
+1. Se crea T14.
+2. Tres pasadas dibujan la escena en T9. El monitor la lee: **0 inválidos**.
+3. Un dibujo a pantalla completa, sin mezcla, copia T9 a T14 (carga, no limpia; programa `#9299bc36`).
+4. El monitor lee T14: **36.502 inválidos**, máximo 65504.
+5. T9 lee T14 en 58 dibujos y así la falla vuelve a la escena. En el cuadro siguiente ya hay inválidos en una 1280x720 y pasan a las chicas.
+
+El mismo programa, leyendo T9 y escribiendo en T10 (640x256), salió sano en ese cuadro.
+
+**Qué significa:** la falla aparece en la copia de T9 a T14, una textura recién creada. No viene de los dibujos de la escena.
+
+### Hipótesis nueva: se agotan o se comparten las marcas de compresión
+
+- La GPU guarda aparte, en un espacio limitado, las marcas que dicen cómo está comprimido cada bloque.
+- deko3d (`dk_memblock.cpp`, `MemBlock::initialize`) mapea **todos** los bloques de imagen con un tipo comprimible (`NvKind_C32_2CRA`), también los de texturas comunes. Después (`getGpuAddrForImage`) sólo cambia el tipo de los que lo usan.
+- Al entrar al refugio la placa pasa de 2.176 a 2.892 bloques (412 a 534 MiB; ese total no es sólo de imágenes).
+- Si el sistema entrega marcas por mapa y se quedan cortas, T14 puede quedar sin marcas propias. Explicaría que haga falta la compresión, que empiece con una textura nueva, que siga en todos los cuadros y que no la arreglen limpiar ni las barreras.
+- **No está demostrado:** no hay documentación a mano de cómo reparte esas marcas el sistema de la consola. También siguen posibles una lectura mala de T9 comprimida y una copia que no cubra todo.
+
+### Preparado: `NVSW_COMPRESION_JUSTA=1` (apagado)
+
+- Sólo los bloques de imágenes comprimidas o de profundidad piden el mapa comprimible; el resto usa el común. Los bloques guardados de cada clase no se mezclan. No quita compresión a ninguna imagen.
+- Código: `crates/wgpu-dk/native/bridge.c` y `--wrap=nvAddressSpaceMap` en `crates/nvswitch/build.rs`.
+- `log.txt` dice `mapas comprimibles pedidos N, hechos sin compresión M`. Con la opción, M tiene que ser mayor que 0; si no, la prueba no vale.
+- Comprobado en la PC: `bridge.c` compila con la herramienta de Switch y enlaza con deko3d y libnx; `wgpu-dk`, 20 pruebas bien (no cubren esta opción). **Sin compilar el binario entero ni probar en la consola.**
+
+**Prueba (build nueva, con permiso):** misma ruta, compresión normal, monitor HDR encendido, `NVSW_COMPRESION_JUSTA` 0 / 1 / 1 / 0. Aprobado: 0 inválidos con 1 y falla con 0. Después, FPS aparte. Si con 1 falla igual, la hipótesis cae y sigue `sin-hdr` sólo para la copia T14.
+
+Datos: `medidas/claude-b263-refugio-rastrohdr-2005`.

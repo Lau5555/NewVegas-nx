@@ -95,6 +95,13 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
         unsafe {
             crate::ffi::dkp_program_stats(programas.as_mut_ptr())
         };
+        // La imagen rota de la b259: cuántos bloques de imagen piden compresión sin usarla.
+        #[cfg(target_os = "horizon")]
+        {
+            let mut mapas = [0u64; 2];
+            unsafe { crate::ffi::dkp_compression_stats(mapas.as_mut_ptr()) };
+            crate::marca(&format!("[wgpu-dk] mapas comprimibles pedidos {}, hechos sin compresión {} (NVSW_COMPRESION_JUSTA)", mapas[0], mapas[1]));
+        }
         crate::marca(&format!(
             "[base254] shaders: {} programas ({} KiB) en {} bloques, {} veces compartidos (NVSW_SHADERS_JUNTOS); barreras: {} de {} \
              ligeras (NVSW_BARRERA_LIGERA={}); compresión del color {} (NVSW_COMPRESION)",

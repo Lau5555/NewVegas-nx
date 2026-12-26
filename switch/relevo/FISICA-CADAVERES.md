@@ -5,6 +5,9 @@ pasadas de b261, durante los 30 s finales quedaron 68 y 44 cuerpos activos,
 21 animados en cada una y 32 y 40 pares cadáver-fijo. Un cuerpo puede formar
 varios pares. No se sabe si permanecieron activos los mismos huesos, si se
 reactivaron o si explican los cuadros de 62–172 ms de pruebas anteriores.
+Pista en los registros (sospecha, sin identificar los cuerpos): al final de la segunda pasada, `cuerpos` menos
+`animados` casi iguala a `quietos` (43, 20 y 23). Los cadáveres podrían estar listos y retenidos por otro cuerpo
+de su isla, o rechazados por la prueba final. La primera pasada es menos clara.
 En la primera pasada hay muestras de 35 cuerpos en la isla mayor y dos islas
 con parte de sus cuerpos quietos. Falta identificar sus capas.
 
@@ -41,6 +44,9 @@ si se observa una reactivación real o un cuerpo con sueño deshabilitado.
      `huesos` cuenta cuerpos, `sin_sueno` los de reloj 0xff, `pendientes` los
      que aún no pasan de 5. `retenidos` ya pasan pero algún vecino no.
      `por_otros` es el subconjunto donde sólo fallan otras capas.
+     `por_animados`: retenidos en islas donde lo único que no está listo es un cuerpo animado.
+     `listos`: la isla entera pasa los contadores y sólo queda la prueba final. `muertos_animados`:
+     cadáveres que son ellos mismos cuerpos animados.
    - Eventos acumulados en islas con esa capa. `veto` cuenta rechazos de
      velocidad, `duerme` aceptaciones, `cancelada` peticiones anuladas,
      `despierta` activaciones por cola y `fusion` activaciones al unir.

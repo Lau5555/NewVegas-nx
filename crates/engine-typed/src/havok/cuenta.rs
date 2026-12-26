@@ -72,6 +72,12 @@ struct Sueno {
     pendientes: u32,
     retenidos: u32,
     por_otros: u32,
+    /// Cadáveres listos en islas donde lo único que no está listo es un cuerpo animado.
+    por_animados: u32,
+    /// Cadáveres en islas con todos los cuerpos listos: ahí sólo falta la prueba final (`veto`) o el permiso del mundo.
+    listos: u32,
+    /// Cadáveres que son, ellos mismos, cuerpos animados.
+    muertos_animados: u32,
 }
 
 /// Los pares de choque de una isla despierta.
@@ -160,21 +166,24 @@ pub fn tras_paso(e: &Engine, world: u32) {
         let mut quiet = 0u32;
         let mut dead = 0u32;
         let mut pending = 0u32;
+        let mut restless_unanimated = 0u32;
         for slot in 0..size {
             let entity = e.mem.u32(entities + 4 * slot);
             let motion = entity + ENTITY_MOTION;
-            if e.mem.u8(motion + 8) == MOTION_KEYFRAMED {
-                keyframed += 1;
-            }
+            let animated = e.mem.u8(motion + 8) == MOTION_KEYFRAMED;
+            keyframed += u32::from(animated);
             let checks = |at: u32| e.mem.u16(motion + at) & 0x7f;
             let ready = checks(0xa).max(checks(0xc)) > STILL_CHECKS;
             if medir && muerto(e, entity) {
                 dead += 1;
                 pending += u32::from(!ready);
+                sueno.muertos_animados += u32::from(animated);
                 sueno.sin_sueno += u32::from(e.mem.u8(motion + 9) == 0xff);
             }
             if ready {
                 quiet += 1;
+            } else if !animated {
+                restless_unanimated += 1;
             }
         }
         if dead != 0 {
@@ -185,6 +194,11 @@ pub fn tras_paso(e: &Engine, world: u32) {
                 if pending == 0 {
                     sueno.por_otros += dead;
                 }
+                if restless_unanimated == 0 {
+                    sueno.por_animados += dead - pending;
+                }
+            } else {
+                sueno.listos += dead;
             }
         }
         pairs.sumar(e, island);
@@ -204,8 +218,9 @@ pub fn tras_paso(e: &Engine, world: u32) {
             EVENTOS.each_ref().map(|v| v.swap(0, Relaxed));
         let habilitado = e.mem.u8(world + 0xd5);
         engine_core::avisos::dejar(format!(
-            "[sueno] mundo={habilitado} huesos={} sin_sueno={} pendientes={} retenidos={} por_otros={} veto={veto} duerme={duerme} despierta={despierta} fusion={fusion} cancelada={cancelada}",
-            sueno.huesos, sueno.sin_sueno, sueno.pendientes, sueno.retenidos, sueno.por_otros
+            "[sueno] mundo={habilitado} huesos={} sin_sueno={} pendientes={} retenidos={} por_otros={} por_animados={} listos={} muertos_animados={} veto={veto} duerme={duerme} despierta={despierta} fusion={fusion} cancelada={cancelada}",
+            sueno.huesos, sueno.sin_sueno, sueno.pendientes, sueno.retenidos, sueno.por_otros,
+            sueno.por_animados, sueno.listos, sueno.muertos_animados
         ));
     }
 }

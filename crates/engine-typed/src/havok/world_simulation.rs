@@ -1776,7 +1776,6 @@ pub fn remove_entity_constraints(e: &mut Engine, entity: Ptr, out: Ptr) {
 pub fn internal_activate_island(e: &mut Engine, world: Ptr, island: Ptr, flag: u32) {
     let (world, island) = (world.addr(), island.addr());
 
-    #[cfg(target_os = "horizon")]
     {
         use super::cuenta::{evento, Evento};
         let tipo = if flag == 0 {
@@ -1922,7 +1921,6 @@ pub fn internal_deactivate_island(e: &mut Engine, world: Ptr, island: Ptr) {
     let count = e.mem.u32(island + ISLAND_ENTITY_COUNT);
     let passes = engine_core::typed_call!(crate::havok::FAMILY, 0x00d2_8560, crate::havok::pair_sorting_helpers::support_92_is_true_for_an_empty_array_and_quiet_motions_geometry::is_true_for_an_empty_array_and_quiet_motions(e,crate::word_as(world + WORLD_STEP_TIME),crate::word_as(entities),crate::word_as(count),crate::word_as(0xe0u32)))
         ;
-    #[cfg(target_os = "horizon")]
     {
         use super::cuenta::{evento, Evento};
         let tipo = if passes { Evento::Duerme } else { Evento::Veto };
@@ -2009,7 +2007,6 @@ pub fn queue_dirty_island(e: &mut Engine, world: Ptr, island: Ptr) {
     let island_addr = island.addr();
     let flags = e.mem.u8(island_addr + ISLAND_FLAGS_26);
     if flags & 0xc == 0 && flags & 3 != 0 {
-        #[cfg(target_os = "horizon")]
         super::cuenta::evento(e, island_addr, super::cuenta::Evento::Cancelada);
         e.mem
             .set_u8(island_addr + ISLAND_FLAGS_26, (flags & 0xdf) | 0x10);

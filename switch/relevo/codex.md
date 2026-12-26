@@ -4,6 +4,17 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · [Peleas grandes, 20 pasadas](PELEAS-CODEX.md)
+
+En las cinco pasadas de b261 con CSV, los segundos 6–14 de tiros
+tardaron más que los últimos seis. Medianas de 100 y 77 ms por cuadro.
+Los pares aumentan en las muestras finales. Falta medir el costo por tipo.
+El perfil b253 mezcla oleadas. En el hilo 32 el tipo 4 de los agentes de
+triángulos dedica 7,16 % a una llamada incluidos sus cálculos. El ELF b262
+conserva una reserva dinámica para cuatro filas de geometría. Prioridad
+a perfilar la pelea de 16 en b262 y probar arreglos fijos. Sólo análisis
+local, sin cambios al motor ni consola.
+
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 
 **Corrección de la entrada anterior.** En el refugio hubo fallas en las

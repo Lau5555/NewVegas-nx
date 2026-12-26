@@ -32,7 +32,7 @@ arreglo de ZR, el menú «Mods» y la carpeta `mods`) compiló y se instaló el 
 
 1. GPU: en cerca de la mitad de los tramos de la b259 es el límite muy probable. Confirmar con `NV_B_GPU_TIEMPOS=1`; después `NVSW_PREVIA_Z=2` (faltan fotos), comprimir la profundidad y contar los dibujos
    que quedan tapados del todo (idea de NoXblivion, última sección).
-2. Peleas grandes: manda la física. En dos hilos ya no se cierra (b259), pero la mejora es chica o ruido. Sigue: `NVSW_FISICA_CUENTA=1`, `NVSW_CAJA_TERRENO=1` y estudiar cómo aplazar las escrituras a la física (lo hace Fallout 4).
+2. Peleas grandes: manda la física. En dos hilos ya no se cierra (b259), pero la mejora es chica o ruido. `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1` ya se midieron (b261): sin pares inertes y sin ganancia. Sigue: `NVSW_SUENO=1` con la próxima build ([FISICA-CADAVERES.md](relevo/FISICA-CADAVERES.md)) y estudiar cómo aplazar las escrituras a la física (lo hace Fallout 4).
 3. Tirones: guardar (la foto al final baja de ~395 a ~278 ms; falta cargar esa partida tras reiniciar), cambio de arma, cruce de celdas, personaje que aparece (~250 ms), pipelines nuevas.
 4. Preparar un cuadro mientras se dibuja el anterior: lo que más podría dar y lo más riesgoso.
 5. Sesión de una hora cambiando de zona, por la memoria (cierre de la b241).
@@ -3473,7 +3473,7 @@ segundo y 1,6 s a 15. Además, por debajo de 20 FPS la física va en cámara len
 - **Candidato:** la búsqueda de triángulos se rehace en cada paso; `calcAabbAndQueryTree` acepta una caja guardada y `00d2d890` le pasa 0. Tope: 9 puntos, menos lo que
   cuesten los triángulos de más de una caja agrandada. Hay que invalidarla si cambia la forma.
 
-**Búsqueda contra el terreno, escrita (b258, apagada, sin compilar entera ni medir): `NVSW_CAJA_TERRENO=1`.** `havok/caja.rs` le da a `00d2d4f0` la caja guardada que el
+**Búsqueda contra el terreno, escrita (b258, apagada; medida en la b261, sin ganancia): `NVSW_CAJA_TERRENO=1`.** `havok/caja.rs` le da a `00d2d4f0` la caja guardada que el
 juego no usa. Se anula al crear el agente, al cambiar los filtros y cada 8 usos. Medir junto con `NVSW_FISICA_CUENTA=1` (`busquedas`, `ahorradas`). Mirar que nada atraviese el piso.
 
 **`NVSW_FISICA_HILOS=1` en la b256: se cierra al cargar la partida** (`00d93ba0: the flag … is waited on for ever`, hilo 18). Ya no es la falla de la b254. Sigue apagada.

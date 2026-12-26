@@ -4,7 +4,7 @@ Para un agente que llega de cero. Port de nv-rs (Fallout: New Vegas en Rust) a u
 relojes de fábrica y calidad de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráficos. Reglas y mapa del proyecto: [README.md](README.md).
 
 **Builds:** la **b256** está terminada. La **b257** (memoria contigua, `NV_PAR_RENDER`, lectura adelantada) es la más rápida medida y no tuvo cierres; le falta una sesión larga.
-La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** se cierra al abrir con un mod de carpeta activo. La **b261** (commit `a98447cc0`) lo arregla y es la instalada: el usuario la jugó el 26/12, abre, el menú «Mods» anda y The Living Desert carga ([guía](../MODS.md)); faltan rutas de FPS y una sesión larga. La b254 y la b255 no se usan (error del compilador, ya resuelto).
+La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** se cierra al abrir con un mod de carpeta activo. La **b261** (commit `a98447cc0`) lo arregla y es la instalada: el usuario la jugó el 26/12, abre, el menú «Mods» anda y The Living Desert carga ([guía](../MODS.md)); falta una sesión larga. **Esperan la próxima build** (escrito, sin compilar entero ni probar): el arreglo de las claves `[nv-rs ...]`, la fila «Modo prueba» y los tres interruptores de física de [FISICA-CADAVERES.md](FISICA-CADAVERES.md). La b254 y la b255 no se usan (error del compilador, ya resuelto).
 Todos los ms son por cuadro y los porcentajes salen de perfiles, con el perfilador puesto. Los renglones inclusivos se solapan: no se suman.
 
 ## Lo más difícil ahora (26/12) — leer primero
@@ -13,7 +13,7 @@ Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no un
 
 | # | Problema | Por qué cuesta | Próximo paso | Detalle |
 |---|---|---|---|---|
-| 1 | **Peleas grandes: 5 a 14 FPS** | El paso de Havok es el 55,5 % del cuadro (b253) y no hay una función cara: el costo es la cantidad de choques. Dos hilos (`NVSW_FISICA_HILOS=1`) dieron poco o ruido | Medir `NVSW_FISICA_CUENTA=1` (pares que no mueven nada, cadáveres despiertos); después `NVSW_CAJA_TERRENO=1` | §1 y «Física» en §7 |
+| 1 | **Peleas grandes: 5 a 14 FPS** | El paso de Havok es el 55,5 % del cuadro (b253) y no hay una función cara: el costo es la cantidad de choques. Dos hilos (`NVSW_FISICA_HILOS=1`) dieron poco o ruido | Ya medidos en la b261: no hay pares inertes que saltar y `NVSW_CAJA_TERRENO=1` no dio ganancia. Sigue, con la próxima build: `NVSW_SUENO=1` con `NVSW_FISICA_CUENTA=1` (por qué no se duermen los cadáveres); después, por separado, `NVSW_MOPP_BLOQUES=1` y `NVSW_VELOCIDADES_PAR=1`. Ver [FISICA-CADAVERES.md](FISICA-CADAVERES.md) | §1 y «Física» en §7 |
 | 2 | **30 FPS al aire libre: frenan el principal y la GPU** | Los dos tienen que bajar de 33,3 ms. El trabajo del principal está muy repartido. El cuadro solapado es lo que más podría dar y lo más riesgoso | Medir los tiempos de GPU (`NV_B_GPU_TIEMPOS=1`). Después, `NVSW_CANALES_VISTA=1` y `NVSW_ALFA_GPU=1`: escritos, apagados, sin compilar enteros para la consola; no están en la b261 | §2 |
 | 3 | **Tirones** (hasta 2 s) | Varias causas distintas; la de 2,0 s no se conoce y no se repite a pedido | Cruce de celdas y pipelines creadas en el momento | §3 |
 | 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
@@ -66,10 +66,13 @@ Mientras el 32 trabaja, el principal dibuja, actualiza el sonido y **espera el 3
 | Cambio | Interruptor | Qué se espera |
 |---|---|---|
 | Física en dos hilos | `NVSW_FISICA_HILOS=1` (apagado) | La palanca más grande. En la b254 y la b256 se cerraba al cargar; causa muy probable: una espera que se rendía en milésimas |
-| Guardar la búsqueda de triángulos entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Tope: 9 puntos. Mirar que nada atraviese el piso |
+| Guardar la búsqueda de triángulos entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Medida en la b261: ahorra ~86 % de las búsquedas, pero sin ganancia de FPS (la diferencia cae dentro del ruido). Queda apagada |
 | Árbol MOPP: sin limpiar 640 bytes por recursión ni pedir el gestor de memoria en cada hoja | — | El recorrido entero pesa 3,2 |
 | Fichas de triángulo y transformaciones copiadas de a 16 bytes | — | Chico |
-| Contador de islas, cuerpos despiertos y pares que no mueven nada | `NVSW_FISICA_CUENTA=1` (apagado) | Sólo mide |
+| Contador de islas, cuerpos despiertos y pares que no mueven nada | `NVSW_FISICA_CUENTA=1` (apagado) | Sólo mide. En la b261, `inertes=0`: no hay pares que saltar |
+| Motivo por el que una isla no se duerme | `NVSW_SUENO=1` (apagado, sin compilar entero) | Sólo mide: líneas `[sueno]` |
+| Árbol MOPP: limpiar y copiar memoria por bloques | `NVSW_MOPP_BLOQUES=1` (apagado, sin compilar entero) | Medir sola |
+| Solver: menos lecturas de velocidad por par de filas (estimado: menos de 1 punto) | `NVSW_VELOCIDADES_PAR=1` (apagado, sin compilar entero) | Medir sola |
 
 **Medido en la b259 (25/12), `NVSW_FISICA_HILOS=1`, pelea sin / con / con / sin:** ya no se cierra al cargar; tres pasadas con la opción completas (una de carga, dos de pelea)
 y una cortada porque la PC perdió la conexión con la consola, sin cierre registrado y sin causa conocida. Pelea grande: tiroteo 8,9 → 9,2 FPS (ruido), giro 13,7 → 16,0,
@@ -155,9 +158,12 @@ Quieto al aire libre (perfil de la b253, 56 ms por cuadro) espera cerca del 2 %.
 ### Pruebas anotadas para más adelante (pedido del usuario, 25/12)
 
 1. Cerrar y abrir el juego y cargar una partida guardada con `NV_SAVE_PICTURE_LATER=1`. Riesgo bajo.
-2. `NVSW_FISICA_CUENTA=1` en la pelea grande: sólo cuenta. Riesgo bajo.
-3. `NVSW_CAJA_TERRENO=1` en la pelea grande: mirar que nadie atraviese el piso. Riesgo medio.
-4. `NV_B_GPU_TIEMPOS=1` en la ruta de zonas: sólo mide. Riesgo bajo.
+2. `NV_B_GPU_TIEMPOS=1` en la ruta de zonas: sólo mide. Riesgo bajo.
+3. Con la próxima build: `NVSW_SUENO=1` y `NVSW_FISICA_CUENTA=1` en la pelea grande. Sólo miden. Riesgo bajo.
+4. Después, de a una: `NVSW_MOPP_BLOQUES=1` y `NVSW_VELOCIDADES_PAR=1`. Riesgo medio.
+5. `bHavokRefCounts` sola: una serie que la tenía activa terminó con la física trabada; causa sin probar.
+
+Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 
 ## 3. Tirones
 

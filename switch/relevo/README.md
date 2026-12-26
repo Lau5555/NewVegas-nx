@@ -48,6 +48,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 |---|---|---|
 | Un toque de ZR que cae mientras el arma vuelve a reposo se guarda hasta 400 ms y se presenta una vez más. Sólo armas de fuego no automáticas, fuera de VATS y sin recargar | `NVSW_TOQUE_GUARDADO=0` lo apaga | Con `NVSW_RASTRO_TIRO=1`: ningún `SIN BALA` con capas `[2, 2, 2]`; nunca dos balas por un toque |
 | Página «Mods» en el menú principal: activar, desactivar y ordenar mods y plugins | `NV_MODS_MENU=0` la apaga | Gris del apagado, posición de los botones, resaltado al mover, sonidos |
+| Fila «Modo prueba» en el menú rápido, pestaña nv-rs (próxima build): no lee las claves `[nv-rs ...]` ni toca los `.ini` | Se cambia en la fila; se guarda en `modo-prueba.txt` y vale al reiniciar | Línea `[nvhost] modo prueba:` |
 | Carpeta `mods` al lado de `Data` (uso en `../README.md`); vale al reiniciar | `NVSW_MODS=0` la apaga | Líneas `[mods]` de `log.txt`; sin mods activos, el juego igual que antes |
 | Un mod que trae un maestro del juego (`FalloutNV.esm`, un DLC) no lo cambia de orden | — | Que las partidas carguen con ESM Fixes activo |
 | Ajustes del usuario del 25/12 en `switch/config/` | — | Su serie de comparación quedó sin terminar (PROBLEMAS.md) |
@@ -67,8 +68,11 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Cambio | Interruptor | Qué mirar |
 |---|---|---|
 | Física en dos hilos | `NVSW_FISICA_HILOS=1` (apagado) | Que cargue y no se cierre; pelea grande |
-| Búsqueda de triángulos guardada entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Que nada atraviese el piso |
+| Búsqueda de triángulos guardada entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Medida en la b261, sin ganancia |
 | Contador de física | `NVSW_FISICA_CUENTA=1` (apagado) | `contarlo tomó N us`; sólo mide |
+| Por qué no se duermen los cadáveres (próxima build) | `NVSW_SUENO=1` (apagado) | Líneas `[sueno]`; sólo mide. [FISICA-CADAVERES.md](FISICA-CADAVERES.md) |
+| Árbol MOPP: limpieza y copia por bloques (próxima build) | `NVSW_MOPP_BLOQUES=1` (apagado) | Pelea grande, sola |
+| Solver: menos lecturas de velocidad (próxima build) | `NVSW_VELOCIDADES_PAR=1` (apagado) | Pelea grande, sola |
 | Mapa vacío, sin revisar casilla por casilla | `NVSW_MAPA_VACIO=0` lo apaga | FPS quieto al aire libre |
 | Inversa de la raíz del esqueleto guardada | `NVSW_INVERSA=0` lo apaga | Personajes bien dibujados |
 | Autoguardado que pide la pausa antes | `NVSW_GUARDAR_PAUSA=0` lo apaga | `save: the paths paused N frames ahead`; que los personajes caminen después de guardar; cargar una partida con un autoguardado en cola (antes de la revisión podía quedar colgado) |

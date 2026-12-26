@@ -683,13 +683,17 @@ impl Engine {
     /// [`Engine::new`] with the data sections of the player's FalloutNV.exe
     /// mapped ([`crate::exe::map_data_sections`]).
     pub fn with_exe(exe: &Path) -> Result<Self, String> {
+        Self::with_prepared_exe(crate::exe::prepare(exe)?)
+    }
+
+    /// Start from the same snapshot that passed the host installation check.
+    pub fn with_prepared_exe(image: crate::exe::PreparedExe) -> Result<Self, String> {
         start_mark("[start] 5a Engine::new");
         let mut e = Self::new();
         start_mark("[start] 5b Engine::new listo");
-        crate::exe::map_data_sections(&mut e.mem, exe)?;
+        let (exe, imports) = image.map(&mut e.mem);
         start_mark("[start] 5c secciones del exe");
-        let file = std::fs::read(exe).map_err(|err| format!("{}: {err}", exe.display()))?;
-        e.register_imports(&crate::exe::imports(&file)?);
+        e.register_imports(&imports?);
         start_mark("[start] 5d imports");
         // The process starts in the executable's folder (where Steam starts
         // the game): `GetCurrentDirectoryA` reports it.

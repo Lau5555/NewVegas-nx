@@ -131,6 +131,10 @@ pub struct Import {
 /// The import table of a PE file (by-ordinal imports are named `#<n>`).
 pub fn imports(file: &[u8]) -> Result<Vec<Import>, String> {
     let secs = sections(file)?;
+    imports_from_sections(file, &secs)
+}
+
+fn imports_from_sections(file: &[u8], secs: &[Section]) -> Result<Vec<Import>, String> {
     let rd = |o: usize| -> Result<u32, String> {
         file.get(o..o + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -246,23 +250,77 @@ pub fn verify(exe: &Path) -> Result<(), String> {
     checked_sections(exe, &file).map(|_| ())
 }
 
+/// Validated startup snapshot. Only the mapped sections and decoded imports survive
+/// preparation. Keep the import result until the original registration point.
+pub struct PreparedExe {
+    path: std::path::PathBuf,
+    sections: Vec<Section>,
+    imports: Result<Vec<Import>, String>,
+}
+
+pub fn prepare(exe: &Path) -> Result<PreparedExe, String> {
+    let file = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let mut sections = checked_sections(exe, &file)?;
+    let imports = imports_from_sections(&file, &sections);
+    sections.retain(|s| SECTIONS.iter().any(|entry| entry.0 == s.name));
+    Ok(PreparedExe { path: exe.to_owned(), sections, imports })
+}
+
+impl PreparedExe {
+    pub(crate) fn map(self, mem: &mut Mem) -> (std::path::PathBuf, Result<Vec<Import>, String>) {
+        map_checked(mem, &self.sections);
+        (self.path, self.imports)
+    }
+}
+
 /// Maps `.rdata`, `.data`, `.tls` and `CONST` of `exe` (the installed
 /// FalloutNV.exe, packed or unpacked) after checking each against 1.4.0.525.
 pub fn map_data_sections(mem: &mut Mem, exe: &Path) -> Result<(), String> {
     let file = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     let secs = checked_sections(exe, &file)?;
+    map_checked(mem, &secs);
+    Ok(())
+}
+
+fn map_checked(mem: &mut Mem, secs: &[Section]) {
     for (name, va, vsize, _) in SECTIONS {
         let s = secs.iter().find(|s| s.name == name).expect("checked above");
         mem.map(va, vsize.max(s.raw.len() as u32));
         let n = s.raw.len().min(vsize as usize);
         mem.write(va, &s.raw[..n]);
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_preserves_refusal() {
+        for path in [Path::new("Cargo.toml"), Path::new("absent-nv-test.exe")] {
+            assert_eq!(prepare(path).err(), verify(path).err());
+            assert!(verify(path).is_err());
+        }
+    }
+
+    #[test]
+    fn prepared_image_matches_installed_exe_when_given() {
+        let Ok(path) = std::env::var("NV_EXE") else { return };
+        let path = Path::new(&path);
+        let snapshot = prepare(path).unwrap();
+        assert_eq!(snapshot.sections.len(), SECTIONS.len());
+        let mut mem = Mem::new();
+        let (source, table) = snapshot.map(&mut mem);
+        assert_eq!(source, path);
+        let file = std::fs::read(path).unwrap();
+        assert_eq!(table.unwrap(), imports(&file).unwrap());
+        for s in checked_sections(path, &file).unwrap() {
+            if SECTIONS.iter().any(|e| e.0 == s.name) {
+                let n = s.vsize.min(s.raw.len() as u32);
+                assert_eq!(mem.bytes(s.va, n).as_slice(), &s.raw[..n as usize]);
+            }
+        }
+    }
 
     /// No game bytes in the fixture. All required sections, addresses, sizes
     /// and contents must agree; neither a partial nor a mixed profile passes.

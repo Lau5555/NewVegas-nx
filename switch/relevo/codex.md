@@ -4,6 +4,38 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Mojave Conservation Initiative (MCI)
+
+[Phase](https://github.com/phase-1ne/mojave-ci/tree/6bc608f9394299bc875b24db678843c01c510db9)
+continúa nv-rs. Comparados 174 commits desde la revisión b4d2d8fff hasta
+6bc608f93 en una copia temporal. Port de referencia d2f48a230. Sólo lectura
+y documentación. Sin integrar, compilar ni medir en consola.
+
+- **Primero, esperas.** d0d0f3229 registra eventos y semáforos del
+  principal en el diagnóstico de tirones. Contrastar con la espera de IA
+  y la de presentación por cuadro. Medir con hilos reales y distinguir
+  espera de trabajo propio. 13a7a021b separa estadísticas de entrada ya
+  presentes en nuestro frame_log.rs. No supone una reducción de latencia.
+- **Pruebas.** b75a2611e y f08ca3db4 graban entradas, reloj y respuestas
+  de consultas GPU. En PC sirven de modelo para encontrar la primera
+  divergencia con hilos por turnos. En Switch conservar las rutas y medir
+  FPS con hilos reales. Comparar antes del primer impacto y luego usar
+  varias pasadas. No asumir que repetir controles reproduce toda la pelea.
+- **Havok.** 97cd897a7 y e9e1a8557 corrigen redondeos en rayos al borde
+  de una división MOPP y de cajas cuantizadas. El port conserva las
+  expresiones anteriores. Probar rayos en el límite y a ambos lados,
+  candidatos y orden de impactos, respetando x87 y la lectura vectorial
+  local. Es corrección de colisiones. No hay cambio en solver.rs,
+  agents.rs, packfile_agents ni shared_step.rs en el intervalo.
+- **Independencia del EXE.** host/src/lib.rs:121,145 aún llama a
+  Engine::with_exe (engine-core/src/engine.rs:651–655). La migración de
+  objetos a memoria nativa de typed/moved.rs ya existe en el port.
+  La separación de módulos y sus pruebas sirve de referencia.
+- **Evitar una sustitución completa.** MCI prioriza el juego base,
+  modifica la integración de extensores y retira arreglos (4af2d5c12).
+  Conservar deko3d, soporte de mods y NV_SCRIPTS_AFTER_AI_TASKS.
+  Usar como referencia según las reglas del proyecto.
+
 ## 26/12/2026 · Dependencia del EXE y orden del arranque
 
 Lectura de la rama de integración hasta `d2f48a230`. El camino revisado

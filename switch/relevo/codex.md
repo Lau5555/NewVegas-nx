@@ -22,7 +22,12 @@ comparación de bytes e importaciones y los errores de rechazo. La prueba
 opcional de GOG no tuvo un segundo archivo. engine-core, 1291 aprobadas.
 En la suite completa fallan dos pruebas de typed/mod.rs, líneas 1852 y
 2227 (families_past_31 y families_after_a_setup). Se repiten en serie
-en las dos ramas independientes de EXE y esperas. No se aisló la causa.
+en las dos ramas independientes de EXE y esperas. Al revisar la base se ve una discrepancia.
+Las dos pruebas esperan que registrar otra función quite el bit de
+toda la familia. En typed/mod.rs, replaced (bloque 32) mantiene
+el bit en modo on y desvía sólo la dirección reemplazada. Los valores
+observados conservan precisamente los bits 40 y 3 respectivamente.
+Pendiente verificar la base por separado, sin modificar esa política.
 Sin compilar host ni probar el arranque en consola.
 
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262

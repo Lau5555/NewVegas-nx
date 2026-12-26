@@ -47,3 +47,27 @@ Los cinco efectos de arriba apagados (ahora) contra encendidos (antes). b259, si
 | zlib Updated - NVSE | No hace falta: el port ya usa un zlib moderno (`native_inflate`), encendido por defecto. |
 | Cathedral Assets Optimizer | No para los archivos originales: poca ganancia esperable y riesgo. Podría servir para mods con texturas sin comprimir. No se midió. |
 | Project G.E.C.K. (Fallout 3 de Xbox 360 en Switch, AGPL) | Sólo referencia. Sus 29,6 FPS en la zona más pesada son a 480p con FSR. Ideas para estudiar: color R11G11B10 y cuarto núcleo como programa instalado. |
+
+## Agregado del 26/12: el HDR tenía valores inválidos
+
+Hallazgo de una revisión de Codex, comprobado después en el registro y en el código. El problema sigue en pausa: no se cambió nada.
+
+**Comprobado en el registro** (`completo-log.txt` de la serie de interiores de la b259). El monitor `HDR watch` avisa en el cuadro 6817:
+
+| Textura (`Rgba16Float`) | Píxeles inválidos (NaN o infinito) | Puntos sueltos muy brillantes |
+|---|---:|---:|
+| 1280x720 (dos líneas iguales) | 6.905 | 5.757 |
+| 640x256 | 3.946 | 1.170 |
+| 256x256 | 1.605 | 744 |
+| 64x64 | 966 | 129 |
+| 16x16 | 220 | 4 |
+
+Es compatible con los bloques blancos y de colores. El registro no dice en qué paso nacen los valores.
+
+**Comprobado en el código:**
+- `crates/wgpu-dk/native/bridge.c`, `make_memory`: un bloque guardado del mismo tamaño y tipo se reutiliza sin limpiarlo.
+- `crates/d3d9-wgpu/src/device.rs` (~4803): sin un borrado pendiente, la pasada usa `LoadOp::Load` y conserva lo que había en la textura.
+
+**Hipótesis, sin confirmar:** una textura HDR nueva recibe un bloque usado y se lee antes de escribirla entera. La compresión del color sigue bajo sospecha.
+
+**Si se retoma:** limpiar las texturas HDR nuevas antes del primer uso y registrar cuándo se reutiliza memoria, todo con un interruptor apagado. Necesita una build y el permiso del usuario.

@@ -24,6 +24,7 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 | **b258** | La b257 (memoria contigua) más lo de la lista de abajo. Jugada 22 minutos sin cierres. **No aprobada:** un toque corto de ZR a veces no dispara (visto jugando; el 3 de 20 de las pruebas era un error de medición) y hay disparos que suenan tarde o faltan | No |
 | **b259** | La b258 más guardado seguro, menos cola de sonido y el rastro de ZR (lista de abajo). ZR 60 de 60 en prueba, sonido sin cortes de cola y guardado bien (PROBLEMAS.md). **En la ruta B.** El usuario jugó una partida con el rastro (144 toques) y ZR todavía pierde algunos: el arreglo va para la b260 | Todavía no: el usuario no la aprobó (25/12) |
 | **b260** | Todo lo de la b259 más ZR, el menú «Mods», la carpeta `mods` y los ajustes del usuario del 25/12 (lista de abajo). Commit `f50e20b29`, CI `51895859841`: **compiló bien e instalada en la ruta B el 26/12. Sin probar.** Hereda `NVSW_COMPRESION=1`, sospechosa de la imagen rota de la b259 | No, hasta probarla |
+| **b261** | La b260 con el arreglo del cierre al activar un mod de carpeta, el aviso «Mods saved» y el guardado en cada cambio. Commit `a98447cc0`. **Instalada y jugada por el usuario el 26/12**; sin medir FPS. |
 
 - El código de la b258 está en `local/switch-phase-b222`, ya unido con la b257 (`local/switch-phase-b255-cinco`).
 - **Qué parte de la b257 ayuda: la memoria contigua** (tabla en PROBLEMAS.md). `NV_PAR_RENDER` y `NVSW_ADELANTO` no suman nada visible en pelea.
@@ -47,6 +48,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 |---|---|---|
 | Un toque de ZR que cae mientras el arma vuelve a reposo se guarda hasta 400 ms y se presenta una vez más. Sólo armas de fuego no automáticas, fuera de VATS y sin recargar | `NVSW_TOQUE_GUARDADO=0` lo apaga | Con `NVSW_RASTRO_TIRO=1`: ningún `SIN BALA` con capas `[2, 2, 2]`; nunca dos balas por un toque |
 | Página «Mods» en el menú principal: activar, desactivar y ordenar mods y plugins | `NV_MODS_MENU=0` la apaga | Gris del apagado, posición de los botones, resaltado al mover, sonidos |
+| Fila «Modo prueba» en el menú rápido, pestaña nv-rs (próxima build): no lee las claves `[nv-rs ...]` ni toca los `.ini` | Se cambia en la fila; se guarda en `modo-prueba.txt` y vale al reiniciar | Línea `[nvhost] modo prueba:` |
 | Carpeta `mods` al lado de `Data` (uso en `../README.md`); vale al reiniciar | `NVSW_MODS=0` la apaga | Líneas `[mods]` de `log.txt`; sin mods activos, el juego igual que antes |
 | Un mod que trae un maestro del juego (`FalloutNV.esm`, un DLC) no lo cambia de orden | — | Que las partidas carguen con ESM Fixes activo |
 | Ajustes del usuario del 25/12 en `switch/config/` | — | Su serie de comparación quedó sin terminar (PROBLEMAS.md) |
@@ -58,6 +60,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Guardado: la partida vieja pasa a `.nvsw-old` hasta que la nueva tiene su nombre; si se cortó en el medio, vuelve al arrancar | — | Sobrescribir una partida descartable: que cargue y no quede `.nvsw-old`. `[guardado259] recuperado` en `log.txt` sólo tras un corte |
 | Cola de sonido de 6 bloques (128 ms) en vez de 8 (171 ms) | `NVSW_SONIDO_BUFERES`, 4 a 8 | Que no haya cortes en pelea ni al cargar; disparo menos tarde |
 | Rastro de cada toque de ZR | `NVSW_RASTRO_TIRO=1` (apagado) | `[tiro259] toque N` en `log.txt`. Cada línea sale con el toque siguiente: dar uno de más. `pasos ms:acción/grupo`, con `F` si el juego frena el ataque |
+| Rastro de la mancha gris del suelo (sin probar) | `NVSW_RASTRO_SUELO=1` (apagado) | Bloques `[suelo]` en `log.txt`. Cómo leerlos: PROBLEMAS.md, «Mancha gris en el terreno» |
 | Física en dos hilos: reserva y creación de hilos comprobadas, señal atómica | `NVSW_FISICA_HILOS=1` (apagado) | Que cargue y no se cierre |
 
 ## Qué trae la b258 y cómo comprobarlo
@@ -65,8 +68,11 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Cambio | Interruptor | Qué mirar |
 |---|---|---|
 | Física en dos hilos | `NVSW_FISICA_HILOS=1` (apagado) | Que cargue y no se cierre; pelea grande |
-| Búsqueda de triángulos guardada entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Que nada atraviese el piso |
+| Búsqueda de triángulos guardada entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Medida en la b261, sin ganancia |
 | Contador de física | `NVSW_FISICA_CUENTA=1` (apagado) | `contarlo tomó N us`; sólo mide |
+| Por qué no se duermen los cadáveres (próxima build) | `NVSW_SUENO=1` (apagado) | Líneas `[sueno]`; sólo mide. [FISICA-CADAVERES.md](FISICA-CADAVERES.md) |
+| Árbol MOPP: limpieza y copia por bloques (próxima build) | `NVSW_MOPP_BLOQUES=1` (apagado) | Pelea grande, sola |
+| Solver: menos lecturas de velocidad (próxima build) | `NVSW_VELOCIDADES_PAR=1` (apagado) | Pelea grande, sola |
 | Mapa vacío, sin revisar casilla por casilla | `NVSW_MAPA_VACIO=0` lo apaga | FPS quieto al aire libre |
 | Inversa de la raíz del esqueleto guardada | `NVSW_INVERSA=0` lo apaga | Personajes bien dibujados |
 | Autoguardado que pide la pausa antes | `NVSW_GUARDAR_PAUSA=0` lo apaga | `save: the paths paused N frames ahead`; que los personajes caminen después de guardar; cargar una partida con un autoguardado en cola (antes de la revisión podía quedar colgado) |

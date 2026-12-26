@@ -108,3 +108,4 @@ up and down, A (right) goes back. Lower in the list wins. The choice is saved in
 - xNVSE, JIP LN NVSE and UI Organizer are built in: mods that need only those can work (The Living Desert loads); do not install their `.dll`s. Any other `.dll` (NVSE plugins) does not load.
 - Turning off a mod a save was made with can break that save: keep a copy.
 - In `entorno.txt`, `NVSW_MODS=0` starts without any of this and `NV_MODS_MENU=0` hides only the page.
+- Coming in the next build (not tested yet): a “Modo prueba” (test mode) row in the quick menu, nv-rs tab. While on, the game ignores the `[nv-rs ...]` keys without changing your `.ini` files. Takes effect on restart.

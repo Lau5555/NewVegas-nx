@@ -4,8 +4,23 @@ Para un agente que llega de cero. Port de nv-rs (Fallout: New Vegas en Rust) a u
 relojes de fábrica y calidad de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráficos. Reglas y mapa del proyecto: [README.md](README.md).
 
 **Builds:** la **b256** está terminada. La **b257** (memoria contigua, `NV_PAR_RENDER`, lectura adelantada) es la más rápida medida y no tuvo cierres; le falta una sesión larga.
-La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** compiló y se instaló el 26/12; falta probarla. La b254 y la b255 no se usan (error del compilador, ya resuelto).
+La **b258** se jugó 22 minutos sin cierres, pero no está aprobada (ZR y sonido). La **b259** está medida (última sección) y jugada con el rastro de ZR; falta que el usuario la apruebe. La **b260** se cierra al abrir con un mod de carpeta activo. La **b261** (commit `a98447cc0`) lo arregla y es la instalada: el usuario la jugó el 26/12, abre, el menú «Mods» anda y The Living Desert carga ([guía](../MODS.md)); falta una sesión larga. **Esperan la próxima build** (escrito, sin compilar entero ni probar): el arreglo de las claves `[nv-rs ...]`, la fila «Modo prueba» y los tres interruptores de física de [FISICA-CADAVERES.md](FISICA-CADAVERES.md). La b254 y la b255 no se usan (error del compilador, ya resuelto).
 Todos los ms son por cuadro y los porcentajes salen de perfiles, con el perfilador puesto. Los renglones inclusivos se solapan: no se suman.
+
+## Lo más difícil ahora (26/12) — leer primero
+
+Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no una medida.
+
+| # | Problema | Por qué cuesta | Próximo paso | Detalle |
+|---|---|---|---|---|
+| 1 | **Peleas grandes: 5 a 14 FPS** | El paso de Havok es el 55,5 % del cuadro (b253) y no hay una función cara: el costo es la cantidad de choques. Dos hilos (`NVSW_FISICA_HILOS=1`) dieron poco o ruido | Ya medidos en la b261: no hay pares inertes que saltar y `NVSW_CAJA_TERRENO=1` no dio ganancia. Sigue, con la próxima build: `NVSW_SUENO=1` con `NVSW_FISICA_CUENTA=1` (por qué no se duermen los cadáveres); después, por separado, `NVSW_MOPP_BLOQUES=1` y `NVSW_VELOCIDADES_PAR=1`. Ver [FISICA-CADAVERES.md](FISICA-CADAVERES.md) | §1 y «Física» en §7 |
+| 2 | **30 FPS al aire libre: frenan el principal y la GPU** | Los dos tienen que bajar de 33,3 ms. El trabajo del principal está muy repartido. El cuadro solapado es lo que más podría dar y lo más riesgoso | Medir los tiempos de GPU (`NV_B_GPU_TIEMPOS=1`). Después, `NVSW_CANALES_VISTA=1` y `NVSW_ALFA_GPU=1`: escritos, apagados, sin compilar enteros para la consola; no están en la b261 | §2 |
+| 3 | **Tirones** (hasta 2 s) | Varias causas distintas; la de 2,0 s no se conoce y no se repite a pedido | Cruce de celdas y pipelines creadas en el momento | §3 |
+| 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
+
+- **En pausa por decisión del usuario:** la imagen rota del refugio. No retomar.
+- **Sin medir:** cuánto pesa The Living Desert (unos 1.167 personajes y criaturas más). Para comparar FPS con medidas viejas, apagarlo, con el OK del usuario y una partida que no se haya guardado con él.
+- **Se puede avanzar sin consola** en 1 y en el diseño de 2: ver «Por dónde empezar sin consola». Antes, leer «Descartado con medidas».
 
 ## Dónde estamos
 
@@ -51,10 +66,13 @@ Mientras el 32 trabaja, el principal dibuja, actualiza el sonido y **espera el 3
 | Cambio | Interruptor | Qué se espera |
 |---|---|---|
 | Física en dos hilos | `NVSW_FISICA_HILOS=1` (apagado) | La palanca más grande. En la b254 y la b256 se cerraba al cargar; causa muy probable: una espera que se rendía en milésimas |
-| Guardar la búsqueda de triángulos entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Tope: 9 puntos. Mirar que nada atraviese el piso |
+| Guardar la búsqueda de triángulos entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Medida en la b261: ahorra ~86 % de las búsquedas, pero sin ganancia de FPS (la diferencia cae dentro del ruido). Queda apagada |
 | Árbol MOPP: sin limpiar 640 bytes por recursión ni pedir el gestor de memoria en cada hoja | — | El recorrido entero pesa 3,2 |
 | Fichas de triángulo y transformaciones copiadas de a 16 bytes | — | Chico |
-| Contador de islas, cuerpos despiertos y pares que no mueven nada | `NVSW_FISICA_CUENTA=1` (apagado) | Sólo mide |
+| Contador de islas, cuerpos despiertos y pares que no mueven nada | `NVSW_FISICA_CUENTA=1` (apagado) | Sólo mide. En la b261, `inertes=0`: no hay pares que saltar |
+| Motivo por el que una isla no se duerme | `NVSW_SUENO=1` (apagado, sin compilar entero) | Sólo mide: líneas `[sueno]` |
+| Árbol MOPP: limpiar y copiar memoria por bloques | `NVSW_MOPP_BLOQUES=1` (apagado, sin compilar entero) | Medir sola |
+| Solver: menos lecturas de velocidad por par de filas (estimado: menos de 1 punto) | `NVSW_VELOCIDADES_PAR=1` (apagado, sin compilar entero) | Medir sola |
 
 **Medido en la b259 (25/12), `NVSW_FISICA_HILOS=1`, pelea sin / con / con / sin:** ya no se cierra al cargar; tres pasadas con la opción completas (una de carga, dos de pelea)
 y una cortada porque la PC perdió la conexión con la consola, sin cierre registrado y sin causa conocida. Pelea grande: tiroteo 8,9 → 9,2 FPS (ruido), giro 13,7 → 16,0,
@@ -140,9 +158,12 @@ Quieto al aire libre (perfil de la b253, 56 ms por cuadro) espera cerca del 2 %.
 ### Pruebas anotadas para más adelante (pedido del usuario, 25/12)
 
 1. Cerrar y abrir el juego y cargar una partida guardada con `NV_SAVE_PICTURE_LATER=1`. Riesgo bajo.
-2. `NVSW_FISICA_CUENTA=1` en la pelea grande: sólo cuenta. Riesgo bajo.
-3. `NVSW_CAJA_TERRENO=1` en la pelea grande: mirar que nadie atraviese el piso. Riesgo medio.
-4. `NV_B_GPU_TIEMPOS=1` en la ruta de zonas: sólo mide. Riesgo bajo.
+2. `NV_B_GPU_TIEMPOS=1` en la ruta de zonas: sólo mide. Riesgo bajo.
+3. Con la próxima build: `NVSW_SUENO=1` y `NVSW_FISICA_CUENTA=1` en la pelea grande. Sólo miden. Riesgo bajo.
+4. Después, de a una: `NVSW_MOPP_BLOQUES=1` y `NVSW_VELOCIDADES_PAR=1`. Riesgo medio.
+5. `bHavokRefCounts` sola: una serie que la tenía activa terminó con la física trabada; causa sin probar.
+
+Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 
 ## 3. Tirones
 
@@ -184,8 +205,14 @@ Quieto al aire libre (perfil de la b253, 56 ms por cuadro) espera cerca del 2 %.
 - Una roca junto a un auto, de noche cerca de la correccional, con la textura borrosa y estirada (clip del 25/12, 15:50, b258). El usuario dice que no es el mismo error que el de la presa. Sin comparar con PC.
 - Cielo demasiado brillante: no pasa con el HDR encendido (usuario, 25/12). Con el HDR apagado, sin arreglar.
 - Mancha gris en el terreno: sin cerrar. Vista en la b261 (clips del 26/12, 06:41, llegando al Puesto del Mojave, de noche). El suelo cercano se ve gris y borroso, con borde recto, y con pastos y autos ya puestos encima; dura unos 13 s y el suelo detallado vuelve de un cuadro al otro. Parece el terreno lejano sin ocultar sobre una celda ya cargada.
-  - Sospecha, sin comprobar: `update_segments` (`engine-typed/src/distant_terrain/terrain_node.rs`) oculta cada trozo sólo si la celda está cargada **y** pasa `CELL_ALL_3D_FADING_IN`. Si un objeto tarda, o si nadie vuelve a llamar a `update_block_visibility`, el trozo lejano queda dibujado. No se sabe si el mod que agrega personajes lo alarga (el defecto es anterior al mod).
-  - Falta: anotar por celda cuándo está cargada, cuándo pasa esa condición y cuándo se oculta el trozo; comparar con PC en el mismo lugar.
+  - Corrección (26/12, por lectura): `update_segments` no oculta el **suelo** lejano. Oculta los **objetos** lejanos (con `CELL_ALL_3D_FADING_IN`, que sólo lee `bDisplayHighDetail` de la celda) y el **agua** (sin esa condición). El suelo lejano lo recorta el sombreador con un rectángulo, `HighDetailRange` (`0x011f95f4`), que `publish_view` (`distant_terrain/terrain_manager.rs`) calcula con la posición en la grilla, no con las celdas que ya cargaron.
+  - Sospecha nueva, sin comprobar: el rectángulo queda viejo un rato y el suelo lejano sigue dibujado sobre celdas ya cargadas. No se sabe si el mod que agrega personajes lo alarga (el defecto es anterior al mod).
+  - Registro: `NVSW_RASTRO_SUELO=1` (`engine-core/src/rastro_suelo.rs`, apagado, sin probar en la consola). Escribe junto cada 5 s y sólo si hubo cambios, con tope de 256 KB por corrida en cada archivo (`log.txt` y `latido.txt`). Cada bloque empieza con `[suelo] a los N ms, HH:MM:SS UTC`; cada línea, con sus ms:
+    - `celda (x,y) estado 3>5 suelo si detalle 0 lejano-tapado no`: 5 y 6 son cargada. `lejano-tapado` dice si el rectángulo cubre esa celda en ese momento.
+    - `celda (x,y) detalle 1 estado 6`: pasa la condición. `objetos n4 (x,y): oculta (x,y) … vuelve (x,y)e6d0`: trozos que cambian, con el estado y el detalle de la celda.
+    - `rectangulo sin suelo lejano: x a..b y c..d`: sólo cuando cambia.
+  - Cómo leerlo: si durante la mancha la celda está en 5 o 6 y el rectángulo no la cubre hasta que la mancha se va, la sospecha es cierta. Si la cubre todo el tiempo, la causa es otra (por ejemplo, la plantilla que manda el rectángulo a la GPU; eso el registro no lo ve).
+  - Falta: probarlo en la consola y comparar con PC en el mismo lugar.
 
 ### Física: en qué se va el tiempo (26/12, revisión en la PC, sin medir nada nuevo)
 Perfil de la b253 en la pelea grande, hilo de física. Es **anterior** a los arreglos de la b258. Puntos del hilo; 39 son esperas y 61, trabajo:
@@ -210,6 +237,38 @@ La división sale del nombre de cada función: es aproximada.
   Tope de todo lo que queda: ~1,5 puntos. Poca ganancia y riesgo de leer basura: no es prioridad.
 - **Conclusión:** no hay una función cara para arreglar; el costo es la cantidad de choques. Orden: `NVSW_FISICA_CUENTA=1` (pares que no mueven nada, cadáveres despiertos),
   después `NVSW_CAJA_TERRENO=1`. Según la cuenta, saltar los pares inertes, viendo antes quién escucha esos contactos.
+
+### Medido en la b261 (26/12): no hay pares inertes
+
+Pelea de 8 contra 8, dos pasadas, sin mods, física en un hilo:
+
+| Tramo | Cuerpos despiertos | Animados | Pares | Inertes | Cadáver contra algo fijo |
+|---|---|---|---|---|---|
+| Tiros (20 s) | 502 y 530 | 334 y 380 | 376 y 408 | 0 | 81 y 88 |
+| Tras la 3.ª granada (4 s, 2 muestras) | 570 y 610 | 138 y 304 | 841 y 718 | 0 | 528 y 303 |
+| Giro (15 s) | 260 y 365 | 124 y 194 | 287 y 364 | 0 | 77 y 125 |
+| Todos muertos (30 s) | 68 y 44 | 21 y 21 | 41 y 67 | 0 | 32 y 40 |
+
+- El contador sí reconoce animados y fijos (otros campos los cuentan): esos pares no están en la lista. **Descartado saltarlos.**
+- Los cadáveres contra algo fijo son cerca de un quinto de los pares con tiros y entre 42 y 63 % tras la tercera granada. Hace razonable probar
+  `NVSW_CAJA_TERRENO=1`; el ahorro no está medido.
+- Con todos muertos quedan cuerpos despiertos los 30 s, casi sin bajar, pero con pocos pares.
+- Los FPS de estas pasadas (10,2 y 10,8 con tiros) no se comparan con los de otras builds: ver el error siguiente.
+
+### `NVSW_CAJA_TERRENO=1` en la b261 (26/12): ahorra búsquedas, no da FPS
+
+Pelea grande, con/sin/sin/con, sin mods, con los contadores encendidos en las cuatro. Evita cerca del 86 % de las búsquedas en el terreno.
+Promedio de dos pasadas, con contra sin: tiros 11,6 / 11,3 FPS · granadas 13,0 / 14,0 · giro 15,8 / 16,0 · después 20,5 / 19,2. Dos pasadas iguales difieren hasta 6,5 FPS: no se ve ganancia.
+En una quinta pasada con fotos los cadáveres apoyan bien en el piso. Sin cierres. Queda apagada; no repetir en esta pelea.
+
+### Error de la b260 y la b261: se ignoran las claves `[nv-rs ...]` del `Fallout.ini`
+
+`nvhost.rs` pone siempre `NV_MODS_MENU=1`, y `play_run_taken_as_test` (`crates/host/src/fixes.rs`) toma la variable de un arreglo como señal de prueba.
+El registro de la b261 dice `runs as a test because of NV_MODS_MENU`; en la b260 se deduce del código. Ponerla en 0 en `entorno.txt` no alcanza: basta con que exista.
+Lo trajo `0db88af1a`. Corregido en el código, sin build todavía: `nvhost.rs` ya no pone la variable (el preset `fixes` enciende la página) y, si viene en `entorno.txt`, la saca del entorno; con 0 oculta sólo la página.
+Falta, en la próxima build: que el registro no diga `runs as a test`, que la página siga en el menú y qué cambia en FPS e imagen.
+**Cuidado:** al volver a leerse las claves, `bHavokRefCounts=1` se enciende si está en el `Fallout-switch.ini`. En la b259 una serie terminó con la física trabada (`hkpcpubroadphasejob...:191`) y esa clave estaba activa; la causa no está probada. Medirla sola antes de recomendarla.
+**Fila «Modo prueba»** (menú rápido, pestaña nv-rs, primera fila; sin build todavía): con «si», el arranque siguiente deja sin leer las claves `[nv-rs ...]` y usa los valores de fábrica, como hacía la b261. Se guarda en `modo-prueba.txt`; los `.ini` no cambian. `nvhost.rs` pone `NV_PLAY_AS_TEST=1` y, si nadie los eligió, deja el preset `fixes`, los hilos en paralelo y el hilo de dibujo propio. «SI (por guion)»: ya era prueba por una variable de `entorno.txt`. Para medir, la fila tiene que estar igual en las dos ramas: el registro la dice en `[nvhost] modo prueba:`.
 
 ## Descartado con medidas: no repetir
 

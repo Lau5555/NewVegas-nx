@@ -400,7 +400,7 @@ impl DeviceInterface for Dispositivo {
 
     fn create_texture(&self, desc: &wgpu::TextureDescriptor<'_>) -> DispatchTexture {
         let nativa = textura_nativa(desc.size, desc.mip_level_count, desc.sample_count, desc.dimension, desc.format, desc.usage, 0);
-        DispatchTexture::custom(Textura(Arc::new(TextureDk {
+        let textura = Arc::new(TextureDk {
             tam: desc.size,
             mips: desc.mip_level_count,
             muestras: desc.sample_count,
@@ -410,7 +410,9 @@ impl DeviceInterface for Dispositivo {
             de_la_pantalla: None,
             nativa,
             propia: true,
-        })))
+        });
+        crate::hdr_limpio::creada(&textura);
+        DispatchTexture::custom(Textura(textura))
     }
 
     fn create_external_texture(&self, _desc: &wgpu::ExternalTextureDescriptor<'_>, _planes: &[&wgpu::TextureView]) -> DispatchExternalTexture {
@@ -820,6 +822,22 @@ pub(crate) struct VistaDk {
     pub nativa: Nat,
     pub slot: i32,
     pub slot_storage: i32,
+}
+
+impl VistaDk {
+    /// Un solo nivel y una sola capa, como adjunto 2D.
+    pub(crate) fn de_un_nivel(textura: &Arc<TextureDk>, mip: u32, capa: u32) -> Self {
+        let desc = wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_mip_level: mip,
+            mip_level_count: Some(1),
+            base_array_layer: capa,
+            array_layer_count: Some(1),
+            ..Default::default()
+        };
+        let (nativa, slot, slot_storage) = vista_nativa(textura, &desc);
+        Self { textura: textura.clone(), desc: desc.map_label(|_| ()), nativa, slot, slot_storage }
+    }
 }
 
 impl Drop for VistaDk {

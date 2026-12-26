@@ -291,6 +291,7 @@ typedef struct {
     Context *ctx;
     DkMemBlock memory;
     DkImage image;
+    bool reused; // `memory` came from the pool of parked blocks
 } Texture;
 
 typedef struct {
@@ -455,7 +456,10 @@ void dkBhReport(DkResult result, const char *message) {
 // The parked blocks given back, the pool left open ([`make_memory`] after a refusal).
 static void shed_pool(void);
 
-static DkMemBlock make_memory(DkDevice device, uint64_t size, uint32_t flags) {
+// `reused` (may be NULL): whether a parked block was taken.
+static DkMemBlock make_memory_from(DkDevice device, uint64_t size, uint32_t flags, bool *reused) {
+    if (reused)
+        *reused = false;
     const uint64_t mask = DK_MEMBLOCK_ALIGNMENT - 1;
     if (!size || size > UINT32_MAX - mask)
         return NULL;
@@ -469,6 +473,8 @@ static DkMemBlock make_memory(DkDevice device, uint64_t size, uint32_t flags) {
         block_pool[i] = block_pool[--pool_count];
         pool_bytes -= wanted;
         mutexUnlock(&pool_lock);
+        if (reused)
+            *reused = true;
         return block;
     }
     mutexUnlock(&pool_lock);
@@ -491,6 +497,10 @@ static DkMemBlock make_memory(DkDevice device, uint64_t size, uint32_t flags) {
         __atomic_fetch_add(&live_bytes, wanted, __ATOMIC_RELAXED);
     }
     return block;
+}
+
+static DkMemBlock make_memory(DkDevice device, uint64_t size, uint32_t flags) {
+    return make_memory_from(device, size, flags, NULL);
 }
 
 // A block the GPU and CPU are done with: parked for the next allocation of its size and kind (up to
@@ -841,7 +851,8 @@ void *dkp_texture(void *ptr, const DkpTextureDesc *desc) {
         maker.tileSize = (DkTileSize)tile;
     }
     dkImageLayoutInitialize(&layout, &maker);
-    texture->memory = make_memory(ctx->device, dkImageLayoutGetSize(&layout), DkMemBlockFlags_Image | gpu_flags);
+    texture->memory = make_memory_from(ctx->device, dkImageLayoutGetSize(&layout), DkMemBlockFlags_Image | gpu_flags,
+                                       &texture->reused);
     if (!texture->memory) {
         free(texture);
         return NULL;
@@ -849,6 +860,28 @@ void *dkp_texture(void *ptr, const DkpTextureDesc *desc) {
     texture->ctx = ctx;
     dkImageInitialize(&texture->image, &layout, texture->memory, 0);
     return texture;
+}
+
+// `NVSW_HDR_LIMPIO`: what a new texture's memory held, read by the CPU before the GPU touches it.
+// out: 1 for a parked block, samples, samples not zero, samples not finite as half floats.
+void dkp_texture_sample(const void *ptr, uint32_t *out) {
+    const Texture *texture = ptr;
+    memset(out, 0, 4 * sizeof(*out));
+    if (!texture)
+        return;
+    out[0] = texture->reused;
+    const volatile uint16_t *half = dkMemBlockGetCpuAddr(texture->memory);
+    const uint32_t count = dkMemBlockGetSize(texture->memory) / sizeof(*half);
+    if (!half || !count)
+        return;
+    // An odd step, so every channel is looked at.
+    const uint32_t step = (count / 1024) | 1;
+    for (uint32_t i = 0; i < count; i += step) {
+        const uint16_t value = half[i];
+        ++out[1];
+        out[2] += value != 0;
+        out[3] += (value & 0x7c00) == 0x7c00;
+    }
 }
 
 void dkp_texture_free(void *ptr) {

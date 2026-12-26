@@ -60,7 +60,9 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
     nativo::recoger();
     let mut cuenta = ENVIO.lock().unwrap();
     let escrituras = memoria::tomar();
-    if let Some((cmd, extra)) = grabar(&escrituras, &listas, &mut cuenta) {
+    // Después de `memoria::tomar`, no antes (`hdr_limpio::tomar`).
+    let limpiezas = crate::hdr_limpio::tomar();
+    if let Some((cmd, extra)) = grabar(&limpiezas, &escrituras, &listas, &mut cuenta) {
         nativo::enviar(&[cmd], extra);
         #[cfg(target_os = "horizon")]
         crate::tiempos::enviado();
@@ -69,6 +71,7 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
     }
     // Los `Arc` de los recursos se sueltan después de enviar: lo que sólo tenían estas listas queda
     // anotado para cuando la GPU termine este envío.
+    drop(limpiezas);
     drop(escrituras);
     drop(listas);
     cuenta.envios += 1;
@@ -130,7 +133,12 @@ pub(crate) fn vaciar() {
 }
 
 /// Graba las escrituras y las listas en una lista de deko3d nueva. `None` en la PC.
-fn grabar(escrituras: &[memoria::Escritura], listas: &[Vec<Comando>], cuenta: &mut Cuenta) -> Option<(Nat, Vec<nativo::Basura>)> {
+fn grabar(
+    limpiezas: &[Comando],
+    escrituras: &[memoria::Escritura],
+    listas: &[Vec<Comando>],
+    cuenta: &mut Cuenta,
+) -> Option<(Nat, Vec<nativo::Basura>)> {
     let ctx = nativo::ctx()?;
     #[cfg(target_os = "horizon")]
     {
@@ -143,6 +151,16 @@ fn grabar(escrituras: &[memoria::Escritura], listas: &[Vec<Comando>], cuenta: &m
         // barrera al principio, siempre.
         barrera(cmd, false);
         cuenta.barreras += 1;
+        // Antes que las escrituras: una puede llenar una textura recién creada.
+        for c in limpiezas {
+            if let Comando::Pasada(p) = c {
+                pasada(cmd, p, &[], cuenta);
+            }
+        }
+        if !limpiezas.is_empty() {
+            barrera(cmd, false);
+            cuenta.barreras += 1;
+        }
         let mut extra = Vec::new();
         extra.extend(memoria::grabar(cmd, escrituras, cuenta));
         let todas = crate::riesgos::todas();
@@ -192,7 +210,7 @@ fn grabar(escrituras: &[memoria::Escritura], listas: &[Vec<Comando>], cuenta: &m
     }
     #[cfg(not(target_os = "horizon"))]
     {
-        let _ = (ctx, escrituras, listas, cuenta);
+        let _ = (ctx, limpiezas, escrituras, listas, cuenta);
         None
     }
 }

@@ -18,7 +18,7 @@ Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no un
 | 3 | **Tirones** (hasta 2 s) | Varias causas distintas; la de 2,0 s no se conoce y no se repite a pedido | Cruce de celdas y pipelines creadas en el momento | §3 |
 | 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
 
-- **En pausa por decisión del usuario:** la imagen rota del refugio. No retomar.
+- **Imagen rota del refugio:** retomada el 26/12. `NVSW_HDR_LIMPIO` (apagado) escrito, sin probar en consola; espera la próxima build. Ver `INFORME-B259-IMAGEN-ROTA.md`.
 - **Sin medir:** cuánto pesa The Living Desert (unos 1.167 personajes y criaturas más). Para comparar FPS con medidas viejas, apagarlo, con el OK del usuario y una partida que no se haya guardado con él.
 - **Se puede avanzar sin consola** en 1 y en el diseño de 2: ver «Por dónde empezar sin consola». Antes, leer «Descartado con medidas».
 
@@ -388,7 +388,7 @@ Falta saber si `fn_00948310` rechaza la pulsación y dispara después por el bot
 - **Con qué:** HDR, profundidad de campo, desenfoque radial y agua completos (puestos con `NVSW_INI`), compresión del color encendida. La pasada 2, con lo mismo, terminó la ruta; no hay fotos de esa pasada, así que no se sabe si se vio bien.
 - **Primera sospechosa, sin probar:** la compresión del color (`NVSW_COMPRESION`), encendida por defecto desde la b258: el daño son bloques y sólo en la escena. La b257 no la trae encendida.
 - **Cómo comprobarlo sin build nueva:** `ruta-interiores.txt` (o sólo `Vault3b`) con fotos, varias veces con `NVSW_COMPRESION=0` y sin ella. Es intermitente: una pasada limpia no prueba nada. Frena la aprobación de la b259.
-- **Pausado por el usuario (25/12):** la prueba se canceló antes de la primera foto. Informe: `INFORME-B259-IMAGEN-ROTA.md`.
+- **Retomado el 26/12** (la prueba del 25 se canceló antes de la primera foto). Segunda sospechosa: texturas HDR nuevas con basura; interruptor `NVSW_HDR_LIMPIO` (`mira` anota, `1` limpia). Informe: `INFORME-B259-IMAGEN-ROTA.md`.
 
 ## Ajustes del usuario contra los anteriores (b259, 25/12)
 

@@ -24,6 +24,7 @@ mod dk;
 mod ejecutar;
 mod ffi;
 mod grabacion;
+mod hdr_limpio;
 mod memoria;
 mod nativo;
 mod objetos;

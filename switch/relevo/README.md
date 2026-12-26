@@ -37,7 +37,7 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 3. Las pruebas de la b257 terminaron. En la b258 queda la memoria contigua; `NV_PAR_RENDER` y `NVSW_ADELANTO`, apagados (se encienden con `=1` y `=192`).
 4. La b259 se pidió con la b258 sin aprobar, con permiso del usuario, porque trae el rastro de ZR. Si `engine-typed` no compila, arreglar y repetir. **Regla del usuario: una build nueva sólo cuando la anterior está probada entera y revisada.**
 5. La b259 está medida y jugada con el rastro, sin aprobar. La b260 se pidió el 26/12 con permiso del usuario, sólo para ver si compilaba: compiló. Instalada el mismo día a su pedido. **Copiar mods a la SD necesita su OK.**
-   Después: la página «Mods», el toque de ZR y ESM Fixes con y sin (PROBLEMAS.md, «Mods revisados»). La prueba del refugio con `NVSW_COMPRESION=0` está en pausa: no retomarla sin que la pida.
+   Después: la página «Mods», el toque de ZR y ESM Fixes con y sin (PROBLEMAS.md, «Mods revisados»). Imagen rota del refugio, retomada: `NVSW_HDR_LIMPIO=mira`, luego `1`, y aparte `NVSW_COMPRESION=0` (INFORME-B259-IMAGEN-ROTA.md).
 6. **PGO sólo después de que una build pase todas las pruebas.** Mostrar antes el cambio del CI y esperar respuesta.
 
 Mientras la consola mide, se puede leer código y escribir para la build siguiente. No para agregarle cosas grandes: cuanto más junte, más cuesta saber qué rompió algo.

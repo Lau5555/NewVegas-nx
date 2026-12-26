@@ -154,6 +154,7 @@ unsafe extern "C" {
 
     pub fn dkp_texture(ctx: *mut c_void, desc: *const TextureDesc) -> *mut c_void;
     pub fn dkp_texture_free(texture: *mut c_void);
+    pub fn dkp_texture_sample(texture: *const c_void, out: *mut u32);
     pub fn dkp_view(texture: *mut c_void, desc: *const ViewDesc) -> *mut c_void;
     pub fn dkp_view_slots(view: *mut c_void, sampled: *mut i32, storage: *mut i32);
     pub fn dkp_view_free(view: *mut c_void);

@@ -354,3 +354,49 @@ fn los_canales_valen_solo_adentro() {
     });
     assert_eq!(crate::canales(), [2, 3, 4, 5]);
 }
+
+/// `NVSW_HDR_LIMPIO`: sólo «1» limpia, y sólo destinos de color 2D en coma flotante.
+#[test]
+fn hdr_limpio_modos_y_formatos() {
+    use crate::hdr_limpio::{corresponde, modo_de, Modo};
+    use wgpu::{TextureDimension as D, TextureFormat as F, TextureUsages as U};
+    assert_eq!(modo_de(None), Modo::Apagado);
+    assert_eq!(modo_de(Some("0")), Modo::Apagado);
+    assert_eq!(modo_de(Some("mira")), Modo::Mira);
+    assert_eq!(modo_de(Some(" 1 ")), Modo::Limpia);
+    let destino = U::RENDER_ATTACHMENT | U::TEXTURE_BINDING;
+    assert!(corresponde(destino, D::D2, F::Rgba16Float));
+    assert!(!corresponde(U::TEXTURE_BINDING, D::D2, F::Rgba16Float));
+    assert!(!corresponde(destino, D::D3, F::Rgba16Float));
+    assert!(!corresponde(destino, D::D2, F::Bgra8Unorm));
+    assert!(!corresponde(destino, D::D2, F::Depth32Float));
+}
+
+/// Un clear por nivel y capa, cada uno sobre su nivel y su capa.
+#[test]
+fn hdr_limpio_un_clear_por_nivel_y_capa() {
+    use crate::grabacion::Comando;
+    use crate::objetos::TextureDk;
+    let t = std::sync::Arc::new(TextureDk {
+        tam: wgpu::Extent3d { width: 64, height: 32, depth_or_array_layers: 2 },
+        mips: 3,
+        muestras: 1,
+        dimension: wgpu::TextureDimension::D2,
+        formato: wgpu::TextureFormat::Rgba16Float,
+        uso: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        de_la_pantalla: None,
+        nativa: 0,
+        propia: true,
+    });
+    let vistos: Vec<_> = crate::hdr_limpio::clears(&t)
+        .iter()
+        .map(|c| {
+            let Comando::Pasada(p) = c else { panic!("no es una pasada") };
+            let a = p.colores[0].as_ref().unwrap();
+            assert!(matches!(a.ops.load, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)));
+            assert!(p.ordenes.is_empty() && p.profundidad.is_none());
+            (a.vista.desc.base_mip_level, a.vista.desc.base_array_layer)
+        })
+        .collect();
+    assert_eq!(vistos, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]);
+}

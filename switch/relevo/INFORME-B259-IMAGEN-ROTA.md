@@ -175,3 +175,10 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 - Falla 4 de 4, igual con las dos. FPS dentro del ruido. Sin cierres.
 - Descarta que la barrera pedida sea floja. No descarta que falte pedir alguna: `full` sólo refuerza las que ya se piden.
 - **Datos:** `~/fnv/medidas/claude-b262-refugio-barrera-1611`. **Guion:** `~/fnv/medidas/guiones-claude/serie-refugio-barrera-262.sh`.
+
+### La memoria reciclada tampoco parece ser (registros de la serie de la limpieza)
+
+- En las pasadas 2 y 3, la textura 1280x720 `Rgba16Float` creada al entrar al refugio vino en un **bloque nuevo y en cero**, y se limpió. La falla sale justo después (cuadros 1781 y 1809).
+- Eso descarta la reserva de bloques de `bridge.c` para esa textura. No descarta marcas de compresión viejas del lado del sistema o de la GPU.
+- Al fallar hay **dos texturas 1280x720 con la misma cantidad exacta** de píxeles inválidos (7349 y 7349; 6787 y 6787): una parece copia de la otra. Las más chicas también salen mal, probablemente heredado.
+- **Primera sospechosa ahora, sin probar:** la copia entre imágenes comprimidas (candidata 3). Falta ver qué camino usa esa copia y escribir una opción apagada que la haga de otra forma.

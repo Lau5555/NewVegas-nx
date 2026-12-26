@@ -219,3 +219,39 @@ Las dos opciones están escritas y apagadas. Ninguna se probó en la consola.
 - «monitor: lectura N de T…»: en qué punto del orden leyó el monitor. Lo que importa está antes de esa línea.
 
 **Qué buscar:** el primer comando que escribe la textura mala, si carga contenido viejo o lo limpia, y si le falta la `B`.
+
+## Resultado con la b263 (26/12): `sin-hdr` evita la falla y cuesta FPS
+
+Misma ruta y misma partida de prueba. Primero con el monitor HDR y fotos; los FPS aparte, sin monitor.
+
+| Pasada | Compresión | Cuadros leídos | Con valores inválidos |
+|---|---|---:|---:|
+| 1 | normal | 709 | 603 |
+| 2 | `sin-hdr` | 709 | 0 |
+| 3 | `sin-hdr` | 713 | 0 |
+| 4 | normal | se cerró el juego, no vale | — |
+| 4 repetida | normal | 715 | 610 |
+
+FPS, orden normal / `sin-hdr` / `sin-hdr` / normal (promedio de dos pasadas):
+
+| Tramo | Normal | `sin-hdr` | Cambio |
+|---|---:|---:|---:|
+| Exterior quieto | 22,26 | 21,95 | -1,4 % |
+| Lucky 38, 1 | 23,12 | 22,66 | -2,0 % |
+| Lucky 38, 2 | 23,50 | 23,09 | -1,7 % |
+| Refugio quieto, 1 | 18,65 | 17,73 | -4,9 %, dentro del ruido |
+| Refugio quieto, 2 | 18,60 | 17,49 | -6,0 %, dentro del ruido |
+| Refugio girando, 1 | 22,64 | 19,54 | -13,7 %, con 7 % más de dibujos |
+| Refugio girando, 2 | 22,51 | 20,88 | -7,3 % |
+
+**Qué significa:** la falla necesita destinos HDR comprimidos. `sin-hdr` es un rodeo, no el arreglo, y cuesta alrededor de 1 FPS en el refugio y medio o menos afuera.
+
+**Sin comprobar:** el primer comando que daña la imagen (`NVSW_RASTRO_HDR=1` sigue sin probarse), el costo en peleas, y si la imagen rota altera los FPS de la compresión normal en el refugio.
+
+Datos: `medidas/claude-b263-refugio-sinhdr-1841`, `-1913` y `-fps-1920`. La `-1912` no arrancó.
+
+## Cierre del juego en la b263 (26/12, 19:05), aparte de la imagen
+
+Fue en la pasada 4, con compresión normal. Puntero nulo en `havok::casts::phantom_cast_ray`, llamado desde `ragdoll_cast_ray` y `bhk_ragdoll_penetration_util_update` en el hilo principal: la zona de detección ya no tenía mundo físico y el código lo lee igual. Que venga de un cambio de celda es una sospecha. Las opciones nuevas de física estaban apagadas. Ocurrió 1 vez en 9 pasadas de la b263.
+
+Arreglo propuesto, sin escribir: en `crates/engine-typed/src/havok/casts.rs`, no pedir el filtro si el mundo es nulo. Sólo compila en el CI.

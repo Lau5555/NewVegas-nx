@@ -385,7 +385,13 @@ fn wait(e: &mut Engine, handles: &[u32], objects: &[Arc<Object>], all: bool, tim
     }
     let deadline = (timeout != INFINITE).then(|| e.clock_now_us() + u64::from(timeout) * 1000);
     let main = ctx(e).id == MAIN_THREAD_ID;
-    let started = lock_stats().map(|_| std::time::Instant::now());
+    // This path bypasses the kernel wait. Only time actual contention on main
+    // for the hitch log, independently of the all-thread lock statistics.
+    static ESPERAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let report = main && crate::hitch::on() && *ESPERAS.get_or_init(|| {
+        std::env::var("NVSW_ESPERAS").is_ok_and(|v| v.trim() == "1")
+    });
+    let started = (report || lock_stats().is_some()).then(std::time::Instant::now);
     note_state(e, || {
         let list: Vec<String> = handles.iter().map(|h| format!("{h:x}")).collect();
         format!(
@@ -467,14 +473,21 @@ fn wait(e: &mut Engine, handles: &[u32], objects: &[Arc<Object>], all: bool, tim
             o.wake(1);
         }
     }
-    if let (Some(stats), Some(t)) = (lock_stats(), started) {
-        stats.object[role()].add(t.elapsed());
-        let (kind, arg) = if role() == 0 {
-            (1, handles.first().copied().unwrap_or(0))
-        } else {
-            (3, ctx(e).id)
-        };
-        stats.wait_at(kind, wait_site(e), arg, t.elapsed());
+    if let Some(t) = started {
+        let elapsed = t.elapsed();
+        let site = wait_site(e);
+        if let Some(stats) = lock_stats() {
+            stats.object[role()].add(elapsed);
+            let (kind, arg) = if role() == 0 {
+                (1, handles.first().copied().unwrap_or(0))
+            } else {
+                (3, ctx(e).id)
+            };
+            stats.wait_at(kind, site, arg, elapsed);
+        }
+        if report {
+            hitch_wait(crate::hitch::WaitKind::Object, site, elapsed);
+        }
     }
     if was {
         w.enter_guest();

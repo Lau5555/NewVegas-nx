@@ -5285,6 +5285,33 @@ mod tests {
     /// this long in the stress tests below, not as a hang.
     const STRESS_TIMEOUT_MS: u32 = 10_000;
 
+    #[test]
+    #[ignore = "run alone with NVSW_ESPERAS=0 and =1 (global hitch counters)"]
+    fn hitch_sync_objects() {
+        use crate::hitch::{self, Count};
+        let enabled = std::env::var("NVSW_ESPERAS").unwrap() == "1";
+        let (mut e, slot) = engine_with_imports();
+        start(&mut e).unwrap();
+        ctx(&e).frame_begins(false);
+        let event = e.call(slot("CreateEventA"), &args![0u32, 0u32, 1u32, 0u32]).eax;
+        let sem = e.call(slot("CreateSemaphoreA"), &args![0u32, 0u32, 1u32, 0u32]).eax;
+        let wait = slot("WaitForSingleObject");
+        hitch::set_on(true);
+        let before = hitch::snapshot();
+        assert_eq!(e.call(wait, &args![event, 5u32]).eax, 0);
+        assert_eq!(e.call(wait, &args![sem, 0u32]).eax, 0x102);
+        let n = Count::ObjectWaits as usize;
+        assert_eq!(hitch::snapshot()[n], before[n]);
+        for h in [event, sem] {
+            assert_eq!(e.call(wait, &args![h, 5u32]).eax, 0x102);
+        }
+        let after = hitch::snapshot();
+        hitch::set_on(false);
+        assert_eq!(after[n] - before[n], if enabled { 2 } else { 0 });
+        let ns = Count::ObjectWaitNs as usize;
+        assert_eq!(after[ns] > before[ns], enabled);
+    }
+
     /// Lost wakes: 100,000 round trips of two auto-reset events between the main thread and a
     /// game thread, every wait with a timeout. Each side sets the other's event and waits for its
     /// own, so every round needs both wakes; one lost shows as a timed-out wait.

@@ -20,6 +20,23 @@ porque el trabajo de lectura se desplazó antes de la marca 5a.
 Pasaron las 12 pruebas del módulo exe con NV_EXE local, incluida la
 comparación de bytes e importaciones y los errores de rechazo. La prueba
 opcional de GOG no tuvo un segundo archivo. engine-core, 1291 aprobadas.
+
+## 26/12/2026 · Esperas en eventos y semáforos
+
+Rama `local/codex-esperas`, cambio `9a7c65aad`, base `3fc463cac`.
+Idea de mojave-ci `d0d0f3229`. En Switch usar `NVSW_ESPERAS=1` junto
+con `NVSW_TIRONES` apuntando al archivo del registro y sin `NV_HITCH_LOG=0`.
+Por defecto apagado. real_sync::wait ahora puede sumar la espera del
+principal en eventos y semáforos aunque no se active NV_LOCK_STATS.
+Las tomas inmediatas y consultas sin espera salen antes de medir.
+Las esperas mixtas ya tenían registro en la ruta del kernel.
+Mirar «main waited for other threads», cantidad y sitio de la espera
+más larga. Incluye preparación y salida de la espera, también los
+vencimientos. El reloj y el registro pueden alterar el tiempo observado.
+
+Prueba aislada hitch_sync_objects OK con 0 y 1. Dos vencimientos suman
+cero o dos según la opción, y la toma inmediata y el sondeo suman cero.
+engine-core en serie con la opción encendida, 1289 aprobadas.
 En la suite completa fallan dos pruebas de typed/mod.rs, líneas 1852 y
 2227 (families_past_31 y families_after_a_setup). Se repiten en serie
 en las dos ramas independientes de EXE y esperas. Al revisar la base se ve una discrepancia.
@@ -29,6 +46,8 @@ el bit en modo on y desvía sólo la dirección reemplazada. Los valores
 observados conservan precisamente los bits 40 y 3 respectivamente.
 Pendiente verificar la base por separado, sin modificar esa política.
 Sin compilar host ni probar el arranque en consola.
+
+Falta verificar el archivo de tirones y el costo en Switch.
 
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 

@@ -4,6 +4,27 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · Lectura única del ejecutable
+
+Rama `local/codex-exe`, cambio `315b7672d`, base `3fc463cac`.
+Sin interruptor. Host::start_with y Engine::with_exe preparan una única
+instantánea por arranque. La misma validación Steam/GOG precede al filtrado.
+Se libera el archivo completo antes de Engine::new. Sólo sobreviven la ruta,
+las cuatro secciones y el resultado de leer importaciones. Los errores de
+importación se entregan después del mapeo, en el punto de registro. Se
+mantienen --check, el orden de las secciones y la elección de página de código.
+Riesgo residual si se reemplaza el EXE durante el arranque, se sigue usando
+la versión inicial. Comparar arranque completo y pico de memoria en Switch,
+porque el trabajo de lectura se desplazó antes de la marca 5a.
+
+Pasaron las 12 pruebas del módulo exe con NV_EXE local, incluida la
+comparación de bytes e importaciones y los errores de rechazo. La prueba
+opcional de GOG no tuvo un segundo archivo. engine-core, 1291 aprobadas.
+En la suite completa fallan dos pruebas de typed/mod.rs, líneas 1852 y
+2227 (families_past_31 y families_after_a_setup). Se repiten en serie
+en las dos ramas independientes de EXE y esperas. No se aisló la causa.
+Sin compilar host ni probar el arranque en consola.
+
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 
 **Corrección de la entrada anterior.** En el refugio hubo fallas en las

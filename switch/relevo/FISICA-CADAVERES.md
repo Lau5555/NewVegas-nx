@@ -88,3 +88,129 @@ Pruebas locales con Python 3 y opción `-B` en `switch/scripts/perf/`:
 Son modelos independientes. No compilan ni ejecutan el Rust del motor.
 Falta comparar resultados binarios del motor integrado, incluidas velocidades
 e impulsos, y medir. Las ganancias estimadas podrían ser nulas o negativas.
+
+## Segunda revisión · base b262, eb1a01e73 · 26/12/2026
+
+**Medido antes.** En b253 Havok ocupaba 55,5 puntos del cuadro de pelea grande
+y el principal esperaba 38,4. Probar triángulos ocupaba unos 13 puntos,
+iterar el solver 6,3 y armar filas 2,8. En b261 la caja ahorró el 86 % de
+las búsquedas sin mejora clara en FPS. Cero pares inertes en dos pasadas.
+No se midieron los tres experimentos siguientes. Son posteriores a b262.
+
+**Leído en el código.** Rutas desde `crates/engine-typed/src/havok/`.
+Los tres interruptores están apagados. Cada valor se lee del entorno una
+sola vez y se consulta antes del bucle correspondiente. Se conservan las
+llamadas de contacto, las operaciones x87 y la frecuencia de simulación.
+
+### 1. Transformación relativa · 246518841 · NVSW_PRODUCTO_TRI=1
+
+En `packfile_agents/hkpagent1nmachineprocess_agent_tracks.rs`,
+`hk_agent1n_machine_process` (00da4aa0) crea un `One` por recorrido.
+`One::create` y `One::transformed` calculan el producto inverso de dos
+transformaciones (00cb22f0). No se calcula en cada entrada ordinaria.
+`One::product` (línea 566) conserva sólo el último producto dentro de ese
+recorrido. Tras las llamadas al proveedor vuelve a leer los 128 bytes de
+entrada. Sólo reutiliza los 64 bytes de resultado con coincidencia exacta
+de las dos matrices, incluido el relleno, los NaN y el signo de cero.
+Los punteros por sí solos no sirven. Si la salida pisa alguna entrada, una
+región cruza el límite de 32 bits o la llamada está reemplazada, usa la
+ruta original. Mantiene el registro y el paso de las llamadas directas.
+
+No se quitó la restauración de 64 bytes del contexto. Las llamadas indirectas
+pueden modificarla. Tampoco se comparte `swept_offset` porque el tiempo
+depende de la ficha. La caché ocupa 192 bytes de datos más su estado en la
+pila local. Comparar y guardar puede costar más que recalcular si cambian
+las matrices o predominan las entradas ordinarias.
+
+### 2. Integración · fb81b7cef · NVSW_INTEGRA_LOCAL=1
+
+`solver.rs::iterations` (00d8d030) selecciona la variante de `integrate`
+(línea 1103) antes de recorrer los elementos. Conserva en variables locales
+las pseudovelocidades que acaba de leer o escribir. Evita tres lecturas de
+16 bytes por elemento en vueltas intermedias y cuatro en la última.
+Dentro de cada elemento, [0x40,0x50) y [0x50,0x60) son disjuntos. Se repite
+la lectura de info+0x30 después de escribir el primer vector porque sí puede
+solaparse. No se mueve ni elimina ninguna escritura. Se conserva el orden de
+los operandos, incluso al multiplicar por la escala en la última vuelta.
+El compilador podría estar eliminando parte del trabajo.
+
+### 3. Filas · 7bd85e2c9 · NVSW_CUERPOS_FILA=1
+
+`simple_contacts/hkpsimplecontactconstraintinfo_link.rs::stable_bodies`
+(línea 206) y `hk_simple_contact_constraint_data_build_jacobian`
+(00d72190). Con dos o más puntos, después de la cabecera, se guardan los cinco
+vectores de cada cuerpo (masas, centro y tres columnas). Evita diez lecturas
+de vector por punto adicional y dos por fila acoplada. Se usan las mismas
+funciones de cálculo. No se extiende a la fricción posterior.
+
+Prueba de separación con extremos exclusivos en u64 para N puntos.
+
+- Lecturas conservadas de cada cuerpo B en [B+48,B+128).
+- Filas desde S en [S−48,S+64N). Una fila acoplada toca la anterior y
+  escribe hasta +51 inclusive. El avance máximo es 64.
+- Propiedad inicial P en [P+4,P+8+(N−1)×paso). Sólo se escribe un float
+  por punto. La propiedad ya incluye el desplazamiento de 12 bytes.
+- Si un intervalo puede envolver, se pisa alguna lectura o N es menor
+  que dos, se relee como antes. Los cuerpos pueden coincidir entre sí.
+  El costo extra posible es conservar 160 bytes y comprobar los rangos.
+
+### Costos de traducción y estimación
+
+`One::fetch_body` usa la ranura virtual 0x14. `type2` y `type4` despachan
+por tabla. No se demostró un destino único. `copy_units` ya transfiere
+16 bytes por vez. Se conserva el marco temporal y las comprobaciones de
+memoria. `pair_errors` aún consulta el interruptor de b262 por par. No se
+modificó esa prueba pendiente.
+
+**Supuesto para ordenar las pruebas**, en puntos del cuadro completo.
+Como escenarios, ahorrar 3 % de los 6,3 puntos del solver daría 0,19,
+5 % de los 2,8 del armado daría 0,14 y 1 % de los 13 de triángulos daría
+0,13. Esas fracciones no están medidas. No sumar las cifras ni tomarlas
+como pronóstico. Cualquiera puede dar cero o empeorar.
+
+### Modelos y prueba pendiente en hardware
+
+Desde `switch/scripts/perf`, usar Python 3 con `-B`. Semillas fijas.
+
+- `prueba_triangulos.py` comparó memoria en 18.000 productos. Hubo 3.103
+  reutilizaciones sintéticas. Otra prueba local dio 20.000 coincidencias
+  con entradas finitas y cambios de dirección.
+- `prueba_integracion.py` comparó 20.000 trazas de operandos y escrituras
+  con resultados opacos, incluyendo la tasa superpuesta.
+- `prueba_filas.py` comparó 20.000 casos, 6.719 por la ruta rápida,
+  y rechazó cuatro límites. Comprueba cada intervalo escrito.
+- Incluyen patrones NaN y ceros con signo. Son modelos, no ejecutan Rust
+  ni prueban el redondeo de la compilación ARM64. Pasaron rustfmt y
+  git diff --check. Havok pertenece a engine-typed, sin compilar en PC.
+
+Primero comparar en una compilación futura la misma entrada con ambas
+rutas y cotejar los bits de matrices, filas, impulsos y velocidades.
+Después medir por separado integración, filas y producto en ese orden.
+Usar la misma build, sin otros experimentos ni contadores, A apagado,
+B encendido, ABBA repetido en 8 contra 8. Medir ms del paso y del cuadro,
+FPS y peor cuadro en tiros, granadas, giro y final. Perfilar por separado
+integración, armado y producto. Comprobar apoyos y rebotes, articulaciones,
+empuje de las granadas, sonidos y daño a objetos. Si el cambio queda
+dentro de la variación o aparece una diferencia, mantenerlo apagado.
+
+### Escrituras desde fuera del integrador · sólo lectura
+
+Rutas desde `crates/engine-typed/src/`. Son puntos de entrada encontrados
+por lectura. Falta trazar el hilo y el instante real de cada invocación.
+Un callback puede ejecutarse dentro del paso. La lista no prueba concurrencia.
+
+| Origen y dirección | Escritura y dependencia |
+|---|---|
+| `scripts/streams.rs::script_set_pos_base` 005c0740 | Posición del controlador 005620e0 y reinicio 00c6bd00 antes de actualizar el nodo. El vector temporal se libera al volver. |
+| `scripts/commands/c.rs::script_move_to_function_base` 005ccb20 | Reinicia la simulación 00c6bd00 y actualiza escena. |
+| `scripts/quest_commands.rs::script_toggle_char_controller_shape_function` 005b9260 y `scripts/reference_commands.rs::script_set_size` 005bddb0 | Forma 00c70830 y tamaño 00c708a0. Una consulta posterior puede necesitar la forma nueva. |
+| `env/collision.rs::explosion` 0062b660 | `apply_explosion` lee velocidad 00560dc0, suma el impulso y escribe 005616d0. Dos explosiones deben componerse en orden. |
+| `env/balance.rs::lodge` 0062a7e0 y `dislodge` 0062ab60 | `adjust` cambia centro de masa 00ca85f0 y puede activar 00c9c1d0. `move_body` suma velocidad 00561690. |
+| `ai/projectile.rs::fn_009be0a0` 009be0a0 | `add_physical_projectile` ajusta giro 00561800 al incorporar el cuerpo. |
+| `scene/tree_contacts.rs::update` 0066c160 y `env/water_listener.rs::buoyancy_of` 00630170 | `throw_body` y `buoyancy_apply` escriben velocidad y giro 005616d0 y 00561800. Revisar la fase de los callbacks. |
+| `havok/keyframe.rs::apply_hard_keyframe` 00c8e160 | Velocidades 00561690 y 005617c0 o reposicionamiento según velocidad y paso. |
+| `havok/ragdoll_motion.rs::set_ragdoll_feedback_active` 00c7b6a0 | Tipo de movimiento 00ca8420, reposo 00ca8630 y activación 00c9c1d0. |
+
+Antes de diferir, identificar qué lector observa cada escritura antes del
+paso, conservar orden y vida de cuerpos y copiar valores temporales.
+No se implementó ninguna cola ni se quitó `NV_SCRIPTS_AFTER_AI_TASKS`.

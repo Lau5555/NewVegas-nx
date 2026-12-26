@@ -49,6 +49,31 @@ Sin compilar host ni probar el arranque en consola.
 
 Falta verificar el archivo de tirones y el costo en Switch.
 
+## 26/12/2026 · Dibujos de b262 por tipo
+
+Rama `local/codex-dibujos`, cambio `57c792093`, base `3fc463cac`.
+Se recalcularon las seis rutas sin perfil. Promedios por pasada en pelea,
+criaturas 521/528, cuerpo a cuerpo 693/535 y tiros 836/970. Los humanos
+arrancaron en 420 en ambos grupos. En entrada ya difieren (546/546 frente
+a 601/611) y en bajas siguen separados (553/526 frente a 669/636).
+En pelea son unos 289 extra con armas frente al cuerpo a cuerpo, con mucha
+variación. Los totales solos no identifican si son equipo, luces o efectos.
+
+`NVSW_TIPOS_DIBUJO=1` al crear Device. Por defecto apagado. En stderr,
+`[tipos]` cada 60 presentaciones junto al contador de execute_draw.
+Dividir por 60. Cada dibujo entra una vez en sin o indices según declare
+BLENDINDICES. Índice del casillero = 1 si hay prueba alfa + 2 si hay mezcla
++ 4 si además el destino es ONE. Las posiciones 4 y 5 quedan vacías.
+Top muestra los seis pares de shaders más frecuentes, (cantidad, (VS, PS))
+en hexadecimal, cantidad incluida. Identificar cambios de shader entre
+ventanas de pelea completas. No confundir índices con NPC, ni destino ONE
+con un disparo. El top puede dejar fuera pares raros.
+Repetir las tres rutas y cruzar con tiempos GPU. El contador mide dibujos
+D3D9, no tiempo por pase. La tabla y la escritura pueden afectar la medición.
+No se cambió la imagen. En PC pasaron 396 pruebas de d3d9-wgpu, una omitida.
+Se corrigió el recuento esperado en el test de las 16 combinaciones.
+Falta medir en consola y atribuir los dibujos extra.
+
 ## 26/12/2026 · Qué copia puede propagar la imagen rota de b262
 
 **Corrección de la entrada anterior.** En el refugio hubo fallas en las

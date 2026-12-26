@@ -15,6 +15,7 @@ mod native;
 mod native_scene;
 mod packet;
 mod store;
+mod tipos_dibujo;
 
 use crate::answers::QueryAnswers;
 use crate::bright;
@@ -1741,6 +1742,7 @@ pub struct Device {
     oom: Arc<AtomicU64>,
     oom_said: u64,
     pub(crate) draws: u64,
+    tipos: Option<Box<tipos_dibujo::Cuenta>>,
     pub(crate) skipped: u64,
     /// Draws' samples of render-target textures not drawn into in their present (the periodic
     /// report).
@@ -2623,6 +2625,7 @@ impl Device {
             errors,
             oom,
             oom_said: 0,
+            tipos: (std::env::var("NVSW_TIPOS_DIBUJO").as_deref() == Ok("1")).then(Box::default),
             draws: 0,
             skipped: 0,
             stale_samples: 0,
@@ -7181,6 +7184,15 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         }
         // Qué dibuja el frame, una vez por geometría: con 2 draws por frame nadie sabía qué eran.
         decir_draw(kind, indexed, base_vertex, start, n);
+        if let Some(c) = &mut self.tipos {
+            c.sumar(
+                (vs.stable, ps.stable),
+                decl.elements.iter().any(|e| e.usage == 2), // D3DDECLUSAGE_BLENDINDICES
+                p.header.alpha_test,
+                key_states[key_state(rs::ALPHABLENDENABLE)] != 0,
+                key_states[key_state(rs::DESTBLEND)],
+            );
+        }
         self.draws += 1;
         // Every [`SPLIT_DRAWS`] draws the open encoder goes to a finishing thread: wgpu does its
         // checking and the driver's recording when an encoder is finished, and those of different
@@ -12555,6 +12567,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         self.presents += 1;
         // El frame que `perf.txt` llama así, para el latido de `nvhost`.
         crate::latido::presentado(self.presents, self.draws);
+        if let Some(c) = &mut self.tipos {
+            c.presentar(self.presents);
+        }
         let escena = arranque.elapsed();
         if let Some(line) = self.gpu_times.as_mut().and_then(GpuTimes::frame) {
             eprintln!("{line}");

@@ -183,3 +183,20 @@ Misma ruta y mismos ajustes, compresión siempre encendida. Sólo cambia `NVSW_H
 - Eso descarta la reserva de bloques de `bridge.c` para esa textura. No descarta marcas de compresión viejas del lado del sistema o de la GPU.
 - Al fallar hay **dos texturas 1280x720 con la misma cantidad exacta** de píxeles inválidos (7349 y 7349; 6787 y 6787): una parece copia de la otra. Las más chicas también salen mal, probablemente heredado.
 - **Corrección (Codex, comprobado):** los pares no prueban una copia directa. `StretchRect` de color de una muestra dibuja un triángulo, y las dos texturas figuran como destinos de dibujo; en las pasadas 1 y 2 de la serie de barreras hay una sola (36024 y 36199). `copy_for_sampling` sí copia directo, pero su destino no va comprimido. Antes de cambiar el copiador, registrar ID de origen y destino, orden y compresión de copias y dibujos HDR. Detalle: `codex.md` de `local/codex-cierre-cola` (`201b9b2eb`).
+
+## `NV_B_BARRERAS=todas` con la b262 (26/12, 16:55)
+
+Refugio, compresión y monitor HDR encendidos, orden no / todas / todas / no.
+
+| Pasada | Barreras | Lecturas HDR con píxeles inválidos | Píxeles inválidos en el primer aviso de 1280x720 |
+|---|---:|---:|---:|
+| 1, no | 58.032 | 455 de 562 | 36.270 |
+| 2, todas | 82.370 | 608 de 713 | 6.851 |
+| 3, todas | 81.748 | 454 de 559 | 6.973 |
+| 4, no | 56.593 | 610 de 716 | 36.138 |
+
+- **No arregla: falla 4 de 4.** Esta vez la opción sí actuó: unas 25.000 barreras más por pasada (+43 %).
+- La diferencia de píxeles (36.000 o 7.000) no se atribuye a la opción: en la serie anterior aparecieron los dos valores sin cambio efectivo.
+- Hace improbable que falte una barrera entre comandos. No cubre los dibujos de una misma pasada.
+- Sin cierres. Partida 17, lista de partidas e ini idénticos; configuración repuesta.
+- **Sigue, con build:** registro de ID de textura, origen y destino, orden de copias y dibujos HDR y compresión efectiva, hasta el primer cuadro inválido; y probar `NVSW_COMPRESION=sin-hdr`.

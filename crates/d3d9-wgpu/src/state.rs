@@ -160,7 +160,7 @@ fn operation(op: u32) -> wgpu::BlendOperation {
 
 /// One blend component from (source, destination, operation), with `D3DBLEND_BOTHSRCALPHA`
 /// (12) and `BOTHINVSRCALPHA` (13), which set both factors.
-fn component(src: u32, dst: u32, op: u32) -> wgpu::BlendComponent {
+pub(crate) fn component(src: u32, dst: u32, op: u32) -> wgpu::BlendComponent {
     let (src, dst) = match src {
         12 => (5, 6),
         13 => (6, 5),

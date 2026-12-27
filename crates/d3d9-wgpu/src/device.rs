@@ -2625,7 +2625,7 @@ impl Device {
             errors,
             oom,
             oom_said: 0,
-            tipos: (std::env::var("NVSW_TIPOS_DIBUJO").as_deref() == Ok("1")).then(Box::default),
+            tipos: tipos_dibujo::Cuenta::desde_entorno(),
             draws: 0,
             skipped: 0,
             stale_samples: 0,
@@ -6281,7 +6281,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 if self.comprobacion.espera() {
                     self.comprobar_plantilla(&p);
                 }
-                self.execute_draw(&p, up.map(|u| u.0));
+                self.execute_draw(&p, up.map(|u| u.0), None);
             }
             None => self.skipped += 1,
         }
@@ -6500,7 +6500,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
 
     /// The executor's draw: `p` drawn (`up`: the vertices of a draw that passed them by address,
     /// copied into the batch's vertex ring). See [`packet`] for what it reads besides the packet.
-    fn execute_draw(&mut self, p: &DrawPacket, up: Option<&[u8]>) {
+    fn execute_draw(&mut self, p: &DrawPacket, up: Option<&[u8]>, pasada: Option<u16>) {
         let DrawRecord {
             vs,
             ps,
@@ -7192,6 +7192,18 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 key_states[key_state(rs::ALPHABLENDENABLE)] != 0,
                 key_states[key_state(rs::DESTBLEND)],
             );
+            if let Some(m) = &mut c.mezcla {
+                if key_states[key_state(rs::ALPHABLENDENABLE)] != 0
+                    && key_states[key_state(rs::DESTBLEND)] == 2
+                {
+                    m.anotar(
+                        pasada,
+                        key_states[key_state(rs::SRCBLEND)],
+                        key_states[key_state(rs::BLENDOP)],
+                        (vs.stable, ps.stable),
+                    );
+                }
+            }
         }
         self.draws += 1;
         // Every [`SPLIT_DRAWS`] draws the open encoder goes to a finishing thread: wgpu does its

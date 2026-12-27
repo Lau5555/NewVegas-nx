@@ -3,11 +3,66 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Cuenta {
+    pub(super) mezcla: Option<Mezcla>,
     tipos: [[u64; 8]; 2],
     shaders: HashMap<(u64, u64), u64>,
 }
 
+// Sólo los dibujos del casillero DESTBLEND=ONE. Se conserva la operación
+// D3D9 original incluso cuando SRCBLEND modifica los dos factores.
+type Clave = (Option<u16>, u32, u32, (u64, u64));
+
+#[derive(Default)]
+pub(super) struct Mezcla {
+    claves: HashMap<Clave, u64>,
+    total: u64,
+    nativas: u64,
+    suma: u64,
+}
+
+impl Mezcla {
+    pub(super) fn anotar(&mut self, pasada: Option<u16>, src: u32, op: u32, par: (u64, u64)) {
+        self.total += 1;
+        self.nativas += u64::from(pasada.is_some());
+        let color = crate::state::component(src, 2, op);
+        if color.operation == wgpu::BlendOperation::Add
+            && color.dst_factor == wgpu::BlendFactor::One
+        {
+            self.suma += 1;
+        }
+        *self.claves.entry((pasada, src, op, par)).or_default() += 1;
+    }
+
+    fn presentar(&mut self, frame: u64) {
+        let mut top: Vec<_> = self.claves.drain().map(|(k, n)| (n, k)).collect();
+        top.sort_unstable_by(|a, b| b.cmp(a));
+        let mut linea = format!(
+            "[mezcla] fin={frame} one={} nativas={} add_one={}",
+            self.total, self.nativas, self.suma
+        );
+        for (n, (pasada, src, op, (vs, ps))) in top.into_iter().take(6) {
+            use std::fmt::Write;
+            let id = pasada.map_or_else(|| "-".into(), |v| format!("{v:x}"));
+            let _ = write!(linea, " {n}x[{id},{src},{op},{vs:x},{ps:x}]");
+        }
+        eprintln!("{linea}");
+        self.total = 0;
+        self.nativas = 0;
+        self.suma = 0;
+    }
+}
+
 impl Cuenta {
+    pub(super) fn desde_entorno() -> Option<Box<Self>> {
+        let detalle = std::env::var("NVSW_MEZCLA").as_deref() == Ok("1");
+        (detalle || std::env::var("NVSW_TIPOS_DIBUJO").as_deref() == Ok("1")).then(|| {
+            Box::new(Self {
+                mezcla: detalle.then(Mezcla::default),
+                ..Self::default()
+            })
+        })
+    }
+
     pub(super) fn sumar(
         &mut self,
         par: (u64, u64),
@@ -35,6 +90,9 @@ impl Cuenta {
             self.tipos[0], self.tipos[1]
         );
         self.tipos = Default::default();
+        if let Some(m) = &mut self.mezcla {
+            m.presentar(frame);
+        }
     }
 }
 
@@ -50,4 +108,29 @@ fn una_categoria_por_dibujo_y_por_ventana() {
     c.presentar(60);
     assert_eq!(c.tipos, [[0; 8]; 2]);
     assert!(c.shaders.is_empty());
+}
+
+#[test]
+fn distingue_origen_y_operacion_efectiva() {
+    let mut c = Cuenta {
+        mezcla: Some(Mezcla::default()),
+        ..Cuenta::default()
+    };
+    for (pasada, src, op) in [
+        (None, 5, 1),
+        (Some(0), 5, 1),
+        (Some(7), 12, 1),
+        (None, 13, 1),
+        (None, 2, 2),
+        (None, 2, 4),
+    ] {
+        c.sumar((1, 2), false, false, true, 2);
+        c.mezcla.as_mut().unwrap().anotar(pasada, src, op, (1, 2));
+    }
+    c.presentar(59);
+    let m = c.mezcla.as_ref().unwrap();
+    assert_eq!((m.total, m.nativas, m.suma, m.claves.len()), (6, 2, 2, 6));
+    c.presentar(60);
+    let m = c.mezcla.unwrap();
+    assert_eq!((m.total, m.nativas, m.suma, m.claves.len()), (0, 0, 0, 0));
 }

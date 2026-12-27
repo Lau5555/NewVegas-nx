@@ -498,7 +498,9 @@ impl Device {
                     last_tpl_id = u32::MAX;
                 }
             }
-            self.execute_draw(&tpl.packet, None);
+            let pasada = self.tipos.as_ref().and_then(|c| c.mezcla.as_ref())
+                .and_then(|_| scene.pass_types.get(idx).copied());
+            self.execute_draw(&tpl.packet, None, pasada);
         }
 
         // Restore Device::regs cleanly so Device::st and subsequent reference draws stay exact.

@@ -204,6 +204,12 @@ Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 - Achicar la ventana del exe (1056 MiB) a 768 terminó en un cierre (b143).
 - **Falta:** una sesión de una hora cambiando de zona; anotar el pedazo libre más grande y el tamaño del pedido que falla, sin que el tope de `log.txt` los tape.
 
+**VATS en la b264 (27/12):** con JUSTA=0 y HDR forzado, 0 cuadros malos en unos 2.100. VATS por sí solo no rompe la imagen; la de la partida del usuario sigue sin reproducirse.
+
+**Ruido fuerte hablando con Vulpes en Nipton (b264, clip 27/12 01:08:22).** Normal hasta 23,845 s; de golpe unas 5 veces más fuerte, hasta el final del clip. No es saturación (pico 0,61). La forma de la onda es la de un sonido estéreo de 16 bits leído corrido un byte. Origen sin hallar.
+- Descartado: los 451 WAV estéreo del juego (correlación 0,035 o menos) y OGG dañados: los 2.244 OGG estéreo leídos con libvorbisfile no dan errores y su total coincide.
+- `decode` (`sound.rs:960`) sumaría un error negativo de `ov_read` y correría la lectura, pero el exe hace lo mismo y con archivos sanos no pasa. Haría falta una lectura incompleta. No cambiarlo sin una prueba.
+
 **Registro para el próximo cierre por memoria (27/12, sin build todavía).** Si una asignación no entra, `log.txt` recibe en el acto, sin su tope de 1 MiB, el tamaño pedido, el heap libre y el pedazo libre más grande: poco libre es memoria agotada; mucho libre con pedazos chicos es memoria partida. La cuenta de cada 30 s también sigue después del tope. En la b264 el tamaño iba sólo a `stderr.txt`, que perdió su final. Probado suelto en la PC con el asignador real y un heap de juguete, no en la consola.
 
 **HDR en esa partida.** Es probable que estuviera encendido: el usuario lo recuerda así y el registro muestra la textura 4x4 de la adaptación de brillo. El INI copiado después dice `bDoHighDynamicRange=0`: sin confirmar.
@@ -307,6 +313,7 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - `NVSW_COLA_HAVOK=1` estuvo en las cinco y es sospechosa: posterga operaciones de la cola de física. Sin probar. El único cambio de física entre b263 y b264 es el de `phantom_cast_ray`.
 - **Con `NVSW_COLA_HAVOK=0` y `NVSW_COMPRESION_JUSTA=1`: 4 pasadas de 4 sin cierres (23:11).** Con la cola en 1 fueron 2 cierres en 5. Aumenta la sospecha sobre la cola, sin probarla: con tan pocas pasadas puede ser azar (cerca de 28 %). No usar `NVSW_COLA_HAVOK=1` por ahora; apagada puede volver el cierre de `drain_once`.
 - **Volvió a las 23:36 con `NVSW_COLA_HAVOK=0`**, ahora al agregar un par (`inertia_vectors.rs:3076`). La cola no es necesaria para el cierre. Van 3 en 8 pasadas con JUSTA=1 y 0 en 3 con JUSTA=0: sin conclusión.
+- **Cuarto cierre, 27/12 01:44, con `NVSW_COMPRESION_JUSTA=0` y `NVSW_COLA_HAVOK=0`:** misma pila que el de las 23:36 (PC `0x1ed370`, LR `0x1ed4a4`), al volver a `Vault3b` después del segundo tramo de Lucky 38. JUSTA tampoco es necesaria. Van 4 en 12 pasadas: 3 en 8 con JUSTA=1, 1 en 4 con JUSTA=0. Heap libre 578 MiB: no fue memoria. Informe: `medidas/claude-b264-refugio-fps-0138/`.
 - Sigue: `NVSW_RASTRO_PARES=1` (altas y bajas; sin compilar entero) en la próxima build, con JUSTA 1 y 0.
 - Informes: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log` y `medidas/claude-b264-refugio-justa-2256/cierre-b264-2.log`.
 

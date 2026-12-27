@@ -199,8 +199,10 @@ Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 
 - Mínimo libre en la ruta de pelea: 812 MiB (b253) → 864 (b256).
 - Una partida de 24 minutos se cerró sin memoria (b241). **Lo probable, sin comprobar, es fragmentación:** había 568 MiB libres y falló un pedido de 9,5 MB.
+- **Partida real de 28 minutos en la b264: otro cierre sin memoria** (no es el de la física). Pila: `Device::send_batch` → `BufferDk::escribir` (`wgpu-dk/src/objetos.rs:628`, copia de los datos) → `handle_alloc_error`. Libre: 1309 MiB al empezar, 653 a 730 en los últimos avisos (cuadros 34125 y 34743). Falta el tramo final, hasta el 52924: `log.txt` llegó a su tope de 1 MiB (junta varias corridas). No se sabe el tamaño pedido ni si fue fragmentación o memoria agotada.
+- **La imagen rota también pasa afuera, en esa misma partida** (`NVSW_COMPRESION_JUSTA` apagada): en el clip empieza al entrar en VATS contra un escorpión, y sigue en la cámara de VATS; en otra foto, detrás del Pip-Boy.
 - Achicar la ventana del exe (1056 MiB) a 768 terminó en un cierre (b143).
-- **Falta:** una sesión de una hora cambiando de zona, y anotar el pedazo libre más grande.
+- **Falta:** una sesión de una hora cambiando de zona; anotar el pedazo libre más grande y el tamaño del pedido que falla, sin que el tope de `log.txt` los tape.
 
 ## 7. Defectos a la vista
 

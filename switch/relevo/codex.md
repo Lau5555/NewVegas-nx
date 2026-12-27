@@ -4,6 +4,22 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · b264 · Copia de pantalla HDR
+
+Rama `local/codex-hdr-plan-b`, revisión `b7fadab1a` sobre `807eff6e8`.
+[Informe con fuentes, líneas y protocolo](HDR-PLAN-B.md). El controlador
+abierto de GM20B reutiliza las marcas del búfer entre mapas y puede
+degradar el tipo al agotarse. Horizon sigue sin confirmar. La comparación
+0/1/1/0 sirve para evaluar el filtro. Los contadores miden intentos.
+Posible carrera al inicializar exact_compression. Sin cambios en el puente.
+
+Revisados los registros del cuadro 1759 y los caminos de creación.
+T14 recibe su número después de elegir la compresión. El mismo programa
+dibuja en T10 y T7. Falta una identidad anterior a la reserva y válida al
+reutilizar. Por eso no se agregó modo, contador ni pruebas de selección.
+Sin compilar ni usar consola. Próximo paso, correlacionar el préstamo
+del motor con el handle D3D, la textura y su primer dibujo.
+
 ## 26/12/2026 · Lectura única del ejecutable
 
 Rama `local/codex-exe`, cambio `315b7672d`, base `3fc463cac`.

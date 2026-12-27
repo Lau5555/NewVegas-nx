@@ -515,3 +515,10 @@ juntos para diagnosticar. Comparar después `NVSW_MOPP_BLOQUES=1` y
 modelos de Python de memoria y operaciones. Falta probar el Rust integrado.
 La rama compartida restauró las condiciones de compilación de Switch en
 `6d5d9f73c` tras detectar llamadas a un módulo ausente en PC.
+
+### Agregado después de la revisión (26/12, 23:36)
+
+- Hubo un tercer cierre con COLA_HAVOK=0, en las **altas** (`00cf7080`, `inertia_vectors.rs:3076`), con el primer objeto nulo. La hipótesis indirecta sobre la cola no lo explica por sí sola.
+- El rastro cubre ahora las altas: foto `antes 00cf7080`, comprobación antes de leer el par y `escrituras + [i,slot,nodoA,nodoB,A,B]`.
+- La medición cambia: COLA_HAVOK=0 fija y alternar JUSTA, porque los tres cierres fueron con JUSTA=1. Reemplaza la alternancia de COLA_HAVOK de arriba.
+- `rastro_pares.rs` compila aislado y su prueba pasa. El resto lo dirá el CI de la b265.

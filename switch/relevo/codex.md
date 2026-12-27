@@ -865,3 +865,21 @@ Rama local/codex-islas-candado, 27ecbd2e3. Ejecutar `python3 -B switch/scripts/p
 **Pruebas.** Cinco pruebas Python correctas. Las dos rutas b266 se alinean con perf real, también con ventanas simuladas de 60 cuadros para los 60 desfases. De seis rutas antiguas b262 sin contador, tres no permiten una alineación con tres bloques completos y se excluyen. El cruce presupone una presentación por muestra. Rechaza coincidencias múltiples o inconsistentes.
 
 **Pendiente.** Con permiso, repetir las tres peleas con NVSW_TIPOS_DIBUJO=1. El contador ya está en la b266. Confirmar registro real y comparar categorías y pares de shaders. Los seis pares de cada ventana dan mínimos por shader. BLENDINDICES no identifica por sí solo personajes. Medir FPS aparte sin contador. Para b267 sigue pendiente validar el detector de islas antes de atribuir el cierre a una carrera.
+
+### 27/12 · Primera tanda con NVSW_TIPOS_DIBUJO=1 en b266
+
+Rama local/codex-islas-candado. El primer guion se detuvo después de restaurar porque buscaba el contador en deko3d-stderr.txt. Los 58 registros estaban en log.txt. Corregido el lector en 759900884, seis pruebas Python correctas. Tiroteo en codex-b266-tipos-hvsat6wk y las otras dos rutas en codex-b266-tipos-l1a_xdti. Sin repetir el tiroteo.
+
+**Medido.** Ocho enemigos durante 30 s, una pasada de cada tipo con contador, sin mods y con animaciones en tareas apagadas. FPS y dibujos de toda la pelea. Resto de columnas sólo en ventanas completas de 60 cuadros para tipos y 120 para envío (mediana en ms). ONE incluye prueba alfa con y sin BLENDINDICES. Las dos categorías se superponen.
+
+| Pelea | FPS | Dibujos | Cuadros clasificados | Dibujos en esas ventanas por cuadro | Destino ONE con mezcla | BLENDINDICES | Envío |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Armas de fuego | 16,15 | 836,4 | 420/485 | 849,57 | 135,09 | 262,01 | 10,6 |
+| Cuerpo a cuerpo | 18,04 | 639,0 | 480/542 | 631,09 | 39,33 | 194,35 | 5,7 |
+| Criaturas | 19,83 | 562,5 | 540/595 | 562,45 | 10,13 | 166,18 | 4,55 |
+
+**Lectura.** De los 218,5 dibujos extra entre humanos en las ventanas clasificadas, 95,8 llevan mezcla con destino ONE. En las primeras cuatro ventanas del tiroteo son 178, 232, 169 y 195 por cuadro, contra 61, 47, 50 y 36 en cuerpo a cuerpo. Las posiciones finales difieren. ONE identifica un factor de mezcla, sin identificar operación, luz o efecto. No se midió IA ni tiempo de GPU por material. Los tiempos de envío no se suman a la espera de GPU para estimar ganancias.
+
+**Siguiente.** Seguir la creación de pasadas con mezcla en el render nativo y cruzar origen, operación de mezcla y shaders con los cambios de estado de wgpu-dk. Evitar quitar dibujos. Comparar sin contador para validar cualquier mejora.
+
+Tres cierres normales, sin aviso de pares. HOME libre, 82 %, mismo entorno, mismos INI y partida 17 por hash, 77 partidas con iguales nombres y tamaños. Sin instalación.

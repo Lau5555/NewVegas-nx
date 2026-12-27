@@ -71,6 +71,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Física en dos hilos | `NVSW_FISICA_HILOS=1` (apagado) | Que cargue y no se cierre; pelea grande |
 | Búsqueda de triángulos guardada entre pasos | `NVSW_CAJA_TERRENO=1` (apagado) | Medida en la b261, sin ganancia |
 | Contador de física | `NVSW_FISICA_CUENTA=1` (apagado) | `contarlo tomó N us`; sólo mide |
+| Choques en la lista de islas | `NVSW_ISLAS_CHOQUES=1` (apagado) | avisos `[islas]`: cruces entre hilos y casillas ajenas; sólo mide, sin probar |
 | Por qué no se duermen los cadáveres (próxima build) | `NVSW_SUENO=1` (apagado) | Líneas `[sueno]`; sólo mide. [FISICA-CADAVERES.md](FISICA-CADAVERES.md) |
 | Árbol MOPP: limpieza y copia por bloques (próxima build) | `NVSW_MOPP_BLOQUES=1` (apagado) | Pelea grande, sola |
 | Solver: menos lecturas de velocidad (próxima build) | `NVSW_VELOCIDADES_PAR=1` (apagado) | Pelea grande, sola |

@@ -355,10 +355,14 @@ fn map_scan(e: &Engine, map: u32, from: i32) -> i32 {
 }
 
 fn mark_island_dirty(e: &mut Engine, world: u32, island: u32) {
+    let dentro = super::choques::entrar(e, world, super::choques::Op::Marcar);
     if e.mem.u16(island + ISLAND_DIRTY_INDEX) == NOT_IN_DIRTY_LIST {
         let dirty_count = e.mem.u16(world + WORLD_DIRTY_ISLANDS + 4);
         e.mem.set_u16(island + ISLAND_DIRTY_INDEX, dirty_count);
         push_word(e, world + WORLD_DIRTY_ISLANDS, island);
+        if dentro.is_some() {
+            super::choques::comprobar_isla(e, world, island, super::choques::Op::Marcar);
+        }
     }
 }
 
@@ -2031,6 +2035,10 @@ pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
     let count = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
     if count == 0 {
         return;
+    }
+    let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
+    if dentro.is_some() {
+        super::choques::comprobar_lista(e, world);
     }
     if (count as i32) > 1 {
         let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);

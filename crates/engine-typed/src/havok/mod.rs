@@ -120,6 +120,7 @@ pub mod character_listener;
 pub mod character_point_collector;
 pub mod character_proxy;
 pub mod character_states;
+mod choques;
 pub mod class_and_stream_ops;
 pub mod class_metadata;
 pub mod collision_agents;

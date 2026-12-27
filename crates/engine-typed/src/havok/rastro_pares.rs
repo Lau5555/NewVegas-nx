@@ -91,6 +91,7 @@ struct Trace {
     moving: [u32; 2],
     dispatch: Option<(u32, u32)>,
     writes: Vec<[u32; 8]>,
+    added_writes: Vec<[u32; 6]>,
     steps: Vec<Snapshot>,
 }
 
@@ -126,6 +127,7 @@ pub(super) fn begin(
             moving: [0; 2],
             dispatch: None,
             writes: Vec::new(),
+            added_writes: Vec::new(),
             steps: Vec::new(),
         })
     });
@@ -141,7 +143,7 @@ impl Drop for Scope {
 }
 
 impl Scope {
-    // Usar los argumentos de 00cf70f0 aun si cambió la cabecera tras la última foto.
+    // Usar los argumentos de 00cf70f0 y 00cf7080 aun si cambió la cabecera tras la última foto.
     pub(super) fn dispatch(&self, data: u32, count: u32) {
         ACTIVE.with(|a| {
             if let Some(t) = a.borrow_mut().last_mut() {
@@ -199,6 +201,9 @@ pub(super) fn written(header: u32, index: u32, slot: u32, nodes: [u32; 2], pair:
                 pair[0],
                 pair[1],
             ]);
+        } else if t.added == header && t.added_writes.len() < MAX {
+            t.added_writes
+                .push([index, slot, nodes[0], nodes[1], pair[0], pair[1]]);
         }
     });
 }
@@ -237,6 +242,11 @@ pub(super) fn null(e: &Engine, addr: u32, pair: [u32; 2]) {
             print_list(&mut s, '-', &step.removed);
         }
         let _ = writeln!(s, "escrituras - [i,slot,handle,id,nodoA,nodoB,A,B] {:x?}", t.writes);
+        let _ = writeln!(
+            s,
+            "escrituras + [i,slot,nodoA,nodoB,A,B] {:x?}",
+            t.added_writes
+        );
         let events = EVENTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
         for &(seq, id, world, kind, x, y) in events.iter() {
             let _ = writeln!(s, "#{seq} hilo={id} mundo={world:08x} {kind} {x:08x} {y:08x}");

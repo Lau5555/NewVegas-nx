@@ -60,3 +60,13 @@ No alcanza con saltear el par nulo: el juego usa esos contactos para sonidos y d
 - Informes de cierre: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log` y `medidas/claude-b264-refugio-justa-2256/cierre-b264-2.log`.
 - Símbolos: `nro/b264/nvhost-b264.elf`; `addr2line -Cfie` funciona con `0x212940`.
 - Antecedentes: `CIERRE-COLA-HAVOK.md` y `PROBLEMAS.md`.
+
+## Tercer cierre (26/12, 23:36): también con la cola apagada y al agregar pares
+
+- `NVSW_COMPRESION_JUSTA=1`, `NVSW_COLA_HAVOK=0`, sin monitor. Segunda pasada de la serie de FPS, al volver a entrar al refugio desde Lucky 38.
+- Pila: `collide_entities_broad_phase_continuous` (`world_simulation.rs:3619`) -> `hkp_typed_broad_phase_dispatcher_add_pairs` (`inertia_vectors.rs:3076`). El **primer** objeto del par es 0, igual que en los otros dos.
+- Direcciones: `012077a0` acá y `012087a0` antes, las dos en la pila temporal de Havok.
+- **`NVSW_COLA_HAVOK=1` no es necesaria para el cierre.** El par ya llega malo en la lista de altas, así que no es sólo un problema de pares viejos por quitar.
+- Cuenta de la b264: 3 cierres en 8 pasadas con JUSTA=1 y 0 en 3 con JUSTA=0. Por azar pasaría cerca de 1 de cada 3 veces: no alcanza para culparla ni para descartarla.
+- El rastro sólo miraba las bajas. Se extendió a las altas (`antes 00cf7080`, `escrituras +`). `rastro_pares.rs` compilado y probado aislado; el resto de `engine-typed`, sin compilar.
+- Informe: `medidas/claude-b264-refugio-fps-2336/cierre-b264-3.log`.

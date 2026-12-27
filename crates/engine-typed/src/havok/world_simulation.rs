@@ -3630,7 +3630,6 @@ pub fn collide_entities_broad_phase_continuous(
                     crate::word_as(removed_size)
                 )
             );
-            drop(trace);
             let added_size = e.mem.u32(added + 4);
             let allocator = heap_allocator(e);
             let accepted = e.vcall(allocator, 0x24, &args![added_size << 10]).u8() != 0;
@@ -3640,6 +3639,10 @@ pub fn collide_entities_broad_phase_continuous(
                 let filter_part = if filter != 0 { filter + 8 } else { 0 };
                 let dispatcher = e.mem.u32(world + WORLD_BROAD_PHASE_DISPATCHER);
                 let added_data = e.mem.u32(added);
+                if let Some(trace) = &trace {
+                    trace.capture(e, "antes 00cf7080");
+                    trace.dispatch(added_data, added_size);
+                }
                 engine_core::typed_call!(
                     crate::havok::FAMILY,
                     0x00cf_7080,
@@ -3652,6 +3655,7 @@ pub fn collide_entities_broad_phase_continuous(
                     )
                 );
             }
+            drop(trace);
             let island = e.mem.u32(e.mem.u32(entities) + ENTITY_SIMULATION_ISLAND);
             engine_core::typed_call!(
                 crate::havok::FAMILY,

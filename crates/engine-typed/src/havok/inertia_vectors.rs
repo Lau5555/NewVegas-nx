@@ -3075,6 +3075,9 @@ pub fn hkp_typed_broad_phase_dispatcher_add_pairs(
         for _ in 0..count.max(0) {
             let first = e.mem.u32(pair);
             let second = e.mem.u32(pair + FIELD_4);
+            if first == 0 || second == 0 {
+                super::rastro_pares::null(e, pair, [first, second]);
+            }
             let first_owner = first.wrapping_add(u32::from_ne_bytes(
                 i32::from(e.mem.i8(first + FIELD_5)).to_ne_bytes(),
             ));

@@ -341,3 +341,7 @@ Datos: `medidas/claude-b264-refugio-justa-2256`.
 
 Con la opción van 5 pasadas completas y 0 cuadros malos de 3131. Apagada, en la misma build: 451 de 557 y 457 de 563.
 Es el arreglo recomendado. El mecanismo exacto sigue sin demostrar. Falta medir el costo en FPS sin el monitor, alternando 0/1/1/0, y probar otras zonas.
+
+### FPS con y sin la opción (26/12, 23:36): serie cortada, no sirve para comparar
+
+Sin monitor, 0/1/1/0. Terminó sólo la primera (opción apagada). La segunda se cerró por la física (`CIERRE-B264-PARES.md`). El costo en FPS sigue sin medir bien.

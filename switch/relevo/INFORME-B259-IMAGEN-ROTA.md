@@ -321,3 +321,9 @@ Compresión normal y `NVSW_COLA_HAVOK=1` en todas. La serie era 0/1/1/0 y quedó
 - Falta: repetir la opción encendida y medir FPS sin monitor. No se sabe por qué funciona.
 
 Datos: `medidas/claude-b264-refugio-justa-2236`.
+
+**Repetición (22:56), cortada en la segunda pasada por el mismo cierre:** apagada, 457 de 563 malos; encendida, se cerró antes de terminar y no se cuenta. Sigue habiendo una sola pasada completa con la opción.
+
+**Corrección sobre los FPS:** la pasada apagada de esta serie dio 23,1 / 20,0 / 23,7 (Lucky, refugio quieto, girando), igual o más que la encendida de la anterior (23,1 / 19,6 / 22,3). La mejora de 17 % no se repitió: no hay ganancia demostrada.
+
+Datos: `medidas/claude-b264-refugio-justa-2256`.

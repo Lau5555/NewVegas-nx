@@ -291,12 +291,15 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - **Se repitió en la b263 (26/12, 20:04)**, con la opción apagada: `drain_once` se llama a sí misma hasta agotar la pila, al pasar de Lucky 38 al refugio. La b263 lleva 2 cierres en 10 pasadas: éste y el de `phantom_cast_ray`. Sigue: probar `NVSW_COLA_HAVOK=1`, ya incluida.
 - **Física de Codex (`local/codex-fisica-2`), código revisado y unido el 26/12, apagado:** no encontré errores leyendo los tres cambios (`NVSW_INTEGRA_LOCAL`, `NVSW_CUERPOS_FILA`, `NVSW_PRODUCTO_TRI`, apagados). Sus tres guiones pasan, pero son modelos en Python, no el código Rust. Sin compilar y sin medir. `NVSW_PRODUCTO_TRI` agrega comparaciones y copias en cada fallo: puede no ganar nada.
 
-### Cierre de la b264 en la física (26/12, una vez): par eliminado con un objeto nulo
+### Cierre de la b264 en la física (26/12, dos veces): par eliminado con un objeto nulo
 
 - Tercera pasada del refugio, después del segundo tramo de Lucky 38, con `NVSW_COMPRESION_JUSTA=1` y `NVSW_COLA_HAVOK=1`. Lectura de dirección nula.
 - Lugar: `collide_entities_broad_phase_continuous` (`world_simulation.rs:3600`) → `hkp_typed_broad_phase_dispatcher_remove_pairs` (`inertia_vectors.rs:3104`) → `component_sub_dispatcher` (`:217`), que lee el tipo de un objeto del par. La lista de pares eliminados traía un objeto nulo.
 - No se sabe de dónde sale el nulo ni si alguna de las dos opciones influye. No es `phantom_cast_ray` ni la recursión de `drain_once`. Sin arreglo escrito: saltear el par sin saber el origen puede dejar un contacto viejo.
-- Informe: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log`.
+- **Se repitió igual a las 22:56**, después del primer giro en el refugio. Van 2 cierres en 3 pasadas con `NVSW_COMPRESION_JUSTA=1` y 0 en 2 con ella apagada; muy pocas para culparla. La b263 no lo mostró en 11 pasadas.
+- `NVSW_COLA_HAVOK=1` estuvo en las cinco y es sospechosa: posterga operaciones de la cola de física. Sin probar. El único cambio de física entre b263 y b264 es el de `phantom_cast_ray`.
+- Sigue: `NVSW_COMPRESION_JUSTA=1` con `NVSW_COLA_HAVOK` apagada.
+- Informes: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log` y `medidas/claude-b264-refugio-justa-2256/cierre-b264-2.log`.
 
 ## Descartado con medidas: no repetir
 

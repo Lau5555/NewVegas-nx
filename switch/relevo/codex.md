@@ -4,6 +4,127 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 27/12/2026 · Memoria de envíos gráficos tras el cierre de b264
+
+Revisión en `local/codex-islas-candado`, código de memoria de `490786e63`.
+Sólo análisis. La asignación fallida de `BufferDk::escribir` identifica el
+punto del cierre. Faltan el tamaño pedido y el mayor bloque disponible
+(`PROBLEMAS.md`, §6). El registro de `4d6f53350` está en la rama de trabajo
+y quedó fuera de la b266 instalada.
+
+**Comprobado.** `crates/d3d9-wgpu/src/device.rs:3458–3523` entrega cuatro
+vectores por lote (registros, datos inmediatos, staging y tabla). Si usa
+el hilo de envío, mueve su propiedad y luego los devuelve vacíos al pool.
+`clear()` conserva la capacidad. El canal local no fija un máximo de bytes
+(`:15329–15415`). Esto no prueba crecimiento sin límite en una sesión.
+
+`crates/wgpu-dk/src/objetos.rs:623–633` copia cada escritura a un Vec.
+`memoria.rs:15–55,127–159` supera el umbral de 32 MiB **después** de
+reservar y encolar. Luego pide un bloque contiguo para todas las escrituras
+alineadas a 256 y vuelve a copiar. Los Vec duran hasta después del envío
+(`ejecutar.rs:62–76`), el intermedio hasta que termine la GPU
+(`nativo.rs:122–142,171–189`). Pueden coexistir capacidad del lote,
+copia pendiente e intermedio. Los KiB acumulados en el registro miden
+tráfico, no memoria residente.
+
+**Qué optimizar primero.** Medir máximos de bytes pendientes, capacidad de
+los cuatro vectores en uso y retenidos en el pool, tamaño del intermedio,
+bytes en vuelo y mayor bloque libre. Si domina la retención, limitar por
+bytes lo que vuelve al pool. Si domina la copia, transferir propiedad de
+los vectores completos a la cola nativa y devolverlos tras copiar al
+intermedio. Mantener la copia de slices prestados, el orden de las escrituras
+y los recursos vivos hasta su fence. Si falla un bloque contiguo grande,
+evaluar intermedios por tramos. Reducir sólo el umbral no evita que falle
+el primer `to_vec()`. Sin ahorro medido ni causa de fragmentación confirmada.
+
+## 27/12/2026 · b266 · Protección experimental de la lista de islas
+
+Rama `local/codex-islas-candado`, base `490786e63`. Detector `dc5f05571`,
+candado y rastro de limpiezas `9956892b1`. Cambios locales posteriores
+a b266. Ambos interruptores empiezan apagados. Rutas relativas a
+`crates/engine-typed/src/havok/` salvo indicación.
+
+### Comprobado en las fuentes
+
+- `choques.rs:76–168,185–252`. El detector usa el id de hilo del motor.
+  Antes, consultar TLS podía crear un bloque al primer uso
+  (`engine-core/src/engine.rs:777`). La limpieza anterior figuraba activa
+  también durante las llamadas externas. Ahora se registran por separado
+  la llamada completa y los accesos cortos a la lista. Para informar
+  «casilla ajena» se exige una operación sola y que no haya entrado otra
+  durante la lectura. Incluso otro mundo puede suprimir un aviso. Se
+  comprueban capacidad, alineación y mapa antes de seguir punteros de la
+  lista. Esto reduce falsas alarmas, sin convertir la lectura en atómica.
+- `NVSW_ISLAS_CANDADO=1` usa la sección del propio mundo en +c0h.
+  `world_simulation.rs:357–395,1339,1574,1730,2041–2081` cubre las
+  inserciones, las marcas y la transferencia al unir. La baja de
+  `entity_simulation.rs:1882–1907` comparte la sección. La unión transfiere
+  y retira bajo una misma toma y destruye después. El constructor permite
+  cero si falla la reserva (`hkpworld_l.rs:692–701`). En ese caso se avisa
+  una vez y se sigue sin protección. Invalidar esa medición.
+- `world_simulation.rs:2085–2199`. Una toma ordena y renumera. Cada
+  extracción vuelve a consultar cantidad y base, retira el último, borra
+  su índice y lee las marcas. Se suelta antes de compactar acciones,
+  activar, desactivar, buscar pareja o unir. Una llamada anidada puede
+  vaciar la lista o agregar entradas. No se guarda el puntero al arreglo
+  entre vueltas. Las actualizaciones internas de +26h toman la sección
+  brevemente (`:1855,1981,2003,2502`). Con ambos interruptores apagados
+  se conservan las llamadas y el orden de acceso del juego, incluida la
+  toma original en 00cb5480. Quedan consultas de opciones en caché.
+- Hay limpieza en la integración simple
+  (`simple_contacts/hkpsimulation_simulation_steps.rs:126–130`) y al
+  iniciar la alternativa multihilo antes de procesar los trabajos
+  (`multi_shape/hkpmultithreadedsimulation_threaded_steps.rs:196–240`,
+  `hkpworld_e.rs:549–568`). Son alternativas en `world_queries.rs:3968–3989`.
+  Otra entrada limpia dos veces al dormir el mundo
+  (`world_queries.rs:3617–3673`). La carga la llama después de 00453550
+  (`../forms/components.rs:5533–5559`), ya fuera de su sección
+  (`../cell_refs/tes.rs:1352–1382`). Además `lock_step` puede omitirse por
+  ajuste (`../game_update/tes_helpers.rs:96–104`). No encontré evidencia
+  de dos limpiezas concurrentes del mismo mundo.
+- Las listas de activas y dormidas tienen más escritores. Alta simple y
+  por lote (`hkpworld_j.rs:255`, `hkpworld_l.rs:192–221`), retirada y
+  vaciado (`methods.rs:2027`, `hkpworld_j.rs:410–467`), intercambio
+  al borrar, unión, activación, desactivación y partición
+  (`world_simulation.rs:1012,1260,1562,1823,1968,2474`). La sección
+  nueva sólo protege la lista pendiente y las marcas indicadas.
+
+### Hipótesis y límites
+
+El índice duplicado puede dejar una isla destruida en la lista. Falta
+probar que causó el cierre. Tampoco queda protegida la vida de la isla
+tras extraerla, ni una decisión de unión entre dos tomas del candado.
+Una petición que llegue entre la lectura de `either_marked` y su aplicación
+puede quedar desactualizada. No se cambió esa política sin evidencia.
+
+En el recorrido estático desde `bhk_world_update` no encontré toma directa
+de 01267b80 en los caminos seguidos. Revisé cargas pendientes, acciones,
+paso y retiradas (`world_queries.rs:3859–4012`). La búsqueda por nombres
+de función únicos en Havok y colisión no resuelve virtuales, entre ellas
+las acciones (`world_object_updates/bhkworld_world.rs:440,462`), la simulación
+(`hkpworld_e.rs:245–257`) y avisos. Sí se toma en cambios de movimiento
+(`collision_object.rs:382`), transformaciones de armas
+(`inertia_vectors.rs:754`) y movimiento directo (`../collision/body.rs:73`).
+No demostré una inversión de candados ni su ausencia. El crecimiento aún
+puede llamar al asignador mientras mantiene +c0h.
+
+### Verificación y siguiente prueba
+
+`rustfmt --emit stdout` procesó los tres archivos y `git diff --check`
+pasó. Sin compilar engine-typed ni ejecutar sus pruebas Rust. Modelo Python
+separado de dos inserciones con capacidad libre, cuatro pasos por hilo.
+Reprodujo el borrado equivocado y los dos órdenes serializados conservaron
+los índices. También se verificaron los 256 valores del byte de marcas y
+50.000 operaciones con 3.629 limpiezas anidadas. No mide frecuencia real,
+tiempos, fallos de asignación ni sincronización de la consola.
+
+Con autorización futura, mantener el ajuste de animaciones elegido por
+el usuario. Comparar detector solo y detector con candado en el mismo
+recorrido. Registrar también cierres y bloqueos. Si aparecen limpiezas
+simultáneas, investigar la propiedad del paso antes de ampliar la sección.
+Repetir sin detector para medir FPS y tirones. No hay prueba de que esto
+resuelva los pares nulos de b264.
+
 ## 27/12/2026 · b265 · Tercer cierre de pares y revisión de 375918ab0
 
 Rama `local/codex-pares-altas`, base `714c483b8`. Complementa

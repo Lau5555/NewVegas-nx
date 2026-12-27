@@ -1,5 +1,21 @@
 # Relevo para Codex: choques en la lista de islas de la física · 27/12/2026
 
+## Seguimiento local de Codex · 27/12/2026
+
+Base 490786e63. Detector revisado en dc5f05571 y candado experimental
+en 9956892b1. [Informe y límites](codex.md). Los apartados siguientes
+describen la base y el pedido original. Ninguna de las dos opciones
+se activa por defecto. Sin compilación ni prueba de consola.
+
+- `NVSW_ISLAS_CHOQUES=1` distingue el cruce en la lista del aviso
+  `limpiezas simultaneas` entre hilos, que incluye el tiempo de callbacks.
+  Un cruce no demuestra daño. Las casillas se comprueban sólo en una
+  ventana sin otra operación registrada.
+- `NVSW_ISLAS_CANDADO=1` protege la lista pendiente. Si aparece
+  `mundo sin seccion +c0`, la prueba no garantiza protección.
+- Respetar la configuración del usuario. El cambio de animaciones de
+  la prueba propuesta abajo requiere acuerdo previo.
+
 ## Dónde está
 
 - Rama `local/switch-phase-b222`, sin subir. El detector entró en `a6830f6ab`; esta página, en un commit posterior.
@@ -14,7 +30,7 @@
   Encaja con el cierre de la b266, pero no lo prueba. No explica por sí solo los pares con objeto nulo de la b264.
 - «Animaciones en tareas» apagada no lo descarta: el paso de física corre en el hilo auxiliar mientras el principal sigue con los personajes.
 - `lock_step` (`011c3d84`) no cubre el movimiento de personajes: aparte de `00453550`, lo usan la carga y la retirada de objetos.
-- `+0xc0` lo crea siempre el constructor del mundo (`havok/hkpworld_l.rs`, cerca de 695). Hoy sólo lo toma `append_dirty_island_once`.
+- `+0xc0` lo crea el constructor del mundo salvo si falla la reserva (`havok/hkpworld_l.rs`, cerca de 695). En la base sólo lo toma `append_dirty_island_once`.
 
 ## Qué hay escrito
 

@@ -95,6 +95,9 @@ fn component_push_handle_pair(e: &mut Engine, pairs: u32, first: u32, second: u3
     e.mem.set_u32(slot, first_handle);
     let second_handle = e.mem.u32(second + FIELD_C);
     e.mem.set_u32(slot + FIELD_4, second_handle);
+    super::rastro_pares::written(
+        pairs, size, slot, [first, second], [first_handle, second_handle],
+    );
 }
 
 // Typed from 00c67260

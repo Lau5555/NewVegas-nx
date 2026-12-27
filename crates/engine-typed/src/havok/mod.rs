@@ -270,6 +270,7 @@ pub mod records;
 pub mod reorient_action;
 pub mod report_entries;
 pub mod resource_lookup;
+mod rastro_pares;
 pub mod rigid_body;
 pub mod rigid_body_serialization;
 pub mod rigid_body_updates;

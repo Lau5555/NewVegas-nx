@@ -214,6 +214,9 @@ fn component_sub_dispatcher(e: &mut Engine, this: u32, pair: u32) -> u32 {
     const STRIDE_2: u32 = 4;
     let first = e.mem.u32(pair);
     let second = e.mem.u32(pair + FIELD_4);
+    if first == 0 || second == 0 {
+        super::rastro_pares::null(e, pair, [first, second]);
+    }
     let first_type = i32::from(e.mem.i8(first + FIELD_4));
     let second_type = i32::from(e.mem.i8(second + FIELD_4));
     let index = u32::from_ne_bytes(

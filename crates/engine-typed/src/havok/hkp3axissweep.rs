@@ -175,6 +175,9 @@ fn push_handle_pair(e: &mut Engine, pairs: u32, first: u32, second: u32) {
     e.mem.set_u32(slot, first_handle);
     let second_handle = e.mem.u32(second + 0xc);
     e.mem.set_u32(slot + 4, second_handle);
+    super::rastro_pares::written(
+        pairs, size, slot, [first, second], [first_handle, second_handle],
+    );
 }
 
 fn array_make_room(e: &mut Engine, array: u32, element_size: u32) {
@@ -2018,7 +2021,9 @@ pub fn update_aabbs_uint32(
             ((word(e, 1) >> 15) & 0xfffe, maximum(e, 5)),
             ((word(e, 2) >> 15) & 0xfffe, maximum(e, 6)),
         ];
-        let node_id = e.mem.u32(e.mem.u32(handle));
+        let object = e.mem.u32(handle);
+        let node_id = e.mem.u32(object);
+        super::rastro_pares::moving(exit_pairs, object, node_id);
         move_object_endpoints(e, this, node_id, &values, enter_pairs, exit_pairs);
         aabb += 0x20;
         handle += 4;
@@ -2186,6 +2191,7 @@ pub fn remove_object(e: &mut Engine, this: Ptr<Hkp3AxisSweep>, handle: u32, pair
     let me = this.addr();
     let count = e.get(this, Hkp3AxisSweep::node_count);
     let id = e.mem.u32(handle);
+    super::rastro_pares::event(e, 0, "baja handle/id", handle, id);
     let nodes_array = me + 0xa0;
     let node = e.mem.u32(nodes_array).wrapping_add(id << 4);
     let block = alloc_node_bits(e, count, true);
@@ -3844,6 +3850,7 @@ pub fn remove_object_batch(e: &mut Engine, this: Ptr<Hkp3AxisSweep>, objects: u3
                     .wrapping_add(e.get(this, Hkp3AxisSweep::nodes));
                 copy_node(e, node, copies.data + 16 * position);
                 let handle = e.mem.u32(node + 0xc);
+                super::rastro_pares::event(e, 0, "baja lote handle/nodo", handle, node);
                 e.mem.set_u32(handle, 0);
                 e.mem.set_u32(node + 0xc, tombstone);
             }

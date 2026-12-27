@@ -669,6 +669,10 @@ fn squeeze_null_entries(e: &mut Engine, list: u32) {
 }
 
 fn stack_alloc(e: &mut Engine, bytes: u32) -> u32 {
+    stack_alloc_with_router(e, bytes).1
+}
+
+fn stack_alloc_with_router(e: &mut Engine, bytes: u32) -> (u32, u32) {
     let router = engine_core::typed_call!(
         crate::havok::FAMILY,
         0x00c8_5750,
@@ -679,7 +683,7 @@ fn stack_alloc(e: &mut Engine, bytes: u32) -> u32 {
         router,
         top.wrapping_add(bytes.wrapping_add(0x7f) & 0xffff_ff80),
     );
-    top
+    (router, top)
 }
 
 fn stack_release(e: &mut Engine, top: u32) {
@@ -3559,9 +3563,10 @@ pub fn collide_entities_broad_phase_continuous(
         e.mem.set_u32(added + 8, pair_capacity | 0x8000_0000);
         e.mem.set_u32(added, added_top);
         let pair_capacity = e.mem.u32(world + WORLD_BROAD_PHASE_UPDATE_SIZE);
-        let removed_top = stack_alloc(e, pair_capacity.wrapping_mul(8));
+        let (router, removed_top) = stack_alloc_with_router(e, pair_capacity.wrapping_mul(8));
         e.mem.set_u32(removed, removed_top);
         e.mem.set_u32(removed + 8, pair_capacity | 0x8000_0000);
+        let trace = super::rastro_pares::begin(e, world, router, added, removed);
         let aabbs = stack_alloc(e, (n as u32) << 5);
         let handles = stack_alloc(e, (n as u32) << 2);
         gather_aabbs(e, entities, n, world, aabbs, handles);
@@ -3569,17 +3574,29 @@ pub fn collide_entities_broad_phase_continuous(
         let broad_phase = e.mem.u32(world + CONTINUOUS_WORLD_BROAD_PHASE);
         broad_phase_lock(e, broad_phase);
         e.vcall(broad_phase, 0x2c, &args![handles, aabbs, n, added, removed]);
+        if let Some(trace) = &trace {
+            trace.capture(e, "retorno virtual 2c");
+        }
         let broad_phase = e.mem.u32(world + CONTINUOUS_WORLD_BROAD_PHASE);
         broad_phase_unlock(e, broad_phase);
         stack_release(e, handles);
         stack_release(e, aabbs);
+        if let Some(trace) = &trace {
+            trace.capture(e, "antes 00cf7130");
+        }
         if e.mem.i32(removed + 4).wrapping_add(e.mem.i32(added + 4)) > 0 {
             profile_record(e, PROFILE_ST_REMOVE_DUP);
             engine_core::typed_call!(crate::havok::FAMILY, 0x00cf_7130, crate::havok::transform_and_triangle::hkptypedbroadphasedispatcher_dispatch::hkp_typed_broad_phase_dispatcher_remove_duplicates(e,crate::word_as(added),crate::word_as(removed)));
         }
+        if let Some(trace) = &trace {
+            trace.capture(e, "después 00cf7130");
+        }
         if export_flag != 0 {
             profile_record(e, PROFILE_TT_WAIT_FOR_EXPORT);
             crate::havok::shared_step::wait_for_flag(e, export_flag, true);
+            if let Some(trace) = &trace {
+                trace.capture(e, "exportación");
+            }
             profile_record(e, PROFILE_END);
         }
         if e.mem.i32(removed + 4).wrapping_add(e.mem.i32(added + 4)) > 0 {
@@ -3594,9 +3611,15 @@ pub fn collide_entities_broad_phase_continuous(
                     crate::word_as(island)
                 )
             );
+            if let Some(trace) = &trace {
+                trace.capture(e, "tras 00c911d0");
+            }
             let dispatcher = e.mem.u32(world + WORLD_BROAD_PHASE_DISPATCHER);
             let removed_data = e.mem.u32(removed);
             let removed_size = e.mem.u32(removed + 4);
+            if let Some(trace) = &trace {
+                trace.dispatch(removed_data, removed_size);
+            }
             engine_core::typed_call!(
                 crate::havok::FAMILY,
                 0x00cf_70f0,
@@ -3607,6 +3630,7 @@ pub fn collide_entities_broad_phase_continuous(
                     crate::word_as(removed_size)
                 )
             );
+            drop(trace);
             let added_size = e.mem.u32(added + 4);
             let allocator = heap_allocator(e);
             let accepted = e.vcall(allocator, 0x24, &args![added_size << 10]).u8() != 0;

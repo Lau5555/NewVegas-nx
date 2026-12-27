@@ -4,6 +4,159 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 27/12/2026 · b265 · Tercer cierre de pares y revisión de 375918ab0
+
+Rama `local/codex-pares-altas`, base `714c483b8`. Complementa
+[CIERRE-B264-PARES](CIERRE-B264-PARES.md). Sólo diagnóstico.
+**Se desconoce quién produjo el cero.** No se descartó ningún contacto.
+
+### Comprobado en b264
+
+Volví a simbolizar las tres pilas con el ELF de b264. Las tres pasan por
+`run_line → position_player_in_frame → 00453550 → cell_update_3d → bhk_world_update`
+y llegan a `collide_entities_broad_phase_continuous`. Es un paso de física
+durante el traslado del jugador. Eso no identifica al cuerpo del par.
+En la última sesión de `log-pasada2-cierre.txt` el último tramo completo es
+`lucky-2` (4492). La orden siguiente en `ruta.txt` es `coc Vault3b`. La
+ejecución no llegó a registrar que esa orden volviera.
+
+| Cierre | Operación | Dirección del par | A, B en hexadecimal | Restantes incluido éste |
+|---|---|---|---|---|
+| 1 | baja | 012087a0 | 0, 0 | 2 |
+| 2 | baja | 012087a0 | 0, fba4f597 | 1 |
+| 3 | alta | 012077a0 | 0, 0 | 3 |
+
+En el tercero, ELF +1ed34c y +1ed354 leen W8 y W9 desde W28 y W28+4.
+Ambos valen cero. +1ed370 falla al leer el byte con signo en A+5 (W10=5),
+antes del filtro. W24 cuenta lo que queda. En los otros dos falla A+4
+(+212940). `NVSW_COLA_HAVOK=0` en el tercero descarta que activar esa opción
+sea necesario para fallar. No vi otro hilo dentro de Havok en esas pilas
+capturadas. Una escritura anterior sigue siendo posible.
+
+### De dónde salen A y B (líneas de b265, bajo engine-typed/src/havok)
+
+- `world_simulation.rs:288–300,3540–3581` reúne handles en entidad+24h
+  y llama a la virtual +2c. En el EXE la tabla 010cd5cc apunta en ese
+  lugar a 00d12b80. `hkp3axissweep.rs:2012–2025,1101–1129` toma id de
+  32 bits del handle y usa A = nodo móvil en base (+a0) + 16×id.
+  B viene del índice de 16 bits del extremo cruzado. Por eje mueve
+  mínimo abajo, máximo y mínimo arriba, en orden X, Y, Z.
+- `notify_enter/exit` (:1329,1357) usan en X 00d11c60/00d11d00.
+  Si B lleva la marca impar actualizan marcadores. En Y/Z usan
+  00d11bc0/00d11c10. X baja escribe por `push_handle_pair` (:169),
+  los demás por `component_push_handle_pair` en `entity_simulation.rs:84`.
+  Igual que x86, al alcanzar capacidad (máscara 3fffffff) crecen, calculan
+  slot en base+8×i, publican tamaño i+1 y escriben primero A y luego B
+  desde cada nodo+0c. Publicar antes sólo expone un par incompleto si
+  alguien lee simultáneamente. El cero pasa la prueba de valor par.
+- Nodo 0 reservado con +0c=0 (:837–854). En `remove_object_batch`
+  (:3767–3855, 00d193e0) se copia el nodo de 16 bytes, se pone a cero
+  el **índice del handle** (d19641) y se deja un puntero de baja en
+  nodo+0c (d19651). Se corrigen los índices de los supervivientes movidos.
+  La baja individual (:2188, 00d14600) reindexa al reemplazante y deja
+  el índice del retirado. Reusar uno retirado podría seleccionar el
+  centinela, otro cuerpo o memoria fuera del rango vivo. Además haría
+  falta un cruce que emita un par. El centinela A por sí solo no explica
+  B nulo o impar. No hay prueba de tal reuso.
+- El cero de :2376 es intencional en `query_single_aabb` (00d14ef0).
+  Es un campo vacío para la consulta, nunca un id que se resuelva como
+  nodo ni un objeto válido para despachar. Esa consulta no produce estas
+  listas por la virtual +2c. El EXE comprueba destino no nulo en d152f7
+  antes de escribir el cero y B. Rust presupone almacenamiento válido.
+
+### Memoria y diferencias frente al EXE
+
+- 00d0d3f0 y `world_simulation.rs:671,3540–3684` usan cabeceras de
+  altas y bajas en +38h y +28h del marco de 48h. Datos en el router TLS
+  (00c85750). Cada reserva redondea por separado a 128 bytes, en orden
+  8×C, 8×C, 32×n y 4×n (C de mundo+33c, cajas y handles al final).
+  El área principal es [012077a0,012677a0), `world_queries.rs:2845–2894`.
+  Las direcciones concuerdan con las primeras posiciones si se empieza
+  en la base y C está entre 497 y 512. La separación de 4096 no prueba
+  que se haya pisado nada. Ninguna versión comprueba allí el límite al
+  avanzar el cursor. Liberar restaura la dirección guardada sin validar
+  el propietario. Se sueltan handles y cajas tras la virtual y su desbloqueo,
+  luego bajas y altas tras el despacho y desbloqueo de isla.
+- Capacidad inicial con bit 31, sin propiedad. `world.rs:118–170`
+  (00c90940) solicita 1 o el doble del tamaño, copia 8×tamaño al pasar
+  al heap y luego realoja. Sólo libera el bloque propio. El slot puede
+  cambiar al crecer. Los auxiliares de lote usan el asignador del router
+  (+0c). No encontré solapamiento con tamaños normales y liberación en orden.
+  TLS separa cursores en la instalación normal de tareas
+  (`world_queries.rs:4442–4490`, `world_object_updates/bhkworld_world.rs:238–279`).
+  No demuestra rangos disjuntos en el momento del fallo.
+- El EXE inicializa la segunda cabecera después de reservar la primera.
+  Rust inicializa ambas antes. Ambos toman el candado condicional +10
+  para el barrido y el de isla vía 00c911d0/00c91210 para despachar.
+  Mundo+94 es contador. No vi un candado ausente. x86 recarga mundo+58
+  tras tomar el primero (d0d610), Rust conserva el puntero para la virtual.
+  Ambos recargan al soltarlo.
+- En 00d12b80 x86 empieza por máximo X, lee base de nodos antes del
+  handle/id (d12c00, d12c11, d12c1d) y recarga marcadores +d8 en cruces X.
+  Rust arma mínimos y máximos por eje, lee id antes de base y conserva
+  marcadores por objeto. Coinciden desplazamiento lógico 15, mínimo
+  enmascarado, excepción ffff del máximo, índices de extremos sin signo,
+  pasos de 16 y 8 bytes para nodos y pares. No vi inversión de A y B.
+- En bajas x86 lee cantidad, base y dispatcher, Rust en orden inverso.
+  En altas **x86 vuelve a leer la cantidad** después de consultar presupuesto
+  y registrar perfil (d0d764, d0d7c8). Rust reutiliza `added_size` anterior
+  a la virtual +24 del asignador y lee dispatcher antes de base. Si alguien
+  acorta la lista entretanto, podría despachar de más. Falta demostrar
+  una modificación. En 00cf7080 x86 lee A, byte con signo A+5 y B.
+  Rust lee ambos objetos antes del byte. Tras aceptar el filtro ambos
+  vuelven a leer el par. En limpieza x86 consulta el asignador aun sin
+  crecimiento. Comparación estática de estos caminos, sin prueba exhaustiva.
+
+### Rastro y próxima medición
+
+`375918ab0` cubre el tercer fallo. `world_simulation.rs:3614–3658`
+mantiene el contexto de bajas a altas y registra base y cantidad entregadas
+si se acepta el presupuesto. `inertia_vectors.rs:3076–3096,211–221`
+avisa antes de +5 y al releer antes de +4. Apagado quedan comprobaciones
+y la consulta inicial de entorno. No vi cambios en operaciones, lecturas
+de objetos adicionales ni copias del rastro apagado. Encendido afecta tiempos.
+Sólo informa el primer nulo dentro del rango activo de esta ruta por hilo,
+con envío único por proceso, hasta 4096 entradas por lista y 32 eventos recientes.
+
+Repetir el segundo traslado Lucky → Vault3b con `NVSW_RASTRO_PARES=1`,
+cola apagada y alternando compresión justa en recorridos idénticos.
+Conservar `[pares264]` de `log.txt` o `cuelgue.txt`. Buscar la primera diferencia.
+
+1. Si A ya nace cero en `escrituras +` o `-`, comparar nodoA con base viva,
+   id con cantidad de nodos y handle con nodoA+0c. En altas **faltan handle
+   e id** aunque `moving` ya los guarda (`rastro_pares.rs:171–208`).
+   Para distinguir centinela de índice viejo agregar ambos, base y cantidad
+   de nodos al escribir, eje, y correlacionar con la última baja del handle.
+2. Si nace sano, seguir slot y base al crecer y al retorno de +2c. Comparar
+   antes y después de 00cf7130 por contenido, pues reordena. Su rama grande
+   marca cancelaciones con A=0 (cf72dc) y debe compactarlas fuera del
+   tamaño vivo. Si recién aparece allí, revisar compactación y alias.
+3. Comparar tras 00c911d0, antes de 00cf7080 y al leer. Contrastar cantidad
+   de la última copia con `n` despachado. Falta una copia justo al volver
+   de bajas y otra tras presupuesto para separar ambas ventanas. Distinguir
+   además aviso previo y posterior al filtro. Para probar una pisada registrar
+   límite, rango reservado, cursor e hilo al reservar y soltar en cada router.
+   Dos rangos vivos superpuestos o un cursor que retrocede sobre una lista
+   viva serían evidencia concreta.
+
+### Compresión justa
+
+`wgpu-dk/native/bridge.c:462–494,501–544,899` cambia el tipo de mapeo
+C32_2CRA a Generic_16BX2 para bloques comunes, conserva tamaño y punteros
+y separa el pool por flags bajo mutex. La marca es local al hilo durante
+la creación y reintento. No se conserva un valor anterior ante anidamiento.
+Los contadores atómicos cuentan intentos. No vi una escritura directa sobre
+Havok. Cambios de tiempos o distribución de memoria son posibles.
+`exact_compression` inicializa un entero estático sin sincronización.
+Dos primeras llamadas concurrentes implicarían una carrera en C incluso
+con la opción en cero. Falta comprobar concurrencia. Conviene inicializar
+una vez antes de crear hilos o usar una primitiva de inicialización única.
+
+3/8 con opción activa y 0/3 apagada no establecen causalidad. Sin una
+primera escritura incorrecta identificada no propongo parche. Se revisaron
+fuentes, instrucciones, registros y ruta. Sin compilación, pruebas en
+consola ni cambios de código.
+
 ## 26/12/2026 · b264 · Par nulo en las bajas de Havok
 
 Rama `local/codex-cierre-pares`, base `e3036bdda`, diagnóstico `872284ed8`.

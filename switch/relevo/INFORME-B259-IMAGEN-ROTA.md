@@ -304,3 +304,20 @@ Fuentes y líneas en `HDR-PLAN-B.md`.
 - `NVSW_COMPRESION_JUSTA`: no se mezclan los bloques de cada clase. Los contadores miden pedidos, no mapas logrados. `exact_compression` se inicializa sin sincronizar: los hilos escribirían el mismo valor, así que no obliga a rehacer la b264; corregirlo en la próxima.
 - La prueba 0/1/1/0 dice si la opción evita la falla, no por qué.
 - **Plan B sin escribir:** al crear T14 no hay nada seguro que la distinga de T9. Hace falta antes un rastro de quién la pide.
+
+### b264 con `NVSW_COMPRESION_JUSTA` (26/12, 22:36): una pasada de cada una, muy buena señal
+
+Compresión normal y `NVSW_COLA_HAVOK=1` en todas. La serie era 0/1/1/0 y quedó cortada en la tercera por un cierre de la física.
+
+| Pasada | Opción | Mapas sin compresión | Cuadros con valores inválidos |
+|---|---|---|---|
+| 1 | apagada | 0 de 1460 | 451 de 557 |
+| 2 | encendida | 1399 de 1471 | 0 de 717 |
+| 3 | encendida | 1386 de 1428 | cortada; 0 de 117 leídos, no se cuenta |
+| 4 | apagada | no corrió | |
+
+- La opción actuó: los contadores lo muestran.
+- FPS con el monitor encendido, un solo par, sólo orientativo: Lucky 38 22,9 contra 23,1; refugio quieto 16,8 contra 19,6; girando 18,4 contra 22,3. No se ve pérdida; la mejora puede deberse a la imagen rota de la pasada 1 y falta medirla aparte.
+- Falta: repetir la opción encendida y medir FPS sin monitor. No se sabe por qué funciona.
+
+Datos: `medidas/claude-b264-refugio-justa-2236`.

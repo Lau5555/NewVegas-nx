@@ -291,6 +291,13 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - **Se repitió en la b263 (26/12, 20:04)**, con la opción apagada: `drain_once` se llama a sí misma hasta agotar la pila, al pasar de Lucky 38 al refugio. La b263 lleva 2 cierres en 10 pasadas: éste y el de `phantom_cast_ray`. Sigue: probar `NVSW_COLA_HAVOK=1`, ya incluida.
 - **Física de Codex (`local/codex-fisica-2`), código revisado y unido el 26/12, apagado:** no encontré errores leyendo los tres cambios (`NVSW_INTEGRA_LOCAL`, `NVSW_CUERPOS_FILA`, `NVSW_PRODUCTO_TRI`, apagados). Sus tres guiones pasan, pero son modelos en Python, no el código Rust. Sin compilar y sin medir. `NVSW_PRODUCTO_TRI` agrega comparaciones y copias en cada fallo: puede no ganar nada.
 
+### Cierre de la b264 en la física (26/12, una vez): par eliminado con un objeto nulo
+
+- Tercera pasada del refugio, después del segundo tramo de Lucky 38, con `NVSW_COMPRESION_JUSTA=1` y `NVSW_COLA_HAVOK=1`. Lectura de dirección nula.
+- Lugar: `collide_entities_broad_phase_continuous` (`world_simulation.rs:3600`) → `hkp_typed_broad_phase_dispatcher_remove_pairs` (`inertia_vectors.rs:3104`) → `component_sub_dispatcher` (`:217`), que lee el tipo de un objeto del par. La lista de pares eliminados traía un objeto nulo.
+- No se sabe de dónde sale el nulo ni si alguna de las dos opciones influye. No es `phantom_cast_ray` ni la recursión de `drain_once`. Sin arreglo escrito: saltear el par sin saber el origen puede dejar un contacto viejo.
+- Informe: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log`.
+
 ## Descartado con medidas: no repetir
 
 - **PGO (b257, 25/12):** misma versión con y sin perfil, ABBA, dos pasadas: celdas −0,1 % y +0,7 % a favor de la normal; casa, salón y Wrangler entre −1,2 % y +2,5 % para PGO, todo dentro del ruido. La ruta de peleas se

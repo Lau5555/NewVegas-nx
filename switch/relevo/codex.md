@@ -907,3 +907,7 @@ Rama local/codex-islas-candado. Ambos cambios apagados y sin integrar. No están
 **Sin demostrar.** La b266 carece del candado experimental. Se desconoce si 00cb5dd0 corrió durante el cierre. En hkpsimulationisland_group.rs (00d07130, líneas 13–27) la búsqueda de una acción ausente dejaría índice −1 y escribiría antes del arreglo. No se observó esa condición, ni se cambió la retirada. Sigue pendiente verificar la vida de la isla, el orden de candados y el costo real.
 
 **Orden de validación si se autoriza.** Mantener animaciones en tareas apagadas. Revisar primero el arranque con las opciones nuevas apagadas. En la escena del cierre comparar detector solo y detector con candado. Verificar que el detector arrancó y buscar casillas ajenas, limpiezas simultáneas e historial. Sin +c0 válido no cuenta como pasada protegida. Medir FPS sin detectores y con un solo cambio cada vez. Separar NVSW_MEZCLA de NVSW_GRUPO_TEXTURAS. La versión del código sigue en 266 hasta preparar la compilación autorizada.
+
+### 27/12 · Integración local de b267
+
+La rama local/switch-phase-b222 avanzó de 490786e63 a 623d5a5c2 sin conflictos. Se actualizó PARCHE a 267. Incluye el diagnóstico de memoria anterior y las cuatro opciones experimentales apagadas. La b266 sigue instalada y b257 sigue publicada. La causa del cierre de física sigue abierta. El orden de prueba está en README.md. No se modificó el workflow.

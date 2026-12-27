@@ -1,4 +1,4 @@
-# Relevo para otra sesión · NVRS-NX · 26/12/2026
+# Relevo para otra sesión · NVRS-NX · 27/12/2026
 
 Port de nv-rs (Fallout: New Vegas en Rust) a una **Nintendo Switch Lite** con deko3d. **Meta: 30 FPS estables con los relojes de fábrica y la calidad
 de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráficos. **Esta página manda sobre las demás si se contradicen.**
@@ -26,11 +26,17 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 | **b259** | La b258 más guardado seguro, menos cola de sonido y el rastro de ZR (lista de abajo). ZR 60 de 60 en prueba, sonido sin cortes de cola y guardado bien (PROBLEMAS.md). **En la ruta B.** El usuario jugó una partida con el rastro (144 toques) y ZR todavía pierde algunos: el arreglo va para la b260 | Todavía no: el usuario no la aprobó (25/12) |
 | **b260** | Todo lo de la b259 más ZR, el menú «Mods», la carpeta `mods` y los ajustes del usuario del 25/12 (lista de abajo). Commit `f50e20b29`, CI `51895859841`: **compiló bien e instalada en la ruta B el 26/12. Sin probar.** Hereda `NVSW_COMPRESION=1`, sospechosa de la imagen rota de la b259 | No, hasta probarla |
 | **b261** | La b260 con el arreglo del cierre al activar un mod de carpeta, el aviso «Mods saved» y el guardado en cada cambio. Commit `a98447cc0`. **Instalada y jugada por el usuario el 26/12**; sin medir FPS. |
+| **b266** | Instalada. Se probó el refugio y se midieron tres tipos de pelea. Cierre jugando en el comparador de islas de Havok, sin causa confirmada. | Pruebas |
+| **b267** | Código integrado para CI. Diagnóstico de memoria, detector de islas, candado experimental, análisis de mezcla y atajo para grupos de texturas. | Pendiente de validación |
 
 - El código de la b258 está en `local/switch-phase-b222`, ya unido con la b257 (`local/switch-phase-b255-cinco`).
 - **Qué parte de la b257 ayuda: la memoria contigua** (tabla en PROBLEMAS.md). `NV_PAR_RENDER` y `NVSW_ADELANTO` no suman nada visible en pelea.
 
-## Próximo paso, en orden
+## Validación de b267
+
+Mantener apagadas las animaciones en tareas. Con permiso, empezar con los cuatro interruptores nuevos apagados. Luego probar `NVSW_ISLAS_CHOQUES=1` solo y con `NVSW_ISLAS_CANDADO=1`. Revisar el [relevo de física](RELEVO-ISLAS-CODEX.md). Registrar aparte los dibujos con `NVSW_MEZCLA=1`. Medir `NVSW_GRUPO_TEXTURAS` en orden 0/1/1/0 sin diagnósticos. Ver [mediciones y límites](codex.md).
+
+## Antecedentes de las pruebas
 
 1. **La b256 está terminada** (25/12). `NVSW_BARRERA_LIGERA=1` no cambia nada; `NVSW_COMPRESION=1` da +2 a +4 % con la misma imagen y queda encendida en la b258. `NVSW_FISICA_HILOS=1` se cerraba al
    cargar: resuelto en la b259, pero en pelea la mejora es chica o ruido; sigue apagada.

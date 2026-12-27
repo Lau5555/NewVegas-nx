@@ -4,6 +4,50 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 27/12/2026 · b266 · Qué isla falla y cómo detectar si fue destruida
+
+Rama `local/codex-islas-candado`. Revisión de `490786e63..d77a9e375`,
+ampliación diagnóstica `61a26440c`. El informe anterior de protección
+experimental conserva el detalle de candados y caminos indirectos.
+
+**Comprobado.** Volví a simbolizar la pila del cierre con la tabla de
+símbolos del ELF b266 y límite de memoria virtual. En la integración
+simple, `cleanup_dirty_islands` ordenaba la lista. En el comparador
+00cb3f90 las instrucciones ELF +47fbc28 y +47fbc2c cargan A+48h y B+48h.
++47fbc30 intenta leer el primer cuerpo de A con W10=0. W9 contenía un
+puntero no nulo de B. El otro hilo de personajes estaba liberando un
+búfer temporal en 0054a070 desde `update_3d_position`. No vi una segunda
+limpieza en ese instante. La captura no reconstruye escrituras previas.
+
+Una isla recién construida tiene tamaño cero y apunta a su almacenamiento
+interno (+54h). Quitar un cuerpo reduce el tamaño. El destructor 00d07720
+sí pone la dirección de la lista a cero. Ver en `engine-typed/src/havok/`
+`island_solver/hkpsimulationisland_dispatch.rs:30–32`,
+`island_solver/hkpsimulationisland_record.rs:54–78`,
+`constraint_context.rs:1844–1891` y `simulation_operations.rs:217–241`.
+
+**Hipótesis.** Compatible con una isla destruida o en destrucción, también
+con un puntero equivocado o memoria sobrescrita. El hecho de tener cero
+cuerpos por sí solo no explica el valor nulo. La carrera sigue sin verse.
+
+**Próxima prueba.** Con `NVSW_ISLAS_CHOQUES=1`, buscar en cuelgue.txt
+o log.txt «[islas] lista nula». El detector conserva 256 eventos globales
+y muestra hasta cinco de esa dirección en orden, con hilo e índice (+22h,
+65535 indica fuera de lista). `ListaAnulada` sin posterior `Creada` apunta
+a destrucción reciente. `Destruyendo` con índice vigente merece revisar
+la baja. Reutilización, eventos desplazados o escrituras concurrentes
+impiden concluir sólo por ausencia de eventos. Se intenta escribir antes
+de la lectura fallida, sin omitirla. El detector cuesta sincronización y
+puede alterar los tiempos. Medir FPS con él apagado. Mantener el ajuste
+de animaciones elegido por el usuario.
+
+**Pruebas.** Pasaron las cuatro de `engine-core` filtradas por
+`sync_direct::tests` con 3000M, offline. Aviso previo de conversión de
+función a entero en `engine-core/src/mem.rs:6722`. Se repitieron el
+modelo de inserciones y limpiezas, el análisis sintáctico con rustfmt y
+git diff --check. No se compiló engine-typed. Faltan verificación en
+Horizon, reproducción, costo y prueba de que el candado corrige la causa.
+
 ## 27/12/2026 · Memoria de envíos gráficos tras el cierre de b264
 
 Revisión en `local/codex-islas-candado`, código de memoria de `490786e63`.

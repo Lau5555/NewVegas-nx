@@ -5,7 +5,14 @@
 Base 490786e63. Detector revisado en dc5f05571 y candado experimental
 en 9956892b1. [Informe y límites](codex.md). Los apartados siguientes
 describen la base y el pedido original. Ninguna de las dos opciones
-se activa por defecto. Sin compilación ni prueba de consola.
+se activa por defecto. Sin compilar el motor ni probar en consola.
+
+- En `61a26440c` el detector registra desde la creación de islas. El
+  aviso inicial puede salir antes del primer acceso a la lista. Si falla
+  A o B en 00cb3f90, buscar «[islas] lista nula» y las fases Creada,
+  Destruyendo y ListaAnulada en cuelgue.txt. El comparador sigue su
+  camino original. En b266 falló A. Que no haya cuerpos no explica por
+  sí solo una dirección nula. No se demostró uso tras liberación.
 
 - `NVSW_ISLAS_CHOQUES=1` distingue el cruce en la lista del aviso
   `limpiezas simultaneas` entre hilos, que incluye el tiempo de callbacks.

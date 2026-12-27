@@ -1884,6 +1884,13 @@ pub fn hkp_world_operation_util_remove_island_from_dirty_list(
     world: Ptr,
     island: Ptr,
 ) {
+    super::world_simulation::with_dirty_list(e, world.addr(), |e| {
+        remove_dirty_locked(e, world, island);
+    });
+}
+
+// The merge path already holds the section while transferring membership.
+pub(super) fn remove_dirty_locked(e: &mut Engine, world: Ptr, island: Ptr) {
     const ISLAND_DIRTY_INDEX: u32 = 0x22;
     const WORLD_DIRTY_ISLANDS: u32 = 0x40;
     const STRIDE: u32 = 4;

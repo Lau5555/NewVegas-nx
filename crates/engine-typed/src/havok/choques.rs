@@ -1,7 +1,7 @@
-//! Detector de choques en la lista de islas pendientes del mundo (`+0x40`), para medir: apagado salvo con
-//! `NVSW_ISLAS_CHOQUES=1`, apagado sólo consulta la opción. No cambia el orden ni toma candados del juego.
+//! Detector de choques en la lista de islas pendientes del mundo (`+0x40`).
+//! Se activa con `NVSW_ISLAS_CHOQUES=1`. No cambia el orden ni toma candados del juego.
 //!
-//! Cuenta dos cosas distintas:
+//! Distingue las limpiezas simultáneas de las operaciones sobre la lista:
 //! - **Cruces**: dos hilos dentro de operaciones de la lista del mismo mundo a la vez. Es la condición, no el daño.
 //! - **Casillas ajenas**: una isla cuyo índice (`+0x22`) no apunta a ella misma. Es el daño que, al borrar una isla,
 //!   puede dejar otra ya liberada en la lista.
@@ -71,6 +71,36 @@ impl Registro {
     }
 }
 
+// This wider scope includes callbacks. Keep it separate from the short
+// accesses so reentrant cleanup does not suppress the list checks.
+static LIMPIEZAS: Registro = Registro::new();
+static SIMULTANEAS: AtomicU32 = AtomicU32::new(0);
+
+pub(super) struct Limpieza(usize);
+
+impl Drop for Limpieza {
+    fn drop(&mut self) {
+        LIMPIEZAS.salir(self.0);
+    }
+}
+
+pub(super) fn limpieza(e: &Engine, world: u32) -> Option<Limpieza> {
+    if !encendido() {
+        return None;
+    }
+    let hilo = current_id(e);
+    let (puesto, otra) = LIMPIEZAS.entrar(hilo, world, Op::Limpiar);
+    if otra.is_some() {
+        let n = SIMULTANEAS.fetch_add(1, Relaxed).wrapping_add(1);
+        if n.is_power_of_two() {
+            engine_core::avisos::dejar(format!(
+                "[islas] limpiezas simultaneas {n} hilo {hilo:08x} mundo {world:08x}"
+            ));
+        }
+    }
+    puesto.map(Limpieza)
+}
+
 static REGISTRO: Registro = Registro::new();
 static CRUCES: AtomicU32 = AtomicU32::new(0);
 static AJENAS: AtomicU32 = AtomicU32::new(0);
@@ -127,7 +157,7 @@ pub(super) fn entrar(e: &mut Engine, world: u32, op: Op) -> Option<Dentro> {
         SIN_PUESTO.fetch_add(1, Relaxed);
     }
     if let Some(otra) = otra {
-        let total = CRUCES.fetch_add(1, Relaxed) + 1;
+        let total = CRUCES.fetch_add(1, Relaxed).wrapping_add(1);
         if total.is_power_of_two() {
             engine_core::avisos::dejar(format!(
                 "[islas] cruce {total}: {} (hilo {hilo:08x}) con {} de otro hilo, mundo {world:08x}, sin_puesto={}",
@@ -141,7 +171,7 @@ pub(super) fn entrar(e: &mut Engine, world: u32, op: Op) -> Option<Dentro> {
 }
 
 fn ajena(op: Op, world: u32, island: u32, index: u32, found: u32, count: u32) {
-    let total = AJENAS.fetch_add(1, Relaxed) + 1;
+    let total = AJENAS.fetch_add(1, Relaxed).wrapping_add(1);
     if total <= CON_DETALLE || total.is_power_of_two() {
         engine_core::avisos::dejar(format!(
             "[islas] casilla ajena {total} al {}: isla {island:08x} indice {index} hallada {found:08x} largo {count} mundo {world:08x} cruces={}",

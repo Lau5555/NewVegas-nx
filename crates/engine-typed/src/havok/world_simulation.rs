@@ -354,6 +354,35 @@ fn map_scan(e: &Engine, map: u32, from: i32) -> i32 {
     slot
 }
 
+fn lock_dirty_list_enabled() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("NVSW_ISLAS_CANDADO").is_ok_and(|s| s.trim() == "1")
+    });
+    *ON
+}
+
+// Keep the game's dirty-list section local to each mutation. Never run
+// activation, merging, destruction or listener callbacks inside this closure.
+#[inline]
+pub(super) fn with_dirty_list<T>(e: &mut Engine, world: u32, f: impl FnOnce(&mut Engine) -> T) -> T {
+    if !lock_dirty_list_enabled() {
+        return f(e);
+    }
+    let lock = e.mem.u32(world + WORLD_CRITICAL_SECTION);
+    if lock == 0 {
+        // Construction can fail to allocate the section (hkpworld_l).
+        static WARN: std::sync::Once = std::sync::Once::new();
+        WARN.call_once(|| engine_core::avisos::dejar(
+            "[islas] mundo sin seccion +c0, lista sin proteccion".to_string(),
+        ));
+        return f(e);
+    }
+    e.call(ENTER_CRITICAL_SECTION, &args![lock]);
+    let result = f(e);
+    e.call(LEAVE_CRITICAL_SECTION, &args![lock]);
+    result
+}
+
 fn mark_island_dirty(e: &mut Engine, world: u32, island: u32) {
     let dentro = super::choques::entrar(e, world, super::choques::Op::Marcar);
     if e.mem.u16(island + ISLAND_DIRTY_INDEX) == NOT_IN_DIRTY_LIST {
@@ -1307,11 +1336,13 @@ pub fn take_fixed_island_actions(e: &mut Engine, world: Ptr, entity: Ptr, out: P
             let island = e.mem.u32(world_addr + WORLD_FIXED_ISLAND);
             engine_core::typed_call!(crate::havok::FAMILY, 0x00d0_7130, crate::havok::island_solver::hkpsimulationisland_group::remove_action_nulls_its_slot_and_flags_the_island(e,crate::word_as(island),crate::word_as(action)));
             let island = e.mem.u32(world_addr + WORLD_FIXED_ISLAND);
-            let flags = e.mem.u8(island + ISLAND_FLAGS_25);
-            e.mem
-                .set_u8(island + ISLAND_FLAGS_25, (flags & 0xdf) | 0x10);
-            let island = e.mem.u32(world_addr + WORLD_FIXED_ISLAND);
-            mark_island_dirty(e, world_addr, island);
+            with_dirty_list(e, world_addr, |e| {
+                let flags = e.mem.u8(island + ISLAND_FLAGS_25);
+                e.mem
+                    .set_u8(island + ISLAND_FLAGS_25, (flags & 0xdf) | 0x10);
+                let island = e.mem.u32(world_addr + WORLD_FIXED_ISLAND);
+                mark_island_dirty(e, world_addr, island);
+            });
         }
         index += 1;
         if index >= e.mem.u16(entity_addr + ENTITY_ACTIONS_SIZE) as u32 {
@@ -1540,29 +1571,31 @@ pub fn internal_merge_two_islands(e: &mut Engine, world: Ptr, first: Ptr, second
         std::mem::swap(&mut kept, &mut gone);
     }
     add_word(e, world + WORLD_LOCK_COUNT, 1);
-    let kept_flags = e.mem.u8(kept + ISLAND_FLAGS_26);
-    let kept_state = kept_flags & 3;
-    let either_active = kept_state != 0 || e.mem.u8(gone + ISLAND_FLAGS_26) & 3 != 0;
-    let either_marked = kept_flags & 0xc != 0 || e.mem.u8(gone + ISLAND_FLAGS_26) & 0xc != 0;
-    if either_active {
-        if kept_state == 0 {
-            e.mem
-                .set_u8(kept + ISLAND_FLAGS_26, (kept_flags & 0xf7) | 4);
-            typed_call!(crate::havok::FAMILY, 0x00cb_5100, crate::havok::world_simulation::internal_activate_island(e,
-                Ptr::new(world),
-                Ptr::new(kept),
-                0); inline);
-        } else {
-            let gone_flags = e.mem.u8(gone + ISLAND_FLAGS_26);
-            if gone_flags & 3 == 0 {
-                e.mem
-                    .set_u8(gone + ISLAND_FLAGS_26, (gone_flags & 0xf7) | 4);
-                typed_call!(crate::havok::FAMILY, 0x00cb_5100, crate::havok::world_simulation::internal_activate_island(e,
-                    Ptr::new(world),
-                    Ptr::new(gone),
-                    0); inline);
+    let (either_marked, activate) = with_dirty_list(e, world, |e| {
+        let kept_flags = e.mem.u8(kept + ISLAND_FLAGS_26);
+        let kept_state = kept_flags & 3;
+        let either_active = kept_state != 0 || e.mem.u8(gone + ISLAND_FLAGS_26) & 3 != 0;
+        let either_marked = kept_flags & 0xc != 0 || e.mem.u8(gone + ISLAND_FLAGS_26) & 0xc != 0;
+        let mut activate = None;
+        if either_active {
+            if kept_state == 0 {
+                e.mem.set_u8(kept + ISLAND_FLAGS_26, (kept_flags & 0xf7) | 4);
+                activate = Some(kept);
+            } else {
+                let gone_flags = e.mem.u8(gone + ISLAND_FLAGS_26);
+                if gone_flags & 3 == 0 {
+                    e.mem.set_u8(gone + ISLAND_FLAGS_26, (gone_flags & 0xf7) | 4);
+                    activate = Some(gone);
+                }
             }
         }
+        (either_marked, activate)
+    });
+    if let Some(island) = activate {
+        typed_call!(crate::havok::FAMILY, 0x00cb_5100, crate::havok::world_simulation::internal_activate_island(e,
+            Ptr::new(world),
+            Ptr::new(island),
+            0); inline);
     }
     let merged_bits = e.mem.u8(gone + ISLAND_FLAGS_25) & 0xc;
     let flags = e.mem.u8(kept + ISLAND_FLAGS_25);
@@ -1694,22 +1727,28 @@ pub fn internal_merge_two_islands(e: &mut Engine, world: Ptr, first: Ptr, second
         kept + ISLAND_FLAGS_25,
         (((any_bits_45 << 4) ^ flags) & 0x30) ^ flags,
     );
-    let marked = (u8::from(either_marked)) << 2;
-    let flags = e.mem.u8(kept + ISLAND_FLAGS_26);
-    e.mem
-        .set_u8(kept + ISLAND_FLAGS_26, flags ^ ((marked ^ flags) & 0xc));
-    if e.mem.u16(gone + ISLAND_DIRTY_INDEX) != NOT_IN_DIRTY_LIST
-        && e.mem.u16(kept + ISLAND_DIRTY_INDEX) == NOT_IN_DIRTY_LIST
-    {
-        mark_island_dirty(e, world, kept);
-    }
-    typed_call!(
-        crate::havok::FAMILY,
-        0x00cb_3fd0,
-        crate::havok::entity_simulation::hkp_world_operation_util_remove_island_from_dirty_list(
-            e, Ptr::new(world), Ptr::new(gone)
-        ); inline
-    );
+    with_dirty_list(e, world, |e| {
+        let marked = (u8::from(either_marked)) << 2;
+        let flags = e.mem.u8(kept + ISLAND_FLAGS_26);
+        e.mem
+            .set_u8(kept + ISLAND_FLAGS_26, flags ^ ((marked ^ flags) & 0xc));
+        if e.mem.u16(gone + ISLAND_DIRTY_INDEX) != NOT_IN_DIRTY_LIST
+            && e.mem.u16(kept + ISLAND_DIRTY_INDEX) == NOT_IN_DIRTY_LIST
+        {
+            mark_island_dirty(e, world, kept);
+        }
+        if lock_dirty_list_enabled() {
+            super::entity_simulation::remove_dirty_locked(e, Ptr::new(world), Ptr::new(gone));
+        } else {
+            typed_call!(
+                crate::havok::FAMILY,
+                0x00cb_3fd0,
+                crate::havok::entity_simulation::hkp_world_operation_util_remove_island_from_dirty_list(
+                    e, Ptr::new(world), Ptr::new(gone)
+                ); inline
+            );
+        }
+    });
     e.vcall(gone, 0, &args![1u32]);
     if e.mem.u8(kept + ISLAND_FLAGS_26) & 3 != 0 {
         let index = e.mem.u16(kept + ISLAND_INDEX);
@@ -1813,10 +1852,12 @@ pub fn internal_activate_island(e: &mut Engine, world: Ptr, island: Ptr, flag: u
     let active_size = e.mem.u16(world + WORLD_ACTIVE_ISLANDS + 4);
     e.mem.set_u32(island + 0x30, 0);
     e.mem.set_u32(island + 0x34, 0);
-    let flags = e.mem.u8(island + ISLAND_FLAGS_26);
-    e.mem
-        .set_u16(island + ISLAND_INDEX, active_size.wrapping_sub(1));
-    e.mem.set_u8(island + ISLAND_FLAGS_26, (flags & 0xfd) | 1);
+    with_dirty_list(e, world, |e| {
+        let flags = e.mem.u8(island + ISLAND_FLAGS_26);
+        e.mem
+            .set_u16(island + ISLAND_INDEX, active_size.wrapping_sub(1));
+        e.mem.set_u8(island + ISLAND_FLAGS_26, (flags & 0xfd) | 1);
+    });
     let mut index = 0u32;
     while (index as i32) < (e.mem.u32(island + ISLAND_ENTITY_COUNT) as i32) {
         let entities = e.mem.u32(island + ISLAND_ENTITIES);
@@ -1937,8 +1978,10 @@ pub fn internal_deactivate_island(e: &mut Engine, world: Ptr, island: Ptr) {
         evento(e, island, tipo);
     }
     if !passes {
-        let flags = e.mem.u8(island + ISLAND_FLAGS_26);
-        e.mem.set_u8(island + ISLAND_FLAGS_26, (flags & 0xf7) | 4);
+        with_dirty_list(e, world, |e| {
+            let flags = e.mem.u8(island + ISLAND_FLAGS_26);
+            e.mem.set_u8(island + ISLAND_FLAGS_26, (flags & 0xf7) | 4);
+        });
         return;
     }
     push_word(e, world + WORLD_INACTIVE_ISLANDS, island);
@@ -1957,8 +2000,10 @@ pub fn internal_deactivate_island(e: &mut Engine, world: Ptr, island: Ptr) {
     e.mem.set_u16(moved + ISLAND_INDEX, slot);
     add_word(e, world + WORLD_ACTIVE_ISLANDS + 4, u32::MAX);
     let inactive_size = e.mem.u16(world + WORLD_INACTIVE_ISLANDS + 4);
-    let flags = e.mem.u8(island + ISLAND_FLAGS_26);
-    e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xfc);
+    with_dirty_list(e, world, |e| {
+        let flags = e.mem.u8(island + ISLAND_FLAGS_26);
+        e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xfc);
+    });
     e.mem
         .set_u16(island + ISLAND_INDEX, inactive_size.wrapping_sub(1));
     let step_time = x87_quiet_bits(e.mem.u32(world + WORLD_STEP_TIME));
@@ -1995,13 +2040,19 @@ pub fn internal_deactivate_island(e: &mut Engine, world: Ptr, island: Ptr) {
 // Typed from 00cb5420
 pub fn mark_island_inactive(e: &mut Engine, world: Ptr, island: Ptr) {
     let (world, island) = (world.addr(), island.addr());
-    let flags = e.mem.u8(island + ISLAND_FLAGS_26);
-    e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xf3);
-    mark_island_dirty(e, world, island);
+    with_dirty_list(e, world, |e| {
+        let flags = e.mem.u8(island + ISLAND_FLAGS_26);
+        e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xf3);
+        mark_island_dirty(e, world, island);
+    });
 }
 
 // Typed from 00cb5480
 pub fn append_dirty_island_once(e: &mut Engine, world: Ptr, island: Ptr) {
+    if lock_dirty_list_enabled() {
+        // In the original only the insertion is inside the section.
+        return mark_island_inactive(e, world, island);
+    }
     let (world, island) = (world.addr(), island.addr());
     let flags = e.mem.u8(island + ISLAND_FLAGS_26);
     e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xf3);
@@ -2015,27 +2066,27 @@ pub fn append_dirty_island_once(e: &mut Engine, world: Ptr, island: Ptr) {
 // Typed from 00cb5500
 pub fn queue_dirty_island(e: &mut Engine, world: Ptr, island: Ptr) {
     let island_addr = island.addr();
-    let flags = e.mem.u8(island_addr + ISLAND_FLAGS_26);
-    if flags & 0xc == 0 && flags & 3 != 0 {
-        #[cfg(target_os = "horizon")]
-        super::cuenta::evento(e, island_addr, super::cuenta::Evento::Cancelada);
+    with_dirty_list(e, world.addr(), |e| {
+        let flags = e.mem.u8(island_addr + ISLAND_FLAGS_26);
+        if flags & 0xc == 0 && flags & 3 != 0 {
+            #[cfg(target_os = "horizon")]
+            super::cuenta::evento(e, island_addr, super::cuenta::Evento::Cancelada);
+            e.mem
+                .set_u8(island_addr + ISLAND_FLAGS_26, (flags & 0xdf) | 0x10);
+        }
+        let flags = e.mem.u8(island_addr + ISLAND_FLAGS_26);
         e.mem
-            .set_u8(island_addr + ISLAND_FLAGS_26, (flags & 0xdf) | 0x10);
-    }
-    let flags = e.mem.u8(island_addr + ISLAND_FLAGS_26);
-    e.mem
-        .set_u8(island_addr + ISLAND_FLAGS_26, (flags & 0xf7) | 4);
-    mark_island_dirty(e, world.addr(), island_addr);
+            .set_u8(island_addr + ISLAND_FLAGS_26, (flags & 0xf7) | 4);
+        mark_island_dirty(e, world.addr(), island_addr);
+    });
 }
 
-// Typed from 00cb55d0
 #[allow(clippy::cast_possible_truncation)]
-pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
-    let world = world.addr();
+fn order_dirty_list(e: &mut Engine, world: u32) -> bool {
     let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
     let count = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
     if count == 0 {
-        return;
+        return false;
     }
     if let Some(ref dentro) = dentro {
         super::choques::comprobar_lista(e, world, dentro);
@@ -2057,32 +2108,58 @@ pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
         }
         index += 1;
     }
-    drop(dentro);
-    loop {
-        let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
-        if e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4) == 0 {
-            break;
-        }
-        let size = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
-        let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);
-        let island = e
-            .mem
-            .u32(array.wrapping_add(size.wrapping_mul(4)).wrapping_sub(4));
-        add_word(e, world + WORLD_DIRTY_ISLANDS + 4, u32::MAX);
+    true
+}
+
+fn compact_actions(e: &mut Engine, island: u32) {
+    squeeze_null_entries(e, island + ISLAND_ARRAY_38);
+    let flags = e.mem.u8(island + ISLAND_FLAGS_25);
+    e.mem.set_u8(island + ISLAND_FLAGS_25, flags & 0xcf);
+}
+
+// One slot per acquisition. A callback may append, remove or drain
+// entries before we get here again, so never retain the array pointer.
+fn pop_dirty(e: &mut Engine, world: u32) -> Option<(u32, u8, bool)> {
+    let _dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
+    if e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4) == 0 {
+        return None;
+    }
+    let size = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
+    let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);
+    let island = e.mem.u32(array.wrapping_add(size.wrapping_mul(4)).wrapping_sub(4));
+    add_word(e, world + WORLD_DIRTY_ISLANDS + 4, u32::MAX);
+    if island == 0 {
+        return Some((0, 0, false));
+    }
+    e.mem.set_u16(island + ISLAND_DIRTY_INDEX, NOT_IN_DIRTY_LIST);
+    let compact = e.mem.u8(island + ISLAND_FLAGS_25) & 0x30 != 0;
+    let defer = compact && lock_dirty_list_enabled();
+    if compact && !defer {
+        compact_actions(e, island);
+    }
+    let flags = e.mem.u8(island + ISLAND_FLAGS_26);
+    if ((flags >> 2) & 3) == (flags & 3) && flags & 0x30 != 0 {
+        e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xcf);
+    }
+    Some((island, flags, defer))
+}
+
+// Typed from 00cb55d0
+pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
+    let world = world.addr();
+    let _limpieza = super::choques::limpieza(e, world);
+    if !with_dirty_list(e, world, |e| order_dirty_list(e, world)) {
+        return;
+    }
+    while let Some((island, flags, compact)) = with_dirty_list(e, world, |e| pop_dirty(e, world)) {
         if island == 0 {
             continue;
         }
-        e.mem
-            .set_u16(island + ISLAND_DIRTY_INDEX, NOT_IN_DIRTY_LIST);
-        if e.mem.u8(island + ISLAND_FLAGS_25) & 0x30 != 0 {
-            squeeze_null_entries(e, island + ISLAND_ARRAY_38);
-            let flags = e.mem.u8(island + ISLAND_FLAGS_25);
-            e.mem.set_u8(island + ISLAND_FLAGS_25, flags & 0xcf);
+        if compact {
+            compact_actions(e, island);
         }
-        let flags = e.mem.u8(island + ISLAND_FLAGS_26);
         let wanted_state = (flags >> 2) & 3;
         let state = flags & 3;
-        drop(dentro);
         if wanted_state != state {
             if wanted_state != 0 {
                 typed_call!(crate::havok::FAMILY, 0x00cb_5100, crate::havok::world_simulation::internal_activate_island(e,
@@ -2095,7 +2172,6 @@ pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
                     Ptr::new(island)); inline);
             }
         } else if flags & 0x30 != 0 {
-            e.mem.set_u8(island + ISLAND_FLAGS_26, flags & 0xcf);
             let by_constraints = e.mem.u32(island + ISLAND_CONSTRAINT_COUNT) as i32;
             let by_entities = e.mem.u32(island + ISLAND_ENTITY_COUNT) as i32;
             let wanted = if by_entities > by_constraints {
@@ -2423,11 +2499,13 @@ pub fn split_island_groups(e: &mut Engine, world: Ptr, island: Ptr) {
     while (index as i32) < (e.mem.u32(list + 4) as i32) {
         let data = e.mem.u32(list);
         let created = e.mem.u32(data.wrapping_add(index.wrapping_mul(4)));
-        let created_flags = e.mem.u8(created + ISLAND_FLAGS_26);
-        e.mem.set_u8(
-            created + ISLAND_FLAGS_26,
-            (((created_flags & 0xf3) | (state << 2)) & 0xfc) | state,
-        );
+        with_dirty_list(e, world, |e| {
+            let created_flags = e.mem.u8(created + ISLAND_FLAGS_26);
+            e.mem.set_u8(
+                created + ISLAND_FLAGS_26,
+                (((created_flags & 0xf3) | (state << 2)) & 0xfc) | state,
+            );
+        });
         if state != 0 && wanted_state == 0 {
             typed_call!(crate::havok::FAMILY, 0x00cb_5420, crate::havok::world_simulation::mark_island_inactive(e, Ptr::new(world), Ptr::new(created)); inline);
         }

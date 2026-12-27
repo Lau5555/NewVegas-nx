@@ -294,3 +294,13 @@ El mismo programa, leyendo T9 y escribiendo en T10 (640x256), salió sano en ese
 **Prueba (build nueva, con permiso):** misma ruta, compresión normal, monitor HDR encendido, `NVSW_COMPRESION_JUSTA` 0 / 1 / 1 / 0. Aprobado: 0 inválidos con 1 y falla con 0. Después, FPS aparte. Si con 1 falla igual, la hipótesis cae y sigue `sin-hdr` sólo para la copia T14.
 
 Datos: `medidas/claude-b263-refugio-rastrohdr-2005`.
+
+### Revisión de Codex (26/12): la hipótesis pierde fuerza, la prueba sigue
+
+Fuentes y líneas en `HDR-PLAN-B.md`.
+
+- En el controlador abierto para este chip (nvgpu de Linux), las marcas son de cada memoria y no se repiten entre dos vivas. Si se agotan, la imagen queda sin comprimir, no rota.
+- Cuenta estimada en el refugio: unas 7.200 líneas usadas de unas 32.800. No parecen agotarse. No se sabe si el sistema de la consola hace lo mismo.
+- `NVSW_COMPRESION_JUSTA`: no se mezclan los bloques de cada clase. Los contadores miden pedidos, no mapas logrados. `exact_compression` se inicializa sin sincronizar: los hilos escribirían el mismo valor, así que no obliga a rehacer la b264; corregirlo en la próxima.
+- La prueba 0/1/1/0 dice si la opción evita la falla, no por qué.
+- **Plan B sin escribir:** al crear T14 no hay nada seguro que la distinga de T9. Hace falta antes un rastro de quién la pide.

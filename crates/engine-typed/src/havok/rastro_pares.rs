@@ -11,6 +11,7 @@ const MAX: usize = 4096;
 static ON: LazyLock<bool> =
     LazyLock::new(|| std::env::var("NVSW_RASTRO_PARES").is_ok_and(|s| s.trim() == "1"));
 static SENT: AtomicBool = AtomicBool::new(false);
+static SENT_MOVER: AtomicBool = AtomicBool::new(false);
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
@@ -91,7 +92,8 @@ struct Trace {
     moving: [u32; 2],
     dispatch: Option<(u32, u32)>,
     writes: Vec<[u32; 8]>,
-    added_writes: Vec<[u32; 6]>,
+    added_writes: Vec<[u32; 8]>,
+    movers: Vec<[u32; 4]>,
     steps: Vec<Snapshot>,
 }
 
@@ -128,6 +130,7 @@ pub(super) fn begin(
             dispatch: None,
             writes: Vec::new(),
             added_writes: Vec::new(),
+            movers: Vec::new(),
             steps: Vec::new(),
         })
     });
@@ -168,17 +171,50 @@ impl Scope {
     }
 }
 
-pub(super) fn moving(header: u32, handle: u32, id: u32) {
+// `nodes` da base y cantidad de nodos, y sólo se consulta con el rastro encendido.
+// Un índice 0 es el centinela y uno fuera de rango no es de nadie: se avisa aunque no haya cierre.
+pub(super) fn moving(
+    e: &Engine,
+    header: u32,
+    handle: u32,
+    id: u32,
+    nodes: impl FnOnce() -> (u32, u32),
+) {
     if !*ON {
         return;
     }
+    let (base, count) = nodes();
     ACTIVE.with(|a| {
         if let Some(t) = a.borrow_mut().last_mut() {
             if t.removed == header {
                 t.moving = [handle, id];
+                if t.movers.len() < MAX {
+                    t.movers.push([handle, id, base, count]);
+                }
             }
         }
     });
+    if (id == 0 || id >= count) && !SENT_MOVER.swap(true, Relaxed) {
+        let mut s = format!(
+            "[pares264] MOVIL INVALIDO hilo={} handle={handle:08x} id={id:x} nodos={base:08x} cantidad={count:x}\n",
+            current_id(e)
+        );
+        // El handle está en +24 del cuerpo.
+        let body = handle.wrapping_sub(0x24);
+        let words: Vec<u32> = (0..16)
+            .map(|i| body.wrapping_add(4 * i))
+            .map(|at| {
+                if e.mem.is_mapped(at) {
+                    e.mem.u32(at)
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let _ = writeln!(s, "cuerpo={body:08x} {words:x?}");
+        print_events(&mut s);
+        emit(&s);
+    }
 }
 
 // Exactamente los valores escritos por 00d11c10 y 00d11d00, aun si el
@@ -202,10 +238,35 @@ pub(super) fn written(header: u32, index: u32, slot: u32, nodes: [u32; 2], pair:
                 pair[1],
             ]);
         } else if t.added == header && t.added_writes.len() < MAX {
-            t.added_writes
-                .push([index, slot, nodes[0], nodes[1], pair[0], pair[1]]);
+            t.added_writes.push([
+                index,
+                slot,
+                t.moving[0],
+                t.moving[1],
+                nodes[0],
+                nodes[1],
+                pair[0],
+                pair[1],
+            ]);
         }
     });
+}
+
+fn print_events(s: &mut String) {
+    let events = EVENTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for &(seq, id, world, kind, x, y) in events.iter() {
+        let _ = writeln!(
+            s,
+            "#{seq} hilo={id} mundo={world:08x} {kind} {x:08x} {y:08x}"
+        );
+    }
+}
+
+fn emit(s: &str) {
+    #[cfg(target_os = "horizon")]
+    engine_core::real_threads::aviso_espera(s);
+    #[cfg(not(target_os = "horizon"))]
+    eprintln!("{s}");
 }
 
 fn print_list(s: &mut String, sign: char, l: &List) {
@@ -244,20 +305,15 @@ pub(super) fn null(e: &Engine, addr: u32, pair: [u32; 2]) {
         let _ = writeln!(s, "escrituras - [i,slot,handle,id,nodoA,nodoB,A,B] {:x?}", t.writes);
         let _ = writeln!(
             s,
-            "escrituras + [i,slot,nodoA,nodoB,A,B] {:x?}",
+            "escrituras + [i,slot,handle,id,nodoA,nodoB,A,B] {:x?}",
             t.added_writes
         );
-        let events = EVENTS.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        for &(seq, id, world, kind, x, y) in events.iter() {
-            let _ = writeln!(s, "#{seq} hilo={id} mundo={world:08x} {kind} {x:08x} {y:08x}");
-        }
+        let _ = writeln!(s, "moviles [handle,id,nodos,cantidad] {:x?}", t.movers);
+        print_events(&mut s);
         Some(s)
     });
     if let Some(s) = report {
-        #[cfg(target_os = "horizon")]
-        engine_core::real_threads::aviso_espera(&s);
-        #[cfg(not(target_os = "horizon"))]
-        eprintln!("{s}");
+        emit(&s);
     }
 }
 

@@ -1,5 +1,6 @@
 // Native side of the deko3d wgpu-hal backend: thin wrappers over deko3d taking plain structs.
 // wgpu-core validates the API usage; these functions keep only cheap structural checks.
+#include <stdatomic.h>
 #include <deko3d.h>
 #include <math.h>
 #include <stdio.h>
@@ -460,10 +461,12 @@ void dkBhReport(DkResult result, const char *message) {
 // take them too. With the option only the blocks whose image needs a special kind get that mapping;
 // for the rest it is made with the plain kind, at an address nothing uses.
 static bool exact_compression(void) {
-    static int on = -1;
+    static atomic_int saved = -1;
+    int on = atomic_load_explicit(&saved, memory_order_relaxed);
     if (on < 0) {
         const char *v = getenv("NVSW_COMPRESION_JUSTA");
         on = v && strtoul(v, NULL, 10) != 0;
+        atomic_store_explicit(&saved, on, memory_order_relaxed);
     }
     return on != 0;
 }

@@ -3630,15 +3630,23 @@ pub fn collide_entities_broad_phase_continuous(
                     crate::word_as(removed_size)
                 )
             );
+            if let Some(trace) = &trace {
+                trace.capture(e, "tras 00cf70f0");
+            }
             let added_size = e.mem.u32(added + 4);
             let allocator = heap_allocator(e);
             let accepted = e.vcall(allocator, 0x24, &args![added_size << 10]).u8() != 0;
+            if let Some(trace) = &trace {
+                trace.capture(e, "tras asignador +24");
+            }
             if accepted {
                 profile_record(e, PROFILE_ST_ADD_AGENTS);
                 let filter = e.mem.u32(world + CONTINUOUS_WORLD_COLLISION_FILTER);
                 let filter_part = if filter != 0 { filter + 8 } else { 0 };
                 let dispatcher = e.mem.u32(world + WORLD_BROAD_PHASE_DISPATCHER);
                 let added_data = e.mem.u32(added);
+                // El original vuelve a leer la cantidad después de consultar el asignador.
+                let added_size = e.mem.u32(added + 4);
                 if let Some(trace) = &trace {
                     trace.capture(e, "antes 00cf7080");
                     trace.dispatch(added_data, added_size);

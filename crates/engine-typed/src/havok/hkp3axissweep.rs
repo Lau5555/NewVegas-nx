@@ -2023,7 +2023,12 @@ pub fn update_aabbs_uint32(
         ];
         let object = e.mem.u32(handle);
         let node_id = e.mem.u32(object);
-        super::rastro_pares::moving(exit_pairs, object, node_id);
+        super::rastro_pares::moving(e, exit_pairs, object, node_id, || {
+            (
+                e.get(this, Hkp3AxisSweep::nodes),
+                e.get(this, Hkp3AxisSweep::node_count) as u32,
+            )
+        });
         move_object_endpoints(e, this, node_id, &values, enter_pairs, exit_pairs);
         aabb += 0x20;
         handle += 4;

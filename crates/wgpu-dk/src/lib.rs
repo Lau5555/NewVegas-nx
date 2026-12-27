@@ -67,6 +67,14 @@ pub mod log_sink {
     }
 }
 
+/// Quién se entera de un bloque de la placa que no entró en el heap (ver `dkp_set_refusal_hook`). Corre en el hilo
+/// que lo pidió, así que no puede pedir memoria.
+#[cfg(target_os = "horizon")]
+pub fn avisar_sin_memoria(aviso: extern "C" fn(u64, i32)) {
+    // SAFETY: guarda el puntero a una función que vive todo el proceso.
+    unsafe { ffi::dkp_set_refusal_hook(aviso) };
+}
+
 pub(crate) fn marca(line: &str) {
     log_sink::write(line);
 }

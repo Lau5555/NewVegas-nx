@@ -500,6 +500,72 @@ void dkp_compression_stats(uint64_t *out) {
 // The parked blocks given back, the pool left open ([`make_memory`] after a refusal).
 static void shed_pool(void);
 
+// deko3d aborts the process inside `Device::allocMem` when its allocation callback fails, so a
+// refusal never came back here as a NULL block (b267: 0x767 under dkp_buffer, 610 MiB free). The
+// storage of a block is asked for first, and deko3d's own request, on this same thread, is answered
+// with it: it owns it from there and gives it back through `device_free`.
+static _Thread_local void *ready_storage;
+static _Thread_local uint32_t ready_size;
+
+static DkResult device_alloc(void *user, size_t alignment, size_t size, void **out) {
+    (void)user;
+    if (ready_storage && size == ready_size && alignment == DK_MEMBLOCK_ALIGNMENT) {
+        *out = ready_storage;
+        ready_storage = NULL;
+        return DkResult_Success;
+    }
+    // As deko3d's default callback.
+    size = (size + alignment - 1) & ~(alignment - 1);
+    *out = aligned_alloc(alignment, size);
+    return *out ? DkResult_Success : DkResult_OutOfMemory;
+}
+
+static void device_free(void *user, void *memory) {
+    (void)user;
+    free(memory);
+}
+
+// Told of a block's storage the heap refused: its size, and 0 when it was refused, 1 when it came
+// after the parked blocks were given back, 2 when it did not even then.
+typedef void (*DkpRefusalHook)(uint64_t size, int32_t stage);
+static _Atomic(DkpRefusalHook) refusal_hook;
+
+void dkp_set_refusal_hook(DkpRefusalHook hook) {
+    atomic_store(&refusal_hook, hook);
+}
+
+static void say_refusal(uint64_t size, int32_t stage) {
+    DkpRefusalHook hook = atomic_load(&refusal_hook);
+    if (hook)
+        hook(size, stage);
+}
+
+// NULL if the heap has no piece of `size` left, also without the pool's parked blocks.
+static void *block_storage(uint32_t size) {
+    void *storage = aligned_alloc(DK_MEMBLOCK_ALIGNMENT, size);
+    if (storage)
+        return storage;
+    say_refusal(size, 0);
+    shed_pool();
+    storage = aligned_alloc(DK_MEMBLOCK_ALIGNMENT, size);
+    say_refusal(size, storage ? 1 : 2);
+    return storage;
+}
+
+// The block of `maker`, or NULL. `refused`: the heap has no room, also after `shed_pool`.
+static DkMemBlock create_block(const DkMemBlockMaker *maker, bool *refused) {
+    ready_storage = block_storage(maker->size);
+    *refused = !ready_storage;
+    if (*refused)
+        return NULL;
+    ready_size = maker->size;
+    DkMemBlock block = dkMemBlockCreate(maker);
+    // Still here: deko3d did not get to ask for it, or asked for another size.
+    free(ready_storage);
+    ready_storage = NULL;
+    return block;
+}
+
 // `reused` (may be NULL): whether a parked block was taken.
 static DkMemBlock make_memory_from(DkDevice device, uint64_t size, uint32_t flags, bool *reused) {
     if (reused)
@@ -527,14 +593,15 @@ static DkMemBlock make_memory_from(DkDevice device, uint64_t size, uint32_t flag
     maker.flags = flags & ~PLAIN_BLOCK;
     plain_block = (flags & PLAIN_BLOCK) != 0;
     uint64_t started = armGetSystemTick();
-    DkMemBlock block = dkMemBlockCreate(&maker);
+    bool refused;
+    DkMemBlock block = create_block(&maker, &refused);
     stat_end(stat_block_create, started);
-    if (!block) {
-        // The console has none: the pool's parked blocks go back and the allocation is tried once
-        // more, which is the room a load gets at the moment it asks for its next block.
+    if (!block && !refused) {
+        // deko3d turned it down for something else than its storage: once more without the pool's
+        // parked blocks.
         shed_pool();
         started = armGetSystemTick();
-        block = dkMemBlockCreate(&maker);
+        block = create_block(&maker, &refused);
         stat_end(stat_block_create, started);
     }
     plain_block = false;
@@ -657,6 +724,8 @@ void *dkp_open(void) {
     dkDeviceMakerDefaults(&device_maker);
     device_maker.flags = DkDeviceFlags_DepthZeroToOne | DkDeviceFlags_OriginUpperLeft;
     device_maker.cbDebug = debug_message;
+    device_maker.cbAlloc = device_alloc;
+    device_maker.cbFree = device_free;
     ctx->device = dkDeviceCreate(&device_maker);
     if (!ctx->device) {
         free(ctx);

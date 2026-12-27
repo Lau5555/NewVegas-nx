@@ -87,6 +87,26 @@ mod heap {
     /// Los avisos detallados que faltan: contar el heap toma ~84 ms, y un pedido que falla seguido no puede frenar todo.
     static DETALLES: AtomicU64 = AtomicU64::new(8);
 
+    /// Un bloque de la placa que no entró (`dkp_set_refusal_hook`), en el hilo que lo pidió y sin pedir memoria.
+    pub extern "C" fn placa_sin_memoria(bytes: u64, etapa: i32) {
+        /// Los finales que faltan contar: sin lugar falla cada pedido de cada cuadro, y anotarlos todos escribiría en
+        /// la SD sin parar.
+        static FINALES: AtomicU64 = AtomicU64::new(32);
+        if etapa == 0 {
+            if FINALES.load(Ordering::Relaxed) > 0 {
+                said_out_of_memory(bytes as usize, 4096);
+            }
+            return;
+        }
+        if FINALES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1)).is_err() {
+            return;
+        }
+        let mut l = crate::sin_memoria::Linea::new();
+        l.texto("[nvhost] sin memoria: bloque de la placa de ").numero(bytes);
+        l.texto(if etapa == 1 { " B, entro al soltar los guardados\n" } else { " B, NO entro: se sigue sin el\n" });
+        anotar(l.bytes(), true);
+    }
+
     /// La asignación que no entró, escrita sin asignar nada: pedir memoria para contarlo es justo lo que no hay. Va a
     /// stderr y, cerrando el archivo en cada línea, a `log.txt` (sin su tope): en la b264 el final de `stderr.txt` se
     /// perdió con el cierre. Primero el tamaño y después la cuenta, por si contar tampoco se puede.
@@ -423,6 +443,7 @@ mod log_file {
     /// pipeline.
     pub fn install() {
         d3d9_wgpu::nativo::log_sink::install(write);
+        d3d9_wgpu::nativo::avisar_sin_memoria(crate::heap::placa_sin_memoria);
         // Lo que el backend de dibujo dice (`d3d9_wgpu::say`: un frame que el juego no ve) va
         // también acá: `aviso.txt` se lee cuando el proceso cerró, `log.txt` se lee en vivo.
         d3d9_wgpu::sink::install(write);

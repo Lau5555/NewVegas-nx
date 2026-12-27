@@ -883,3 +883,17 @@ Rama local/codex-islas-candado. El primer guion se detuvo después de restaurar 
 **Siguiente.** Seguir la creación de pasadas con mezcla en el render nativo y cruzar origen, operación de mezcla y shaders con los cambios de estado de wgpu-dk. Evitar quitar dibujos. Comparar sin contador para validar cualquier mejora.
 
 Tres cierres normales, sin aviso de pares. HOME libre, 82 %, mismo entorno, mismos INI y partida 17 por hash, 77 partidas con iguales nombres y tamaños. Sin instalación.
+
+### 27/12 · Mezcla y búsquedas de texturas, después de b266
+
+Rama local/codex-islas-candado. Ambos cambios apagados y sin integrar. No están en la consola.
+
+**Leído.** engine-typed/src/draw/extract.rs (put, 572) guarda el tipo de pasada como u16, con cero si desborda. En d3d9-wgpu, device/native_scene.rs (execute_native_scene) entrega la plantilla a execute_draw. La ruta normal del mismo método puede incluir capturas iniciales. state.rs (component) corrige ambos factores para fuentes 12 y 13. Min y Max ignoran factores. Por eso el conteo previo de destino ONE no demuestra luz aditiva. device.rs (stage_group y sampler_layout_regs) separa registros, texturas de píxel y texturas de vértice. El puente nativo ya compara estados en bridge.c (dkp_bind, 1973). No repetir esa caché.
+
+**8a2a011ef.** NVSW_MEZCLA=1 incluye el contador de tipos. Cada 60 presentaciones buscar [mezcla] en log.txt junto a [tipos]. one es la suma de los casilleros 6 y 7 de las dos filas. nativas cuenta los dibujos con pasada de plantilla identificada. add_one usa la operación efectiva Add con destino One para color. Los seis grupos más frecuentes aparecen como cantidad x [pasada hexadecimal o guion si se desconoce, fuente D3D9 decimal, operación decimal, VS y PS hexadecimales]. Cero es un código y se distingue del guion. La clave de shader de D3D9 es distinta del resumen del WGSL de tiempos.rs. Sin identificar material hasta medir. Contrastar ventanas completas con tipos_pelea.py. El registro puede alterar tiempos.
+
+**2c014f28b.** NVSW_GRUPO_TEXTURAS=1. En wgpu-dk, objetos.rs (create_bind_group) y shaders.rs (ranuras) preparan dos máscaras de bindings de 0 a 31. En dibujo.rs (Estado::preparar) la intersección no vacía equivale a encontrar al menos una entrada cuyo único efecto es marcar texturas_sucias. Se evita la búsqueda binaria por entrada. Con buffers, imágenes de almacenamiento en la disposición, duplicados, índices fuera de rango o sin coincidencias se conserva el recorrido. Estado::texturas sigue resolviendo y enviando los mismos descriptores. Sin reordenar ni quitar dibujos. Costo incluso apagado de un u32 por grupo y ocho por disposición antes de alineación y una comprobación por grupo sucio. Ahorro de CPU desconocido, posiblemente pequeño si domina la espera de GPU.
+
+**PC.** d3d9-wgpu 397 correctas, cost_at_2560x1440 omitida. wgpu-dk 21 correctas con 0 y con 1, incluida máscara de disposición. El modelo comparó 65.536 pares de subconjuntos de ocho bindings y casos de borde. Sin compilar engine-typed ni el camino exclusivo de Horizon de dibujo.rs.
+
+**Pendiente con permiso.** En una build posterior, separar diagnóstico de rendimiento. Primero comparar mezcla en las tres rutas. Para rendimiento sin contadores alternar GRUPO_TEXTURAS 0/1/1/0 en el tiroteo. Comparar envío de cola, sync, p95, FPS y dibujos en ventanas de pelea. Verificar materiales, destellos y HUD en capturas equivalentes. Si hay diferencias visuales o no mejora repetible, dejar apagado. No atribuir a esta opción los cierres de física investigados aparte.

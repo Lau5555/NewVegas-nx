@@ -68,7 +68,7 @@ mod heap {
     /// La reserva de emergencia, en la asignación que no entró: se dice el tamaño (sin asignar nada
     /// para escribirlo), se suelta la reserva y se reintenta una vez.
     unsafe fn retry(layout: Layout, zeroed: bool) -> *mut u8 {
-        said_out_of_memory(layout.size());
+        said_out_of_memory(layout.size(), layout.align());
         if !release_reserve() {
             return std::ptr::null_mut();
         }
@@ -84,48 +84,58 @@ mod heap {
         p
     }
 
-    /// La línea de la asignación que no entró, escrita sin asignar nada: pedir memoria para
-    /// contarlo es justo lo que no hay. Va por `write` a stderr, que en Horizon escribe sin buffer
-    /// y queda en `stderr.txt`.
-    fn said_out_of_memory(bytes: usize) {
-        let mut buf = [0u8; 200];
-        let mut n = put(&mut buf, b"[nvhost] sin memoria: pedi ");
-        n += put_u64(&mut buf[n..], bytes as u64);
-        n += put(&mut buf[n..], b" B (vivos ");
-        n += put_u64(&mut buf[n..], LIVE.load(Ordering::Relaxed));
-        n += put(&mut buf[n..], b" B, pico ");
-        n += put_u64(&mut buf[n..], PEAK.load(Ordering::Relaxed));
-        n += put(&mut buf[n..], b" B, frame ");
-        n += put_u64(&mut buf[n..], crate::FRAMES_SEEN.load(Ordering::Relaxed));
-        n += put(&mut buf[n..], b")\n");
+    /// Los avisos detallados que faltan: contar el heap toma ~84 ms, y un pedido que falla seguido no puede frenar todo.
+    static DETALLES: AtomicU64 = AtomicU64::new(8);
+
+    /// La asignación que no entró, escrita sin asignar nada: pedir memoria para contarlo es justo lo que no hay. Va a
+    /// stderr y, cerrando el archivo en cada línea, a `log.txt` (sin su tope): en la b264 el final de `stderr.txt` se
+    /// perdió con el cierre. Primero el tamaño y después la cuenta, por si contar tampoco se puede.
+    fn said_out_of_memory(bytes: usize, align: usize) {
+        use crate::sin_memoria::{Linea, mayor_bloque};
+        let queda = DETALLES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1)).is_ok();
+        let mut l = Linea::new();
+        l.texto("[nvhost] sin memoria: pedi ").numero(bytes as u64).texto(" B alineados a ").numero(align as u64);
+        l.texto(" (vivos ").numero(LIVE.load(Ordering::Relaxed)).texto(" B, pico ").numero(PEAK.load(Ordering::Relaxed));
+        l.texto(" B, frame ").numero(crate::FRAMES_SEEN.load(Ordering::Relaxed)).texto(")\n");
+        anotar(l.bytes(), queda);
+        if !queda {
+            return;
+        }
+        let (libre, en_uso, total) = crate::cuenta_heap();
+        unsafe extern "C" {
+            fn malloc(n: usize) -> *mut core::ffi::c_void;
+            fn free(p: *mut core::ffi::c_void);
+            fn __malloc_lock(reent: *mut core::ffi::c_void);
+            fn __malloc_unlock(reent: *mut core::ffi::c_void);
+        }
+        // SAFETY: el candado de malloc es recursivo y newlib no usa su argumento; con él tomado, ningún otro hilo se
+        // queda sin memoria por lo que se tantea acá. Cada bloque se suelta en el acto, sin tocarlo.
+        let mayor = unsafe {
+            __malloc_lock(core::ptr::null_mut());
+            let mayor = mayor_bloque(libre, |n| {
+                let p = malloc(n);
+                free(p);
+                !p.is_null()
+            });
+            __malloc_unlock(core::ptr::null_mut());
+            mayor
+        };
+        let mut l = Linea::new();
+        l.texto("[nvhost] sin memoria: heap libre ").numero(libre as u64 >> 10).texto(" KiB (en uso ");
+        l.numero(en_uso as u64 >> 10).texto(" de ").numero(total as u64 >> 10).texto(" KiB), el pedazo libre mas grande ");
+        l.numero(mayor as u64 >> 10).texto(" KiB\n");
+        anotar(l.bytes(), true);
+    }
+
+    fn anotar(linea: &[u8], al_registro: bool) {
         unsafe extern "C" {
             fn write(fd: i32, buf: *const core::ffi::c_void, count: usize) -> isize;
         }
         // SAFETY: un `write` del búfer de la pila y de su largo.
-        let _ = unsafe { write(2, buf.as_ptr().cast(), n) };
-    }
-
-    /// Copia lo que quepa de `text` en `buf` y devuelve los bytes copiados.
-    fn put(buf: &mut [u8], text: &[u8]) -> usize {
-        let n = text.len().min(buf.len());
-        buf[..n].copy_from_slice(&text[..n]);
-        n
-    }
-
-    /// Escribe `value` en decimal al comienzo de `buf` y devuelve los bytes que puso.
-    fn put_u64(buf: &mut [u8], value: u64) -> usize {
-        let mut tmp = [0u8; 20];
-        let mut i = tmp.len();
-        let mut v = value;
-        loop {
-            i -= 1;
-            tmp[i] = b'0' + (v % 10) as u8;
-            v /= 10;
-            if v == 0 {
-                break;
-            }
+        let _ = unsafe { write(2, linea.as_ptr().cast(), linea.len()) };
+        if al_registro {
+            crate::compat::linea_directa(linea);
         }
-        put(buf, &tmp[i..])
     }
 
     /// Los bytes vivos y el pico, en bytes.
@@ -196,7 +206,7 @@ mod heap {
             // Un `Vec` que crece es este camino (el hilo del audio de la corrida 53): se dice el
             // tamaño, se suelta la reserva y se reintenta con el bloque viejo, que sigue siendo
             // del llamador si el reintento tampoco entra.
-            said_out_of_memory(new_size);
+            said_out_of_memory(new_size, layout.align());
             if !release_reserve() {
                 return std::ptr::null_mut();
             }
@@ -263,6 +273,9 @@ mod bloques;
 #[cfg(target_os = "horizon")]
 #[path = "../ruta.rs"]
 mod ruta;
+#[cfg(any(target_os = "horizon", test))]
+#[path = "../sin_memoria.rs"]
+mod sin_memoria;
 
 /// b230: la cola de `log.txt`.
 #[cfg(target_os = "horizon")]
@@ -375,6 +388,11 @@ mod log_file {
     fn escribir(slot: &mut Option<Log>, line: &str) {
         let log = slot.get_or_insert_with(Log::open);
         if log.full {
+            // La cuenta de memoria (una línea cada 30 s) sigue: en la b264 el tope calló el tramo final de un cierre
+            // por falta de memoria.
+            for l in line.lines().filter(|l| l.contains(", heap libre ")) {
+                super::compat::linea_directa(format!("{l}\n").as_bytes());
+            }
             return;
         }
         let line = if log.written > LIMIT {
@@ -694,6 +712,21 @@ fn memoria_por_duenio(e: &engine_core::Engine, frame: u64) -> String {
 /// el heap todavía no pidió (`arena` contra el bloque de libnx) también está libre.
 #[cfg(target_os = "horizon")]
 fn heap_libre() -> String {
+    let antes = std::time::Instant::now();
+    let (libre, en_uso, total) = cuenta_heap();
+    // Mientras dura, los demás hilos que piden memoria esperan: que el registro diga cuánto es.
+    let us = antes.elapsed().as_micros();
+    format!(
+        ", heap libre {} MiB (en uso {} de {} MiB; contarlo tomó {us} us)",
+        libre >> 20,
+        en_uso >> 20,
+        total >> 20
+    )
+}
+
+/// Los bytes libres, en uso y totales del heap, sin asignar nada.
+#[cfg(target_os = "horizon")]
+fn cuenta_heap() -> (usize, usize, usize) {
     #[repr(C)]
     struct Mallinfo {
         arena: usize,
@@ -712,19 +745,10 @@ fn heap_libre() -> String {
         static fake_heap_start: *const u8;
         static fake_heap_end: *const u8;
     }
-    let antes = std::time::Instant::now();
     // SAFETY: `mallinfo` toma el candado de malloc y sólo lee; los símbolos los deja libnx.
     let (m, ini, fin) = unsafe { (mallinfo(), fake_heap_start as usize, fake_heap_end as usize) };
-    // Mientras dura, los demás hilos que piden memoria esperan: que el registro diga cuánto es.
-    let us = antes.elapsed().as_micros();
     let total = fin.saturating_sub(ini);
-    let libre = total.saturating_sub(m.arena) + m.fordblks;
-    format!(
-        ", heap libre {} MiB (en uso {} de {} MiB; contarlo tomó {us} us)",
-        libre >> 20,
-        m.uordblks >> 20,
-        total >> 20
-    )
+    (total.saturating_sub(m.arena) + m.fordblks, m.uordblks, total)
 }
 
 /// El techo de la memoria del proceso en una línea del arranque: el bloque que libnx le dio al

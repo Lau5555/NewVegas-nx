@@ -361,6 +361,13 @@ unsafe fn log_line(line: &[u8]) {
     }
 }
 
+/// Una línea (con su salto) a `log.txt` sin pasar por el registro: no reserva memoria con el asignador de Rust, no la
+/// frena el tope de tamaño y queda en la SD aunque el proceso muera enseguida.
+pub fn linea_directa(line: &[u8]) {
+    // SAFETY: `log_line` sólo abre, escribe y cierra.
+    unsafe { log_line(line) }
+}
+
 /// Un número en hex, sin `format!` (esto corre antes de que el hilo tenga su TLS de Rust).
 fn hex_a(line: &mut [u8], mut at: usize, value: usize) -> usize {
     let mut visto = false;

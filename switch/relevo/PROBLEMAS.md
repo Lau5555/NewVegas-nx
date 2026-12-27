@@ -204,6 +204,10 @@ Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 - Achicar la ventana del exe (1056 MiB) a 768 terminó en un cierre (b143).
 - **Falta:** una sesión de una hora cambiando de zona; anotar el pedazo libre más grande y el tamaño del pedido que falla, sin que el tope de `log.txt` los tape.
 
+**Registro para el próximo cierre por memoria (27/12, sin build todavía).** Si una asignación no entra, `log.txt` recibe en el acto, sin su tope de 1 MiB, el tamaño pedido, el heap libre y el pedazo libre más grande: poco libre es memoria agotada; mucho libre con pedazos chicos es memoria partida. La cuenta de cada 30 s también sigue después del tope. En la b264 el tamaño iba sólo a `stderr.txt`, que perdió su final. Probado suelto en la PC con el asignador real y un heap de juguete, no en la consola.
+
+**HDR en esa partida.** Es probable que estuviera encendido: el usuario lo recuerda así y el registro muestra la textura 4x4 de la adaptación de brillo. El INI copiado después dice `bDoHighDynamicRange=0`: sin confirmar.
+
 ## 7. Defectos a la vista
 
 - Un cierre en pelea larga con la b253 (`00000103 in 0086e650 < 0086a850`), una sola vez. Causa desconocida.

@@ -256,6 +256,78 @@ pub(super) fn comprobar_lista(e: &Engine, world: u32, dentro: &Dentro) {
     }
 }
 
+// Sólo para el diagnóstico. Guardamos copias de eventos, nunca volvemos
+// a seguir una dirección que pudo quedar libre. Un hueco no prueba nada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::havok) enum Vida {
+    Creada,
+    Destruyendo,
+    ListaAnulada,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Evento {
+    isla: u32,
+    hilo: u32,
+    indice: u16,
+    fase: Vida,
+}
+
+const HISTORIA: usize = 256;
+static VIDA: std::sync::Mutex<std::collections::VecDeque<Evento>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub(in crate::havok) fn vida(e: &Engine, isla: u32, fase: Vida) {
+    if !encendido() {
+        return;
+    }
+    let evento = Evento {
+        isla,
+        hilo: current_id(e),
+        indice: e.mem.u16(isla + ISLAND_DIRTY_INDEX),
+        fase,
+    };
+    let mut eventos = VIDA.lock().unwrap_or_else(|p| p.into_inner());
+    if eventos.len() == HISTORIA {
+        eventos.pop_front();
+    }
+    eventos.push_back(evento);
+}
+
+// Sólo ante el mismo fallo que en b266. El latido podría no volver
+// a ejecutarse. Soltar VIDA antes de formatear o escribir el informe.
+#[cold]
+pub(super) fn sin_lista(e: &Engine, isla: u32, otra: u32, lado: char) {
+    if !encendido() {
+        return;
+    }
+    let ultimos: Vec<_> = VIDA
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .rev()
+        .filter(|ev| ev.isla == isla)
+        .take(5)
+        .copied()
+        .collect();
+    let historial: Vec<_> = ultimos
+        .iter()
+        .rev()
+        .map(|ev| (ev.fase, ev.hilo, ev.indice))
+        .collect();
+    let linea = format!(
+        "[islas] lista nula en 00cb3f90 lado={lado} isla={isla:08x} otra={otra:08x} hilo={} cruces={} ajenas={} simultaneas={} historial(fase,hilo,indice)={historial:?}",
+        current_id(e),
+        CRUCES.load(Relaxed),
+        AJENAS.load(Relaxed),
+        SIMULTANEAS.load(Relaxed)
+    );
+    #[cfg(target_os = "horizon")]
+    engine_core::real_threads::aviso_espera(&linea);
+    #[cfg(not(target_os = "horizon"))]
+    engine_core::avisos::dejar(linea);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Op, PUESTOS, Registro};

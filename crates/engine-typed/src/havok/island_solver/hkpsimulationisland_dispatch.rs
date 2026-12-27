@@ -43,5 +43,6 @@ pub fn hkp_simulation_island_hkp_simulation_island(
     let flags = e.get(this, I::flags);
     e.set(this, I::flags, flags & 0xf3);
     e.set(this, I::m_numConstraints, 0);
+    crate::havok::choques::vida(e, this.addr(), crate::havok::choques::Vida::Creada);
     this
 }

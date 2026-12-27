@@ -223,8 +223,16 @@ pub fn hkpworldoperationutil_release(e: &mut Engine, result: Ptr, a: Ptr, b: Ptr
     } else if a.addr() == 0 {
         true
     } else {
-        let first_of_a = e.mem.u32(e.mem.u32(a.addr() + ISLAND_ENTITIES));
-        let first_of_b = e.mem.u32(e.mem.u32(b.addr() + ISLAND_ENTITIES));
+        let list_a = e.mem.u32(a.addr() + ISLAND_ENTITIES);
+        if list_a == 0 {
+            super::choques::sin_lista(e, a.addr(), b.addr(), 'A');
+        }
+        let first_of_a = e.mem.u32(list_a);
+        let list_b = e.mem.u32(b.addr() + ISLAND_ENTITIES);
+        if list_b == 0 {
+            super::choques::sin_lista(e, b.addr(), a.addr(), 'B');
+        }
+        let first_of_b = e.mem.u32(list_b);
         e.mem.u32(first_of_a + FIELD_D4) < e.mem.u32(first_of_b + FIELD_D4)
     };
     e.mem.set_u8(result.addr(), u8::from(before));

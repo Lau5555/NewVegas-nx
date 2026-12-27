@@ -1859,6 +1859,7 @@ pub fn hkpsimulationisland_destruct(e: &mut Engine, this: Ptr) {
     const RECORD: u32 = 0x8000_0000;
     const RECORD_2: u32 = 0x0102_e388;
     let base = this.addr();
+    super::choques::vida(e, base, super::choques::Vida::Destruyendo);
     e.mem.set_u32(base, ISLAND_VTABLE);
     for (data, size, capacity) in [
         (DATA, SIZE, CAPACITY),
@@ -1882,6 +1883,9 @@ pub fn hkpsimulationisland_destruct(e: &mut Engine, this: Ptr) {
             );
         }
         e.mem.set_u32(base + data, 0);
+        if data == DATA_2 {
+            super::choques::vida(e, base, super::choques::Vida::ListaAnulada);
+        }
         e.mem.set_u32(base + capacity, RECORD);
     }
     e.mem.set_u32(base, RECORD_2);

@@ -88,7 +88,9 @@ fn run_record(e: &mut Engine, queue: u32, record: u32, frame: u32) {
     let a = e.mem.u32(record + 4);
     let b = e.mem.u32(record + 8);
     let in_world = |e: &Engine, object: u32| e.mem.u32(object + 8) == world;
-    let release = match e.mem.u8(record) {
+    let operation = e.mem.u8(record);
+    crate::havok::rastro_pares::event(e, world, "operación/objeto", u32::from(operation), a);
+    let release = match operation {
         1 => {
             if e.mem.u32(a + 8) == 0 {
                 typed_call!(
@@ -786,6 +788,7 @@ fn blocked(e: &Engine, world: u32) -> bool {
 fn rearm(e: &mut Engine, queue: u32, world: u32) -> bool {
     let pending = e.mem.u32(queue + 4).wrapping_add(e.mem.u32(queue + 0x14));
     e.mem.set_u32(world + 0x8c, pending);
+    crate::havok::rastro_pares::event(e, world, "rearme/cola", pending, queue);
     pending != 0 && !blocked(e, world)
 }
 

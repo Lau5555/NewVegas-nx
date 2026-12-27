@@ -4,6 +4,127 @@ Al terminar cada análisis, agregar una entrada arriba con fecha, versión revis
 evidencia, hipótesis y próximo paso. Registrar también qué se probó y qué falta.
 Si cambia una conclusión, dejar la corrección junto al hallazgo original.
 
+## 26/12/2026 · b264 · Par nulo en las bajas de Havok
+
+Rama `local/codex-cierre-pares`, base `e3036bdda`, diagnóstico `872284ed8`.
+Complementa [el informe inicial](CIERRE-B264-PARES.md). No hay causa raíz
+demostrada. No se salta ningún par ni se cambia el orden de los contactos.
+
+### Lo comprobado en las dos excepciones
+
+El ELF resuelve qué lado falla. En `nvhost+212920` se lee el primer objeto
+en W8 desde la dirección de juego W28. En +212928 se lee el segundo en W9.
+En +21293c se suma 4 sólo a W8. La carga de tipo en +212940 falla con W8=4.
+El segundo todavía no tiene el ajuste de +212944. En ambos casos el primer
+objeto era cero y la posición estaba en `012087a0`. W24 es la cantidad
+pendiente, incluida esa posición, no necesariamente el tamaño inicial.
+
+| Serie | Primer objeto | Segundo objeto | Quedaban |
+|---|---|---|---:|
+| 22:36 | 0 | 0 | 2 |
+| 22:56 | 0 | fba4f597 (impar) | 1 |
+
+La dirección está a 4096 bytes del inicio de la pila temporal principal de
+Havok, `012077a0` a `012677a0` exclusivo (world_queries.rs:2845,2892–2894).
+Repetir esa dirección es compatible con reutilizar el mismo espacio entre
+pasos. No demuestra que dos hilos lo compartieran a la vez. Los encabezados
+están en el marco de juego, los datos parten del cursor del router TLS
+(agents.rs:88, world_simulation.rs:671). Pueden mudarse al heap al crecer.
+Un escritor con el mismo cursor, un alias de arreglos o una escritura fuera
+de rango podrían pisarlos. No se identificó al escritor en estos registros.
+
+### Orden en la base y en el ejecutable original
+
+1. `collide_internal` (world_simulation.rs:4396–4415) incrementa mundo+94,
+   recorre las islas y llama a `00d0d3f0` con export_flag=0. No se ejecuta
+   wait_for_flag en esta pila. `00d0c290` cancela eventos de tiempo de
+   impacto, no forma la lista de bajas. El incremento es una cuenta, sin
+   exclusión mutua propia.
+2. Se reservan altas, bajas, cajas y handles. gather_aabbs toma entidad+24
+   hexadecimal. Con la tabla `010cd5cc` leída del EXE local, el slot +2c
+   lleva a `00d12b80` (update_aabbs_uint32). El +28 lleva a `00d12040`.
+   Se sigue handle → índice → nodo de 16 bytes. notify_exit usa `00d11d00`
+   para X y `00d11c10` para los demás ejes. Ambos copian los campos +c
+   de los nodos (hkp3axissweep.rs:169 y entity_simulation.rs:84).
+3. Tras devolver el candado del barrido si existe, se liberan handles y
+   cajas. Las bajas siguen reservadas. `00cf7130` (llamada en `00d0d68d`)
+   compara el menor tamaño con 32. El camino chico busca coincidencias en
+   ambos órdenes. El grande usa un mapa y pone ceros en **altas** antes
+   de compactarlas. Ambos copian pares completos al compactar **bajas**
+   (transform_and_triangle/hkptypedbroadphasedispatcher_dispatch.rs:4–187).
+   Con fuentes válidas, tamaños correctos y listas separadas no generan
+   un primer objeto cero en las bajas.
+4. El original llama a `00c911d0` en `00d0d74d` (sección en mundo+b8 si
+   existe), luego a `00cf70f0` en `00d0d75f`. Lee los tipos en `00cf7107`
+   y `00cf710b` antes de llamar al receptor de cada baja. Igual secuencia
+   en inertia_vectors.rs:211–224,3094. Los receptores anteriores pueden
+   ejecutar código entre pares. Sólo después vienen altas y liberación.
+
+### ¿Puede causarlo NVSW_COLA_HAVOK?
+
+No aparece una escritura directa ni una secuencia normal que vacíe la cola
+entre barrido y consumo. En esta ruta world_unlock queda después del bucle
+de islas. Al llegar +94 a cero con +9c libre y +8c pendiente, `00c91120`
+pone +8c a cero y entra en `00cf7c10`. En el original se toma `00c90490`,
+se intercambia la cola, se incrementa +a4, se procesan fusiones y registros.
+La operación 22 llama a `00ca8700`. Si encuentra +94 ocupado vuelve a
+encolarse con referencia nueva y se suelta la anterior. Si hay hijos, se
+entra recursivamente en `00cf82c8` antes del siguiente hermano. Al volver
+se decrementa +a4 y se libera en `00cf82f5`.
+
+Con la opción, drain_once comprueba +94/+9c bajo el candado de referencias.
+Si ya está bloqueado rearma sin intercambiar. Si se bloquea durante el
+vaciado, los hijos quedan primero y append_suffix copia detrás los registros
+aún no ejecutados sin volver a tomar referencias. rearm publica en +8c
+la suma de los dos tamaños. Se deshace el anidamiento y se reintenta al
+desbloquear. Estos registros de 20 bytes son distintos de los pares de 8.
+Liberar un objeto no borra por sí solo la dirección ya copiada en un par.
+
+**Hipótesis indirecta.** Una baja diferida que coincida con otro acceso al
+mundo podría dejar un handle recogido antes de quitar el cuerpo. Por ejemplo,
+remove_object_batch pone a cero el índice en el handle (hkp3axissweep.rs:3850
+en la base). Si se leyera después ese índice obsoleto, se elegiría el nodo
+centinela con +c cero (:852). Para producir el fallo además debería generarse
+una salida y sobrevivir a la compactación. No se ha visto esa secuencia,
+ni se ha probado que se solapen las secciones. También cabe una sobrescritura
+después del barrido. Todas las pasadas llevaban la opción encendida.
+
+En engine-core entre b263 y b264 real_threads.rs añade sólo una prueba.
+real_sync.rs con ESPERAS apagada conserva la espera y los despertares,
+aunque con LOCK_STATS se reutiliza una muestra de tiempo. engine.rs y
+exe.rs cambian el arranque incluso sin opciones, con una lectura y
+validación única. No encontré cambios de escritura de pares ni de TLS
+en esos diffs. No se deduce equivalencia temporal. Tampoco hay evidencia
+que vincule el parche de phantom_cast_ray o COMPRESION_JUSTA al nulo.
+
+### Cómo medir
+
+`NVSW_RASTRO_PARES=1`, apagado de fábrica. Con permiso y una futura build,
+misma ruta Lucky 38/refugio, JUSTA=1 estable, alternar COLA_HAVOK 0/1/1/0
+por proceso. Con 0 sigue existiendo el riesgo del cierre recursivo anterior.
+Distinguir pilas y contar intentos por condición. Un éxito aislado no decide.
+
+Buscar **[pares264]** en cuelgue.txt y log.txt. Una emisión por proceso ante
+el primer nulo consumido en esta ruta, antes de leer el tipo. Incluye hilo,
+mundo, cursor, i desde cero, cantidad y objetos exactos. Los valores de
+punteros, operaciones y estado van en hexadecimal. Comparar las escrituras
+originales con las fotos + y - al volver del barrido, antes y después de
+quitar duplicados, tras la espera si aplica y tras el candado. Seguir el
+contenido porque la compactación cambia el índice. Si A ya sale nulo,
+mirar handle, id y nodo A y cruzar con las bajas recientes. Si aparece
+más tarde, acotar al intervalo entre fotos y revisar bases, capacidades
+y cursor. El historial conserva las últimas 32 observaciones de varios
+hilos. Mundo 0 en las bajas significa que sólo se observó el barrido.
+No es una traza completa de cada escritura ni una prueba de causalidad.
+
+Cada copia y lista de escrituras se limita a 4096 pares. Se informa cuántos
+se copiaron. Las capturas y la sincronización pueden alterar la carrera.
+El rastro intenta escribir antes del cierre, sin garantía de persistencia.
+Se revisaron ambos volcados, el ELF, el EXE local, el orden de los puntos de
+captura y la sintaxis con rustfmt. git diff --check limpio. La prueba
+snapshot_survives_overwrite_and_respects_capacity quedó escrita sin correr.
+Sin compilar engine-typed, sin build y sin consola.
+
 ## 26/12/2026 · b264 · Copia de pantalla HDR
 
 Rama `local/codex-hdr-plan-b`, revisión `b7fadab1a` sobre `807eff6e8`.

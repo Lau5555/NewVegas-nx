@@ -840,3 +840,16 @@ La rama compartida restauró las condiciones de compilación de Switch en
 - El rastro cubre ahora las altas: foto `antes 00cf7080`, comprobación antes de leer el par y `escrituras + [i,slot,nodoA,nodoB,A,B]`.
 - La medición cambia: COLA_HAVOK=0 fija y alternar JUSTA, porque los tres cierres fueron con JUSTA=1. Reemplaza la alternancia de COLA_HAVOK de arriba.
 - `rastro_pares.rs` compila aislado y su prueba pasa. El resto lo dirá el CI de la b265.
+
+## 27/12/2026 · Control b266 en consola
+
+Medido en codex-b266-control-ohwcsfot. Una pasada por ruta desde la partida 17, salida aislada, sin mods, tareas de escena apagadas, COMPRESION_JUSTA y RASTRO_PARES activos. Configuración efectiva en entorno-medicion.txt de cada ruta. Sin cierres ni avisos [pares264]. Mínimo libre 846 MiB, máximo del chip 48,1 °C. HOME libre tras cada prueba, entorno e INI verificados, mismo hash de la partida 17 y mismos nombres y tamaños de las 77 partidas.
+
+| Ocho enemigos, 30 s | FPS antes / pelea / bajas | Dibujos por cuadro en pelea | p95 / peor en ms |
+|---|---|---|---|
+| Humanos armados | 24,33 / 16,61 / 21,68 | 848 | 74 / 116 |
+| Necrófagos | 23,94 / 19,47 / 22,44 | 548 | 56,6 / 90 |
+
+En perf.txt, bloques que terminan en 2404, 2524 y 2644, envío de cola de 11,9 a 13,7 ms con humanos y 4,5 a 4,8 con criaturas. Ventanas aproximadas, posición inicial ligeramente distinta. Conviene desglosar los dibujos y el envío por material. La prueba no aísla IA ni representa la pelea de 16.
+
+HDR activo con monitor desde el salón, dos visitas desde Lucky 38 a Vault3b. Quieto 17,02 y 15,35 FPS, giro 20,97 y 19,74. Los cinco informes suman 612 cuadros de toda la sesión sin valores no finitos ni puntos brillantes aislados. Saltos de la textura 4×4 en 2097 tras el primer viaje al refugio y 3329 después de terminar la ruta. En ambos siguieron ocho muestras limpias. Sin comprobación visual. Falta sesión larga y comprobar el diagnóstico de islas, ausente de b266.

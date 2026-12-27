@@ -2401,10 +2401,14 @@ pub fn move_fixed_actions(e: &mut Engine, world: Ptr, entity: Ptr, out: Ptr) {
                     push_word(e, out.addr(), action);
                     e.call(ADD_REFERENCE, &args![action]);
                     engine_core::typed_call!(crate::havok::FAMILY, 0x00d0_7130, crate::havok::island_solver::hkpsimulationisland_group::remove_action_nulls_its_slot_and_flags_the_island(e,crate::word_as(island),crate::word_as(action)));
-                    let flags = e.mem.u8(island + ISLAND_FLAGS_25);
-                    e.mem
-                        .set_u8(island + ISLAND_FLAGS_25, (flags & 0xdf) | 0x10);
-                    mark_island_dirty(e, world_addr, island);
+                    // Match take_fixed_island_actions. Keep the action callbacks
+                    // and reference management outside the dirty-list section.
+                    with_dirty_list(e, world_addr, |e| {
+                        let flags = e.mem.u8(island + ISLAND_FLAGS_25);
+                        e.mem
+                            .set_u8(island + ISLAND_FLAGS_25, (flags & 0xdf) | 0x10);
+                        mark_island_dirty(e, world_addr, island);
+                    });
                 }
                 index += 1;
                 if index >= e.mem.u16(entity_addr + ENTITY_ACTIONS_SIZE) as u32 {

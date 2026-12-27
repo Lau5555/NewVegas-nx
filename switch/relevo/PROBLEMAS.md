@@ -206,9 +206,10 @@ Hechas en la b261: `NVSW_FISICA_CUENTA=1` y `NVSW_CAJA_TERRENO=1`.
 
 **VATS en la b264 (27/12):** con JUSTA=0 y HDR forzado, 0 cuadros malos en unos 2.100. VATS por sí solo no rompe la imagen; la de la partida del usuario sigue sin reproducirse.
 
-**Ruido fuerte hablando con Vulpes en Nipton (b264, clip 27/12 01:08:22).** Normal hasta 23,845 s; de golpe unas 5 veces más fuerte, hasta el final del clip. No es saturación (pico 0,61). La forma de la onda es la de un sonido estéreo de 16 bits leído corrido un byte. Origen sin hallar.
-- Descartado: los 451 WAV estéreo del juego (correlación 0,035 o menos) y OGG dañados: los 2.244 OGG estéreo leídos con libvorbisfile no dan errores y su total coincide.
-- `decode` (`sound.rs:960`) sumaría un error negativo de `ov_read` y correría la lectura, pero el exe hace lo mismo y con archivos sanos no pasa. Haría falta una lectura incompleta. No cambiarlo sin una prueba.
+**Ruido fuerte hablando con Vulpes en Nipton (b264, clip 27/12 01:08:22).** Normal hasta 23,845 s; de golpe unas 5 veces más fuerte, hasta el final del clip. No es saturación (pico 0,61). Es el ambiente `sfx_desert_distantnoise_os_05.ogg` (32 kHz, estéreo) leído corrido: coincide en los siete tramos medidos con un mismo desfase (hasta 0,64).
+- **Mecanismo, reproducido en la PC con libvorbisfile:** si una página del OGG llega dañada, `ov_read` devuelve -3 (hueco); `decode` (`sound.rs:960`) lo suma como si fueran bytes, retrocede 3 y todo lo que sigue queda corrido. Simulado da la misma coincidencia que el clip (0,635). El corte del clip cae en 10,10 s del sonido, donde empieza la página 22 (10,098 s).
+- El exe hace la misma suma. El archivo en la PC está sano, igual que los otros 2.243 OGG estéreo. **Sin saber:** por qué llegó dañada en la consola (lectura, memoria o copia de la SD).
+- Arreglo previsto, sin escribir: ante -3 seguir sin mover `done`; ante otro negativo, cortar; avisar en `log.txt` con el nombre y el lugar. Quedaría un salto de medio segundo en vez del ruido. Descartados: WAV estéreo.
 
 **Registro para el próximo cierre por memoria (27/12, sin build todavía).** Si una asignación no entra, `log.txt` recibe en el acto, sin su tope de 1 MiB, el tamaño pedido, el heap libre y el pedazo libre más grande: poco libre es memoria agotada; mucho libre con pedazos chicos es memoria partida. La cuenta de cada 30 s también sigue después del tope. En la b264 el tamaño iba sólo a `stderr.txt`, que perdió su final. Probado suelto en la PC con el asignador real y un heap de juguete, no en la consola.
 

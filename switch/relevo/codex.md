@@ -850,6 +850,18 @@ Medido en codex-b266-control-ohwcsfot. Una pasada por ruta desde la partida 17, 
 | Humanos armados | 24,33 / 16,61 / 21,68 | 848 | 74 / 116 |
 | Necrófagos | 23,94 / 19,47 / 22,44 | 548 | 56,6 / 90 |
 
-En perf.txt, bloques que terminan en 2404, 2524 y 2644, envío de cola de 11,9 a 13,7 ms con humanos y 4,5 a 4,8 con criaturas. Ventanas aproximadas, posición inicial ligeramente distinta. Conviene desglosar los dibujos y el envío por material. La prueba no aísla IA ni representa la pelea de 16.
+Corrección tras cruzar con ruta.csv. El bloque que termina en 2404 mezcla entrada y pelea. En bloques completos la mediana de envío de cola es 12,2 ms con humanos y 4,5 ms con criaturas. Posición inicial ligeramente distinta. La prueba no aísla IA ni representa la pelea de 16.
 
 HDR activo con monitor desde el salón, dos visitas desde Lucky 38 a Vault3b. Quieto 17,02 y 15,35 FPS, giro 20,97 y 19,74. Los cinco informes suman 612 cuadros de toda la sesión sin valores no finitos ni puntos brillantes aislados. Saltos de la textura 4×4 en 2097 tras el primer viaje al refugio y 3329 después de terminar la ruta. En ambos siguieron ocho muestras limpias. Sin comprobación visual. Falta sesión larga y comprobar el diagnóstico de islas, ausente de b266.
+
+### 27/12 · Alinear los bloques de combate
+
+Rama local/codex-islas-candado, 27ecbd2e3. Ejecutar `python3 -B switch/scripts/perf/tipos_pelea.py CARPETA` donde están ruta.csv, perf.txt y deko3d-stderr.txt. Sin cambios en el motor.
+
+**Medido en b266.** Una sola alineación compatible con los totales de dibujos y el redondeo a una decimal de perf.txt. Humanos, bloques de 120 cuadros que terminan en 2524, 2644 y 2764. Criaturas, esos tres y 2884. Medianas respectivas en ms por cuadro, duración 59,4 y 51,55, sync 38,5 y 42,9, espera del principal en present 4,8 y 20,15. Las esperas de los hilos se solapan. Los 7,7 ms de diferencia de envío no son ahorro garantizado.
+
+**Leído.** device.rs en d3d9-wgpu, líneas 7187 y 12569, cuenta cada dibujo y cierra la ventana al presentar. En 12646 informa QueueSubmitNs. submit_in_parts mide queue.submit en 15141. En wgpu-dk/src/objetos.rs, 521, submit recoge las listas, cuenta estadísticas y llama a ejecutar::enviar. Falta distinguir el costo por comandos del tiempo de espera dentro de ese envío.
+
+**Pruebas.** Cinco pruebas Python correctas. Las dos rutas b266 se alinean con perf real, también con ventanas simuladas de 60 cuadros para los 60 desfases. De seis rutas antiguas b262 sin contador, tres no permiten una alineación con tres bloques completos y se excluyen. El cruce presupone una presentación por muestra. Rechaza coincidencias múltiples o inconsistentes.
+
+**Pendiente.** Con permiso, repetir las tres peleas con NVSW_TIPOS_DIBUJO=1. El contador ya está en la b266. Confirmar registro real y comparar categorías y pares de shaders. Los seis pares de cada ventana dan mínimos por shader. BLENDINDICES no identifica por sí solo personajes. Medir FPS aparte sin contador. Para b267 sigue pendiente validar el detector de islas antes de atribuir el cierre a una carrera.

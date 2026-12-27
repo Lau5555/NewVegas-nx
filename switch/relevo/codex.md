@@ -100,7 +100,7 @@ a b266. Ambos interruptores empiezan apagados. Rutas relativas a
   comprueban capacidad, alineación y mapa antes de seguir punteros de la
   lista. Esto reduce falsas alarmas, sin convertir la lectura en atómica.
 - `NVSW_ISLAS_CANDADO=1` usa la sección del propio mundo en +c0h.
-  `world_simulation.rs:357–395,1339,1574,1730,2041–2081` cubre las
+  `world_simulation.rs:357–395,1339,1574,1730,2041–2081,2406–2411` (completado en 510317e3b) cubre las
   inserciones, las marcas y la transferencia al unir. La baja de
   `entity_simulation.rs:1882–1907` comparte la sección. La unión transfiere
   y retira bajo una misma toma y destruye después. El constructor permite
@@ -897,3 +897,13 @@ Rama local/codex-islas-candado. Ambos cambios apagados y sin integrar. No están
 **PC.** d3d9-wgpu 397 correctas, cost_at_2560x1440 omitida. wgpu-dk 21 correctas con 0 y con 1, incluida máscara de disposición. El modelo comparó 65.536 pares de subconjuntos de ocho bindings y casos de borde. Sin compilar engine-typed ni el camino exclusivo de Horizon de dibujo.rs.
 
 **Pendiente con permiso.** En una build posterior, separar diagnóstico de rendimiento. Primero comparar mezcla en las tres rutas. Para rendimiento sin contadores alternar GRUPO_TEXTURAS 0/1/1/0 en el tiroteo. Comparar envío de cola, sync, p95, FPS y dibujos en ventanas de pelea. Verificar materiales, destellos y HUD en capturas equivalentes. Si hay diferencias visuales o no mejora repetible, dejar apagado. No atribuir a esta opción los cierres de física investigados aparte.
+
+### 27/12 · Revisión previa a b267 en local/codex-islas-candado
+
+**Corrección 510317e3b.** La revisión anterior omitió una inserción. En world_simulation.rs, set_rigid_body_motion_type (00cb6f70, línea 2618) al pasar a fijo puede llamar a move_fixed_actions (00cb5dd0). Si sólo la entidad o cuerpos fijos usan la acción, marcaba la isla sin tomar la sección, incluso con NVSW_ISLAS_CANDADO=1. Ahora se protege la actualización final de +25h y la inserción (2406–2411) igual que en take_fixed_island_actions. Se conserva el orden con el interruptor apagado. Las llamadas virtuales, la referencia y 00d07130 siguen fuera. No se serializa toda la vida del objeto.
+
+**Verificado localmente.** La rama incluye 490786e63 y el diagnóstico previo de memoria 4d6f53350. Sin integrar nada. Revisión textual de las seis llamadas directas a mark_island_dirty. Cinco usan with_dirty_list y 00cb5480 delega en 00cb5420 con el interruptor, conservando su sección original cuando se apaga. El control detectó la omisión en la revisión anterior. En switch/scripts/perf, `python3 -B -m unittest prueba_islas test_tipos_pelea` dio 10 correctas. El modelo sin crecimiento conserva dos islas con índice duplicado en 8 de 70 intercalados, en ninguno de los dos órdenes serializados. No es una probabilidad de fallo en consola. git diff --check y análisis de sintaxis de 18 archivos Rust con la edición declarada correctos. No se compiló engine-typed ni el NRO.
+
+**Sin demostrar.** La b266 carece del candado experimental. Se desconoce si 00cb5dd0 corrió durante el cierre. En hkpsimulationisland_group.rs (00d07130, líneas 13–27) la búsqueda de una acción ausente dejaría índice −1 y escribiría antes del arreglo. No se observó esa condición, ni se cambió la retirada. Sigue pendiente verificar la vida de la isla, el orden de candados y el costo real.
+
+**Orden de validación si se autoriza.** Mantener animaciones en tareas apagadas. Revisar primero el arranque con las opciones nuevas apagadas. En la escena del cierre comparar detector solo y detector con candado. Verificar que el detector arrancó y buscar casillas ajenas, limpiezas simultáneas e historial. Sin +c0 válido no cuenta como pasada protegida. Medir FPS sin detectores y con un solo cambio cada vez. Separar NVSW_MEZCLA de NVSW_GRUPO_TEXTURAS. La versión del código sigue en 266 hasta preparar la compilación autorizada.

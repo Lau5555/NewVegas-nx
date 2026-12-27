@@ -3,7 +3,10 @@
 ## Seguimiento local de Codex · 27/12/2026
 
 Base 490786e63. Detector revisado en dc5f05571 y candado experimental
-en 9956892b1. [Informe y límites](codex.md). Los apartados siguientes
+en 9956892b1, completado en 510317e3b para move_fixed_actions (00cb5dd0).
+El control textual cubre seis inserciones directas. El cambio de movimiento
+a fijo es una vía posible, sin evidencia de que interviniera en el cierre.
+[Informe y límites](codex.md). Los apartados siguientes
 describen la base y el pedido original. Ninguna de las dos opciones
 se activa por defecto. Sin compilar el motor ni probar en consola.
 

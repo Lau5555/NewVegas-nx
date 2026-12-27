@@ -231,11 +231,29 @@ pub(crate) struct Ranura {
     pub ranuras: [Option<u8>; 3],
 }
 
+/// Cero obliga al recorrido de siempre. La opción se consulta al crear grupos
+/// y disposiciones, nunca dentro del bucle de dibujos.
+pub(crate) fn mascara_muestras(entradas: impl Iterator<Item = (u32, bool)>) -> u32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| std::env::var("NVSW_GRUPO_TEXTURAS").as_deref() == Ok("1"));
+    if on { bits_muestras(entradas) } else { 0 }
+}
+
+fn bits_muestras(mut entradas: impl Iterator<Item = (u32, bool)>) -> u32 {
+    entradas.try_fold(0u32, |bits, (binding, muestra)| {
+        if !muestra { return None; }
+        let bit = 1u32.checked_shl(binding)?;
+        (bits & bit == 0).then_some(bits | bit)
+    }).unwrap_or(0)
+}
+
 /// Las ranuras de una disposición de pipeline.
 #[derive(Debug, Default)]
 pub(crate) struct Ranuras {
     /// Por grupo, sus entradas ordenadas por `binding`.
     pub grupos: Vec<Vec<Ranura>>,
+    /// Bits de bindings de los ocho grupos que Estado puede preparar.
+    pub muestras: [u32; 8],
     pub mapas: [glsl::BindingMap; 3],
     /// Los inmediatos van a un uniform buffer: su ranura por etapa.
     pub inmediatos: [Option<u8>; 3],
@@ -283,6 +301,11 @@ pub(crate) fn ranuras(grupos: &[Option<Arc<DisposicionDk>>], inmediatos: u32) ->
             })
             .collect();
         entradas.sort_by_key(|e| e.binding);
+        if let Some(bits) = r.muestras.get_mut(g) {
+            *bits = mascara_muestras(entradas.iter().map(|e| {
+                (e.binding, matches!(e.clase, Clase::Textura | Clase::Muestreador))
+            }));
+        }
         r.grupos.push(entradas);
     }
     if inmediatos != 0 {
@@ -457,4 +480,29 @@ fn compilar(etapa: i32, glsl: &str, des: Option<&Desglose>) -> Result<Arc<[u8]>,
 #[cfg(not(target_os = "horizon"))]
 fn compilar(_etapa: i32, _glsl: &str, _des: Option<&Desglose>) -> Result<Arc<[u8]>, String> {
     Err("UAM sólo corre en la consola".into())
+}
+
+#[test]
+fn grupos_de_muestras_equivalen_a_marcar_texturas_sucias() {
+    let bits = |v: &[(u32, bool)]| bits_muestras(v.iter().copied());
+    for v in [vec![], vec![(0, true), (1, false)], vec![(32, true)],
+              vec![(u32::MAX, true)], vec![(7, true), (7, true)]] {
+        assert_eq!(bits(&v), 0);
+    }
+    assert_eq!(bits(&[(31, true), (0, true)]), 0x8000_0001);
+    // Grupos con huecos y disposiciones diferentes, incluso sin intersección.
+    let grupo = |m: u32| (0..8).filter(|i| m & (1 << i) != 0)
+        .map(|i| (i, true)).collect::<Vec<_>>();
+    let grupos: Vec<_> = (0..256).map(grupo).collect();
+    for recursos in &grupos {
+        for ranuras in &grupos {
+            let mut sucias = false;
+            for (b, _) in recursos {
+                if ranuras.binary_search_by_key(b, |r| r.0).is_ok() {
+                    sucias = true;
+                }
+            }
+            assert_eq!(bits(recursos) & bits(ranuras) != 0, sucias);
+        }
+    }
 }

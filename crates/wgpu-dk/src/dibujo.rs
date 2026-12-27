@@ -115,6 +115,13 @@ impl<'a> Estado<'a> {
                 let (Some((g, desp)), Some(ranuras)) = (self.grupos[i], disp.ranuras.grupos.get(i)) else {
                     continue;
                 };
+                // Si ambos lados sólo contienen muestras, cada coincidencia
+                // cae en el mismo brazo final. Basta una para marcar el grupo.
+                // texturas() aún resuelve los recursos reales de cada etapa.
+                if g.muestras & disp.ranuras.muestras[i] != 0 {
+                    self.texturas_sucias = true;
+                    continue;
+                }
                 // Las entradas ya vienen en orden de binding: así vienen también los desplazamientos
                 // dinámicos.
                 let mut dinamicos = desp.iter();

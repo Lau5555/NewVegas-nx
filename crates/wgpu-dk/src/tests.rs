@@ -190,6 +190,9 @@ fn el_wgsl_sale_en_glsl_con_sus_ranuras() {
     };
     let r = shaders::ranuras(&[Some(std::sync::Arc::new(g0)), Some(std::sync::Arc::new(g1))], 0);
     assert!(!r.excedida);
+    let atajo = std::env::var("NVSW_GRUPO_TEXTURAS").as_deref() == Ok("1");
+    assert_eq!(r.muestras[0], 0);
+    assert_eq!(r.muestras[1], if atajo { 0b11 } else { 0 });
     assert_eq!(r.grupos[0][0].ranuras, [Some(0), Some(0), None]);
     assert_eq!(r.grupos[1][0].ranuras, [None, Some(0), None], "la textura sólo en el fragmento, ranura 0");
     let v = shaders::glsl(&m, Some("vs"), naga::ShaderStage::Vertex, &r.mapas[0]).expect("GLSL de vértices");
@@ -456,6 +459,7 @@ fn el_rastro_hdr_anota_copias_pasadas_y_lecturas() {
     let copia = |o: &Arc<TextureDk>, d: &Arc<TextureDk>| Comando::CopiarTexturaATextura { origen: lado(o), destino: lado(d), tam: wgpu::Extent3d::default() };
     let pasada = |destino: &Arc<TextureDk>, lee: &Arc<TextureDk>| {
         let grupo = Arc::new(BindGroupDk {
+            muestras: 0,
             disposicion: Arc::new(DisposicionDk { entradas: Vec::new() }),
             entradas: vec![(0, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(lee, 0, 0))))],
             dinamicos: vec![false],

@@ -360,8 +360,8 @@ fn mark_island_dirty(e: &mut Engine, world: u32, island: u32) {
         let dirty_count = e.mem.u16(world + WORLD_DIRTY_ISLANDS + 4);
         e.mem.set_u16(island + ISLAND_DIRTY_INDEX, dirty_count);
         push_word(e, world + WORLD_DIRTY_ISLANDS, island);
-        if dentro.is_some() {
-            super::choques::comprobar_isla(e, world, island, super::choques::Op::Marcar);
+        if let Some(ref dentro) = dentro {
+            super::choques::comprobar_isla(e, world, island, super::choques::Op::Marcar, dentro);
         }
     }
 }
@@ -2032,13 +2032,13 @@ pub fn queue_dirty_island(e: &mut Engine, world: Ptr, island: Ptr) {
 #[allow(clippy::cast_possible_truncation)]
 pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
     let world = world.addr();
+    let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
     let count = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
     if count == 0 {
         return;
     }
-    let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
-    if dentro.is_some() {
-        super::choques::comprobar_lista(e, world);
+    if let Some(ref dentro) = dentro {
+        super::choques::comprobar_lista(e, world, dentro);
     }
     if (count as i32) > 1 {
         let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);
@@ -2057,7 +2057,12 @@ pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
         }
         index += 1;
     }
-    while e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4) != 0 {
+    drop(dentro);
+    loop {
+        let dentro = super::choques::entrar(e, world, super::choques::Op::Limpiar);
+        if e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4) == 0 {
+            break;
+        }
         let size = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
         let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);
         let island = e
@@ -2077,6 +2082,7 @@ pub fn cleanup_dirty_islands(e: &mut Engine, world: Ptr) {
         let flags = e.mem.u8(island + ISLAND_FLAGS_26);
         let wanted_state = (flags >> 2) & 3;
         let state = flags & 3;
+        drop(dentro);
         if wanted_state != state {
             if wanted_state != 0 {
                 typed_call!(crate::havok::FAMILY, 0x00cb_5100, crate::havok::world_simulation::internal_activate_island(e,

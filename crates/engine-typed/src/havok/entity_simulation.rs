@@ -1888,8 +1888,8 @@ pub fn hkp_world_operation_util_remove_island_from_dirty_list(
     const WORLD_DIRTY_ISLANDS: u32 = 0x40;
     const STRIDE: u32 = 4;
     let dentro = super::choques::entrar(e, world.addr(), super::choques::Op::Borrar);
-    if dentro.is_some() {
-        super::choques::comprobar_isla(e, world.addr(), island.addr(), super::choques::Op::Borrar);
+    if let Some(ref dentro) = dentro {
+        super::choques::comprobar_isla(e, world.addr(), island.addr(), super::choques::Op::Borrar, dentro);
     }
     let index = e.mem.u16(island.addr() + ISLAND_DIRTY_INDEX);
     if index != u16::MAX {

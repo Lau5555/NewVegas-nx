@@ -1,5 +1,5 @@
 //! Detector de choques en la lista de islas pendientes del mundo (`+0x40`), para medir: apagado salvo con
-//! `NVSW_ISLAS_CHOQUES=1`, y entonces no cuesta más que una lectura. No cambia el orden ni toma candados del juego.
+//! `NVSW_ISLAS_CHOQUES=1`, apagado sólo consulta la opción. No cambia el orden ni toma candados del juego.
 //!
 //! Cuenta dos cosas distintas:
 //! - **Cruces**: dos hilos dentro de operaciones de la lista del mismo mundo a la vez. Es la condición, no el daño.
@@ -8,9 +8,9 @@
 //!
 //! Que no aparezca ningún cruce no prueba que no los haya: marcar dura muy poco y el registro puede cambiar los tiempos.
 
-use engine_core::prelude::*;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
+use engine_core::{Engine, thread_host::current_id};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 
 const ISLAND_DIRTY_INDEX: u32 = 0x22;
 const WORLD_DIRTY_ISLANDS: u32 = 0x40;
@@ -88,13 +88,30 @@ fn encendido() -> bool {
 }
 
 /// Mientras vive, este hilo figura adentro de la lista.
-pub(super) struct Dentro(Option<usize>);
+pub(super) struct Dentro(Option<usize>, u64);
+
+// Mitad alta: generación. Mitad baja: operaciones vivas, incluso las que
+// no consiguieron puesto. Sólo diagnosticar daño con una lectura estable.
+// Conservador: una entrada en otro mundo también invalida la observación.
+const ENTRADA: u64 = (1 << 32) + 1;
+static ACTIVIDAD: AtomicU64 = AtomicU64::new(0);
+
+fn estable(inicio: u64, ahora: u64) -> bool {
+    inicio as u32 == 1 && inicio == ahora
+}
+
+impl Dentro {
+    fn solo(&self) -> bool {
+        estable(self.1, ACTIVIDAD.load(SeqCst))
+    }
+}
 
 impl Drop for Dentro {
     fn drop(&mut self) {
         if let Some(puesto) = self.0 {
             REGISTRO.salir(puesto);
         }
+        ACTIVIDAD.fetch_sub(1, SeqCst);
     }
 }
 
@@ -103,7 +120,8 @@ pub(super) fn entrar(e: &mut Engine, world: u32, op: Op) -> Option<Dentro> {
     if !encendido() {
         return None;
     }
-    let hilo = e.tls();
+    let hilo = current_id(e);
+    let inicio = ACTIVIDAD.fetch_add(ENTRADA, SeqCst).wrapping_add(ENTRADA);
     let (puesto, otra) = REGISTRO.entrar(hilo, world, op);
     if puesto.is_none() {
         SIN_PUESTO.fetch_add(1, Relaxed);
@@ -119,7 +137,7 @@ pub(super) fn entrar(e: &mut Engine, world: u32, op: Op) -> Option<Dentro> {
             ));
         }
     }
-    Some(Dentro(puesto))
+    Some(Dentro(puesto, inicio))
 }
 
 fn ajena(op: Op, world: u32, island: u32, index: u32, found: u32, count: u32) {
@@ -133,49 +151,92 @@ fn ajena(op: Op, world: u32, island: u32, index: u32, found: u32, count: u32) {
     }
 }
 
-/// La casilla que dice el índice de `island` tiene que ser la suya. Sólo se llama con el detector encendido.
-pub(super) fn comprobar_isla(e: &Engine, world: u32, island: u32, op: Op) {
+// No recorrer memoria ajena al bloque al diagnosticar una lista dañada.
+fn cabecera(e: &Engine, world: u32) -> Option<(u32, u32)> {
+    let header = world + WORLD_DIRTY_ISLANDS;
+    let count = e.mem.u32(header + 4);
+    let data = e.mem.u32(header);
+    let capacity = e.mem.u32(header + 8) & 0x3fff_ffff;
+    (count <= capacity
+        && count <= u32::from(NOT_IN_DIRTY_LIST)
+        && (count == 0 || (data != 0 && data & 3 == 0)))
+        .then_some((data, count))
+}
+
+fn casilla(e: &Engine, data: u32, count: u32, index: u32) -> Option<u32> {
+    if index >= count {
+        return Some(0);
+    }
+    let at = data.checked_add(index * 4)?;
+    e.mem.is_mapped(at).then(|| e.mem.u32(at))
+}
+
+pub(super) fn comprobar_isla(e: &Engine, world: u32, island: u32, op: Op, dentro: &Dentro) {
+    if !dentro.solo() {
+        return;
+    }
     let index = e.mem.u16(island + ISLAND_DIRTY_INDEX);
     if index == NOT_IN_DIRTY_LIST {
         return;
     }
     let index = u32::from(index);
-    let count = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
-    let found = if index < count {
-        e.mem
-            .u32(e.mem.u32(world + WORLD_DIRTY_ISLANDS) + 4 * index)
-    } else {
-        0
+    let Some((data, count)) = cabecera(e, world) else {
+        return;
     };
-    if found != island {
+    let Some(found) = casilla(e, data, count, index) else {
+        return;
+    };
+    if found != island && dentro.solo() {
         ajena(op, world, island, index, found, count);
     }
 }
 
-/// Lo mismo desde la lista, antes de que la limpieza la ordene y renumere: cada isla tiene que decir su casilla.
-pub(super) fn comprobar_lista(e: &Engine, world: u32) {
-    let count = e.mem.u32(world + WORLD_DIRTY_ISLANDS + 4);
-    let array = e.mem.u32(world + WORLD_DIRTY_ISLANDS);
+pub(super) fn comprobar_lista(e: &Engine, world: u32, dentro: &Dentro) {
+    if !dentro.solo() {
+        return;
+    }
+    let Some((data, count)) = cabecera(e, world) else {
+        return;
+    };
     for slot in 0..count {
-        let island = e.mem.u32(array + 4 * slot);
+        if !dentro.solo() {
+            return;
+        }
+        let Some(island) = casilla(e, data, count, slot) else {
+            return;
+        };
         if island == 0 {
             continue;
         }
-        let index = u32::from(e.mem.u16(island + ISLAND_DIRTY_INDEX));
+        let Some(at) = island.checked_add(ISLAND_DIRTY_INDEX) else {
+            return;
+        };
+        if at & 1 != 0 || !e.mem.is_mapped(at) {
+            continue;
+        }
+        let index = u32::from(e.mem.u16(at));
         if index != slot {
-            let found = if index < count {
-                e.mem.u32(array + 4 * index)
-            } else {
-                0
+            let Some(found) = casilla(e, data, count, index) else {
+                return;
             };
-            ajena(Op::Limpiar, world, island, index, found, count);
+            if dentro.solo() {
+                ajena(Op::Limpiar, world, island, index, found, count);
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Op, Registro, PUESTOS};
+    use super::{Op, PUESTOS, Registro};
+
+    #[test]
+    fn descarta_otra_entrada_incluso_si_ya_salio() {
+        let inicio = super::ENTRADA;
+        assert!(super::estable(inicio, inicio));
+        assert!(!super::estable(inicio, inicio + super::ENTRADA - 1));
+        assert!(!super::estable(inicio + 1, inicio + 1));
+    }
 
     #[test]
     fn solo_cuenta_otro_hilo_en_el_mismo_mundo() {

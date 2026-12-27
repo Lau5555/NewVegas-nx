@@ -327,3 +327,17 @@ Datos: `medidas/claude-b264-refugio-justa-2236`.
 **Corrección sobre los FPS:** la pasada apagada de esta serie dio 23,1 / 20,0 / 23,7 (Lucky, refugio quieto, girando), igual o más que la encendida de la anterior (23,1 / 19,6 / 22,3). La mejora de 17 % no se repitió: no hay ganancia demostrada.
 
 Datos: `medidas/claude-b264-refugio-justa-2256`.
+
+### b264, cuatro pasadas más (26/12, 23:11): la imagen no se rompió en ninguna
+
+`NVSW_COMPRESION_JUSTA=1`, `NVSW_COLA_HAVOK=0`, compresión normal, sin mods. Las cuatro terminaron.
+
+| Pasada | Cuadros malos | Mapas sin compresión / pedidos | FPS Lucky / quieto / giro |
+|---|---|---|---|
+| 1 | 0 de 567 | 1384 / 1455 | 23,1 / 16,6 / 19,6 |
+| 2 | 0 de 715 | 1391 / 1461 | 23,1 / 19,6 / 22,4 |
+| 3 | 0 de 566 | 1384 / 1454 | 23,3 / 18,2 / 21,3 |
+| 4 | 0 de 566 | 1388 / 1458 | 23,2 / 19,2 / 21,5 |
+
+Con la opción van 5 pasadas completas y 0 cuadros malos de 3131. Apagada, en la misma build: 451 de 557 y 457 de 563.
+Es el arreglo recomendado. El mecanismo exacto sigue sin demostrar. Falta medir el costo en FPS sin el monitor, alternando 0/1/1/0, y probar otras zonas.

@@ -298,7 +298,8 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - No se sabe de dónde sale el nulo ni si alguna de las dos opciones influye. No es `phantom_cast_ray` ni la recursión de `drain_once`. Sin arreglo escrito: saltear el par sin saber el origen puede dejar un contacto viejo.
 - **Se repitió igual a las 22:56**, después del primer giro en el refugio. Van 2 cierres en 3 pasadas con `NVSW_COMPRESION_JUSTA=1` y 0 en 2 con ella apagada; muy pocas para culparla. La b263 no lo mostró en 11 pasadas.
 - `NVSW_COLA_HAVOK=1` estuvo en las cinco y es sospechosa: posterga operaciones de la cola de física. Sin probar. El único cambio de física entre b263 y b264 es el de `phantom_cast_ray`.
-- Sigue: `NVSW_COMPRESION_JUSTA=1` con `NVSW_COLA_HAVOK` apagada.
+- **Con `NVSW_COLA_HAVOK=0` y `NVSW_COMPRESION_JUSTA=1`: 4 pasadas de 4 sin cierres (23:11).** Con la cola en 1 fueron 2 cierres en 5. Aumenta la sospecha sobre la cola, sin probarla: con tan pocas pasadas puede ser azar (cerca de 28 %). No usar `NVSW_COLA_HAVOK=1` por ahora; apagada puede volver el cierre de `drain_once`.
+- Sigue: `NVSW_RASTRO_PARES=1` (unido, sin compilar) en la próxima build.
 - Informes: `medidas/claude-b264-refugio-justa-2236/cierre-b264.log` y `medidas/claude-b264-refugio-justa-2256/cierre-b264-2.log`.
 
 ## Descartado con medidas: no repetir

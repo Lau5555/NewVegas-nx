@@ -8,7 +8,8 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 1. Esta página: estado, próximo paso, reglas y herramientas.
 2. [PROBLEMAS.md](PROBLEMAS.md): los problemas más grandes, con medidas, y lo descartado.
 3. `../PLAN-HILO-PRINCIPAL.md`: el resumen del principio; después es un registro por fecha. **Buscar ahí antes de proponer algo.**
-4. Según haga falta: `../AGENTS.md` (trampas y bitácora), `../upstream-sync.md` (antes de integrar algo de Phase), `../RENUT-Y-OVERLAYS.md` (otros ports).
+4. **Codex, para seguir con el cierre de física:** [RELEVO-ISLAS-CODEX.md](RELEVO-ISLAS-CODEX.md).
+5. Según haga falta: `../AGENTS.md` (trampas y bitácora), `../upstream-sync.md` (antes de integrar algo de Phase), `../RENUT-Y-OVERLAYS.md` (otros ports).
 
 `../PLAN-CPU.md`, `../PLAN-DEKO3D.md`, `../PLAN-DESPUES-DE-PHASEONE.md`, `../CAMBIOS-CODEX.md`, `../FREEBUFF.md` e `../inventario.md` son historia.
 

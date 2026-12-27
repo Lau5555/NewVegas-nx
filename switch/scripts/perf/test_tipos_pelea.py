@@ -1,7 +1,9 @@
 import random
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from tipos_pelea import alinear, ventanas
+from tipos_pelea import alinear, leer_tipos, ventanas
 
 
 def linea(fin, n):
@@ -10,6 +12,14 @@ def linea(fin, n):
 
 
 class Pruebas(unittest.TestCase):
+    def test_archivo_de_rust(self):
+        with TemporaryDirectory() as tmp:
+            carpeta = Path(tmp)
+            (carpeta / "deko3d-stderr.txt").write_text(linea(60, 12))
+            self.assertEqual(leer_tipos(carpeta)[60][0], 12)
+            (carpeta / "log.txt").write_text(linea(60, 30))
+            self.assertEqual(leer_tipos(carpeta)[60][0], 30)
+
     def test_hexadecimal(self):
         self.assertEqual(ventanas(linea(60, 26))[60][2], {("aa", "f0"): 26})
 

@@ -51,6 +51,17 @@ def alinear(dibujos, datos, paso=60, margen=0):
     return candidatos[0]
 
 
+def leer_tipos(carpeta):
+    # En b266 eprintln! de Rust termina en log.txt. No mezclar dos fuentes.
+    for nombre in ("log.txt", "deko3d-stderr.txt"):
+        archivo = carpeta / nombre
+        if archivo.exists():
+            datos = ventanas(archivo.read_text(errors="replace"))
+            if datos:
+                return datos
+    return {}
+
+
 def informe(carpeta):
     with (carpeta / "ruta.csv").open() as archivo:
         filas = list(csv.DictReader(archivo))
@@ -59,7 +70,7 @@ def informe(carpeta):
         raise ValueError("se necesita una pelea continua")
     etiqueta, = {filas[i]["tramo"] for i in posiciones}
     dibujos = [int(filas[i]["dibujos"]) for i in posiciones]
-    datos = ventanas((carpeta / "deko3d-stderr.txt").read_text(errors="replace"))
+    datos = leer_tipos(carpeta)
     perfil = {}
     for m in re.finditer(
         r"^frame (\d+): .*?medios, ([.\d]+) ms por frame.*?, ([.\d]+) draws por frame\n"

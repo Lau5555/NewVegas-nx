@@ -30,3 +30,7 @@ En un fallo conservar la carpeta impresa y detenerse. Si se cortó la conexión 
 ### mascara (desde b270 con 5201c364e)
 
 El perfil cambia sólo los grupos de enemigos de la ruta por ocho humanos armados. Compara NVSW_ALFA_MASCARA en 0/1/1/0 con ALFA_GPU y OPACOS apagados. Comparar dentro de esta tanda. Verificar pelo, rejas, follaje, humo y destellos. Separar compilaciones en frío y revisar p95 y dibujos por cuadro.
+
+### texkill (b270 con NVSW_TEXKILL_VECTOR)
+
+Usa la misma ruta de ocho armados que mascara. Cambia sólo TEXKILL vectorial (0/1/1/0), con ALFA_MASCARA apagada. Comprobar recortes y siluetas, p95 y compilaciones.

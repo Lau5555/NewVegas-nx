@@ -752,6 +752,18 @@ pub fn game_shadow_sampler(p: &Program) -> Option<u32> {
         .map(|c| u32::from(c.index))
 }
 
+fn texkill(v: &str, mask: u8, vector: bool) -> String {
+    // The operand is a pure register read. Partial masks must ignore unused lanes.
+    if vector && mask == 0xf {
+        return format!("if (any(({v}) < vec4<f32>(0.0))) {{ discard; }}");
+    }
+    let tests: Vec<String> = (0..4)
+        .filter(|k| mask & (1 << k) != 0)
+        .map(|k| format!("({v}).{} < 0.0", COMPONENTS[k]))
+        .collect();
+    format!("if ({}) {{ discard; }}", tests.join(" || "))
+}
+
 // One byte per (gt, ge) in binary order. Bit f rejects D3DCMPFUNC f.
 // Keep the original float comparisons and accept unknown functions.
 const ALPHA_REJECT: u32 = 0x1e9a66aa;
@@ -1748,11 +1760,12 @@ impl Gen<'_> {
                 };
                 let v = self.src(&src)?;
                 let mask = if d.mask == 0 { 0xF } else { d.mask };
-                let tests: Vec<String> = (0..4)
-                    .filter(|k| mask & (1 << k) != 0)
-                    .map(|k| format!("({v}).{} < 0.0", COMPONENTS[k]))
-                    .collect();
-                self.line(&format!("if ({}) {{ discard; }}", tests.join(" || ")));
+                static VECTOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let vector = cfg!(target_os = "horizon")
+                    && *VECTOR.get_or_init(|| {
+                        std::env::var("NVSW_TEXKILL_VECTOR").is_ok_and(|v| v.trim() == "1")
+                    });
+                self.line(&texkill(&v, mask, vector));
             }
             op::DSX | op::DSY => {
                 let a = self.src(&s[0])?;
@@ -2593,6 +2606,35 @@ mod tests {
     }
 
     #[test]
+    fn vector_texkill_keeps_partial_masks_and_strict_comparisons() {
+        for mask in 1..15 {
+            assert_eq!(texkill("r0", mask, false), texkill("r0", mask, true));
+        }
+        let values = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for mut index in 0..values.len().pow(4) {
+            let lanes: [f32; 4] = std::array::from_fn(|_| {
+                let x = values[index % values.len()];
+                index /= values.len();
+                x
+            });
+            let [x, y, z, w] = lanes;
+            let negative = lanes.map(|c| c < 0.0);
+            assert_eq!(
+                negative.contains(&true),
+                x < 0.0 || y < 0.0 || z < 0.0 || w < 0.0
+            );
+        }
+    }
+
+    #[test]
     fn texture_instructions_convert_to_valid_wgsl() {
         // ps_2_x: dcl t0; dcl_2d s0; dcl_cube s1; texld; texldp; texld (cube); dsx; texkill t0.
         let t = [
@@ -2643,6 +2685,9 @@ mod tests {
         assert!(s.contains("texture_cube<f32>"), "{s}");
         assert!(s.contains("/ (t0_in).w"), "{s}");
         assert!(s.contains("dpdx(t0_in)"), "{s}");
+        let scalar = texkill("t0_in", 15, false);
+        assert!(s.contains(&scalar));
+        validate(&s.replace(&scalar, &texkill("t0_in", 15, true)));
         assert!(s.contains("discard"), "{s}");
     }
 

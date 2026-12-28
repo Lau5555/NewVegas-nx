@@ -124,6 +124,13 @@ class TestRuta(unittest.TestCase):
         self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
         self.assertEqual(a.read("entorno.txt"), BASE)
 
+    def test_texkill_aislado(self):
+        self.assertEqual(m.ruta_para("texkill"), m.ruta_para("mascara"))
+        for modo, otro in [("texkill", "mascara"), ("mascara", "texkill")]:
+            _, cambios = m.perfil(BASE, modo, 1, "salida")
+            self.assertEqual(cambios[m.OPCIONES[modo]], "1")
+            self.assertEqual(cambios[m.OPCIONES[otro]], "0")
+
     def test_mascara_armados(self):
         ruta = m.ruta_para("mascara")
         self.assertEqual(ruta.count(b"placeatme"), 2)

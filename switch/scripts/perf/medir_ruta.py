@@ -18,6 +18,7 @@ OPCIONES = {
     "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
     "heap": "NVSW_HEAP_CADA", "ram": "NVSW_ETAPAS_RAM",
     "precarga": "NVSW_PRECARGA_PAQUETE", "lote": "NVSW_LOTE_COMPARTIDO",
+    "texkill": "NVSW_TEXKILL_VECTOR",
     "mips": "NVSW_MIPS_COMPACTOS", "mascara": "NVSW_ALFA_MASCARA",
 }
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
@@ -25,7 +26,7 @@ ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
 
 def ruta_para(opcion):
     ruta = RUTA.read_bytes()
-    if opcion != "mascara":
+    if opcion not in ("mascara", "texkill"):
         return ruta
     inicio = ruta.index(b"orden player.placeatme ")
     fin = ruta.index(b"mundo 6", inicio)
@@ -39,7 +40,7 @@ def perfil(base, opcion, valor, carpeta):
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
                    NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
-    if opcion == "mascara":
+    if opcion in ("mascara", "texkill"):
         cambios["NVSW_OPACOS"] = "0"
     cambios[OPCIONES[opcion]] = str(valor)
     # Nunca agregar la misma clave dos veces. Conservar lo ajeno como está.
@@ -229,7 +230,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "mascara") else 269), "opción no disponible")
+    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "mascara", "texkill") else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")
     host = os.environ["SWITCH_HOST"]

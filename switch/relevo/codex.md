@@ -1160,3 +1160,11 @@ Modelo local Naga/UAM, bytes de código por shader. Sin medidas de tiempo en Swi
 | STB1009 | 696 | 272 | sin cambio | 272 |
 
 Perfil recortes en medir_ruta.py. Pasaron 17 pruebas locales, incluida la selección conjunta. Falta ejecutar ABBA en hardware y comprobar transparencias, p95 y recompilaciones. Sin CI ni consola.
+
+### 28/12 · local/codex-b270 · auditoría independiente y dibujo
+
+91844c1e4 compara FPS por pasada con igual peso. Conserva totales históricos y marca ruido, diferencias de dibujos superiores al 3 %, compilaciones y escenarios que requieren tres tandas. Pendiente automatizar comparación entre tandas y tiempos de CPU, cola, swap y temperatura.
+
+5534a45a4 añade NVSW_OFFSETS_LOCAL=1 (apagado). Corrección al informe: device.rs:1561,6843,7019 pasa CUATRO u32 al grupo del anillo en la rama sin tabla. Al grabar dibujo, 1, 2 y 4 se copian dentro de la orden. Las demás longitudes conservan Vec, incluso más de 12. Cómputo queda igual. Sin cambios a referencias ni posiciones relativas. Apagado conserva Vec pero añade selección y lectura del enum. En PC la orden mide 40 bytes antes y después en prueba temporal. 29 pruebas de wgpu-dk y 20 del guion OK. Falta medir el costo neto en hardware con offsets, incluidos hilos 7 y 15. Los techos del perfil incluyen otros costos, no sumarlos.
+
+Revisión de personajes: en b262 el informe da 23,8 ms de dibujo del mundo con armados frente a 12,7 cuerpo a cuerpo y 0,8 frente a 0,7 ms en actores. No separa costo de vértices. process/bones.rs:390,504 condiciona la iluminación y limpia el indicador. shader/dx9_renderer_ops.rs:2139 recorre pasadas y particiones. draw/skin.rs:187 (00e6fe30) ya retorna si coinciden entrada y registros. En fallo repite el getter (program_creator_hlsl.rs:671), una lectura simple. No eliminar actualizaciones sin contar llamadas, aciertos y huesos por cuadro. Sin modificar ni compilar engine-typed. Pendientes los contadores de actores y búferes intermedios. Sin consola ni CI.

@@ -1,114 +1,145 @@
-# Fallout: New Vegas on Nintendo Switch
+<p align="center">
+  <img src="media/logo-nx.jpg" alt="NewVegas-nx logo: a Pip-Boy-style handheld with Switch controllers, showing an NCR Ranger and the Lucky 38" width="320">
+</p>
 
-**Playable, but still slow.** This is a port of [nv-rs](https://github.com/slaterain/nv-rs) (Fallout: New Vegas
-rebuilt in Rust) to the Nintendo Switch, for consoles with Atmosphère. It draws directly with deko3d.
+<h1 align="center">NewVegas-nx</h1>
 
-The goal: a stable **30 FPS without overclocking**.
+[![Download](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&label=Download&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases)
+[![Rust](https://img.shields.io/badge/Rust-2021_edition-orange.svg)](https://www.rust-lang.org/)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](../LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Nintendo_Switch-e60012.svg)](#play-it)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/fn6cyHMm4S)
+
+**Fallout: New Vegas on the Nintendo Switch, rebuilt in Rust.**
+
+NewVegas-nx is a port of [nv-rs](https://github.com/slaterain/nv-rs) for consoles with Atmosphère. It runs
+the game from your own copy's files and draws directly with deko3d. The goal: a stable **30 FPS without
+overclocking**.
+
+> [!IMPORTANT]
+> NewVegas-nx is an independent project, not affiliated with or endorsed by Bethesda Softworks, ZeniMax
+> Media, Obsidian Entertainment, Microsoft or Nintendo. It contains no game files; you need your own
+> legally obtained copy of the game. See [LEGAL.md](../LEGAL.md).
 
 | Goodsprings | Vikki and Vance casino | Pip-Boy |
 |---|---|---|
 | ![Goodsprings at night](../switch/capturas/goodsprings.jpg) | ![The casino in Primm, with residents](../switch/capturas/casino.jpg) | ![The Pip-Boy](../switch/capturas/pipboy.jpg) |
 
-**[Download the latest public build](https://github.com/Lau5555/NewVegas-nx/releases)** (b170, 2026-12-18). No game files
-are included: you need your own copy of the game.
+---
 
-## What works
+## Play it
 
-- Main menu, saves, sound, radio and the controller.
-- The open world, combat, V.A.T.S., dialogue and the Pip-Boy.
-- The game's own code runs as native Rust: 47,513 of its 47,770 functions (99%) in the test builds, nearly all of them from
-  [phase-1ne's fork](https://github.com/phase-1ne/nv-rs).
-- `.esp` / `.esm` mods should work. `.dll` plugins don't load.
+**New install: [download b257](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257)**, the
+recommended test build.
+
+1. Copy the `switch` folder from the ZIP to your SD card.
+2. Copy your own `FalloutNV.exe` and `Data` folder to `switch/fnv-game-link/`.
+3. Hold **R** while opening a game, then choose **nvswitch**. Don't start it from the album.
+
+**Already installed?** [b269](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b269) is the newest
+test build. It replaces only `nvswitch.nro` and adds a quick menu in English and Spanish.
+
+Save in a new slot, wait a few seconds before closing the game, and keep a copy of your `Saves` folder.
+
+## Where it stands
+
+**Playable, but still slow.** The current stage is optimization and fixes.
+
+| | What | Today |
+| :---: | --- | --- |
+| ✅ | **The game on Switch** | The open world, combat, V.A.T.S., dialogue, the Pip-Boy, saves, sound, radio and the controller. |
+| ✅ | **Native code** | 47,513 of the game's 47,770 functions (99%) run as native Rust, nearly all from phase-1ne's work. |
+| ✅ | **Native graphics** | Draws directly with deko3d, the Switch's own low-level graphics library. |
+| ✅ | **Quick menu** | Change image and performance options inside the game, in English or Spanish. |
+| 🔨 | **Optimization** | Now: fewer hitches, faster combat and faster drawing, on the way to a stable 30 FPS. |
+| 🔨 | **Fixes** | Now: occasional crashes, memory use on long sessions and image glitches. |
+| ⬜ | **Mod support** | Planned. |
+| ⬜ | **Immersive mode** | Planned. |
+| ⬜ | **Co-op** | Planned. |
+
+✅ means working, not free of bugs. 🔨 is in progress. ⬜ is for the future.
 
 ## How fast it is
 
-Measured on one console at stock clocks. The places differ, so the rows don't compare with each other.
+Without overclocking. Places and builds differ, so the two columns don't compare directly.
 
-| Where | Build | FPS |
+| Where | b257 | b269, one run |
 |---|---|---|
-| Walking around Goodsprings | b170, public | 16–17 |
-| Flying fast over open terrain (test route) | b256, in testing | 23.5–28.5 |
-| Casino, walking through / standing still | b241, in testing | 20 / 23.9 |
-| Combat, from a few enemies to 16 | b256, in testing | 5–10 |
+| Outdoors | 24–29 FPS | 26 FPS |
+| Indoors | 15–37 FPS | 23–28 FPS |
+| Small fights | 12–17 FPS | 18 FPS |
+| Very large fights | 8–13 FPS | not measured |
 
-## Recent progress (December 2026)
-
-Everything here is in the test builds, not in the public download yet.
-
-- **Faster drawing:** the scene is drawn from saved templates instead of being prepared again every frame.
-- **Fewer hitches:** the log no longer stops the game while it writes to the SD card (pauses of about 300 ms).
-- **Quicker file lookup:** in one test, finding files on the SD card took 0.2 s in total instead of 15 s.
-- **Quick menu:** image and performance options can be changed inside the game.
-
-**In progress:** correct lighting in the new drawing path, and the hitch when a character comes near.
+The b269 run used two optional performance settings.
 
 ## Known problems
 
-- Below 30 FPS almost everywhere. Combat is the slowest part.
+- Combat is the slowest part, and large fights drop well below 30 FPS.
 - Hitches when entering new areas, and occasional crashes.
-- The sky is brighter than it should be.
-
-## How to try it
-
-1. Copy `nvswitch-b.nro` from the [Releases page](https://github.com/Lau5555/NewVegas-nx/releases) to
-   `sdmc:/switch/nv-rs-switch/nvswitch.nro`.
-2. Copy the `.ini` files from [`switch/config/`](https://github.com/Lau5555/NewVegas-nx/tree/switch-b170/switch/config)
-   next to it.
-3. Put your own `FalloutNV.exe` and `Data/` folder in `sdmc:/switch/fnv-game-link/`.
-4. Start it as an application (a forwarder, or hold R while opening a game), not from the album.
-
-**Found a problem?** [Report it here](https://github.com/Lau5555/NewVegas-nx/issues), in English or Spanish: the build, the place,
-what happened, and a screenshot if you can.
+- The sky is too bright when HDR is off.
 
 ## Debug menu
 
-In build 176 and later, including the [b257 test build](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
-
 1. Load a **test save** first, and keep a separate copy of your real ones.
-2. Hold **L + R + −** to open the settings panel.
-3. Press **R** until you reach the last tab, **4/4 Debug** (L goes back).
-4. **Up / Down** choose, **ZL / ZR** jump a page, **A** runs the action. **B** or **L + R + −** closes the panel.
+2. Hold **L + R + −** to open the quick menu.
+3. Press **R** until you reach the **Debug** tab (L goes back).
+4. **Up / Down** choose, **ZL / ZR** jump a page, **A** runs the action. **B** or **L + R + −** closes it.
 
-It has fast travel, god mode, walking through walls, free camera, time of day, caps and XP. The list is in
-`sdmc:/switch/nv-rs-switch/debug.txt`, created the first time you open the tab. Add your own lines as
-`Label | console command`, with `;` between several commands, and restart the game.
+It has fast travel, god mode, walking through walls, free camera, time of day, caps and XP. You can add your
+own lines to `sdmc:/switch/nv-rs-switch/debug.txt` as `Label | console command`, then restart the game.
 
 **Careful:** these are the game's own console commands. Travelling to the DLC areas can break quests, and
-"Matar enemigos cercanos" (`killall`) can also kill friendly characters.
+`killall` can also kill friendly characters.
 
-## For developers
+---
 
-- [Current code](https://github.com/Lau5555/NewVegas-nx/tree/local/switch-phase-b222), and its
-  [work log and measurements](https://github.com/Lau5555/NewVegas-nx/blob/local/switch-phase-b222/switch/PLAN-HILO-PRINCIPAL.md)
+## How it's made
+
+Like nv-rs, this port is built largely with AI coding agents. Changes are measured on a real console.
+
+## Get involved
+
+- **Play and report:** [open an issue](https://github.com/Lau5555/NewVegas-nx/issues), in English or Spanish,
+  with the build, the place, what happened and a screenshot if you can.
+- **Chat** on the project's [Discord](https://discord.gg/fn6cyHMm4S).
+- **Support** the project on Ko-fi: coming soon.
+- **Read the code:** the [current branch](https://github.com/Lau5555/NewVegas-nx/tree/local/switch-phase-b222),
+  its [technical notes](https://github.com/Lau5555/NewVegas-nx/blob/local/switch-phase-b222/switch/README.md)
+  and its [work log](https://github.com/Lau5555/NewVegas-nx/blob/local/switch-phase-b222/switch/PLAN-HILO-PRINCIPAL.md)
   (in Spanish).
-- [Technical notes and how to build](https://github.com/Lau5555/NewVegas-nx/blob/local/switch-phase-b222/switch/README.md).
-- The main limit is the CPU: most of each frame goes to one game thread.
 
 ## En español
 
-Es Fallout: New Vegas en la Switch, para consolas con Atmosphère. **Se puede jugar, pero todavía va lento:** la versión
-pública (b170) da 16–17 FPS caminando por Goodsprings. Las versiones de prueba dan 23,5–28,5 FPS en terreno abierto,
-20 cruzando el casino de Primm y de 5 a 10 en combate, lo más lento hoy. El 99 % de las funciones del juego ya es código nativo.
-La meta es 30 FPS estables sin overclock. No incluye archivos del juego: hace falta tu propia copia. Si encontrás una falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues).
+Es Fallout: New Vegas en la Switch, para consolas con Atmosphère. **Se puede jugar, pero todavía va lento.**
+Ahora estamos en la etapa de optimización y arreglos; la meta es 30 FPS estables sin overclock. A futuro:
+soporte de mods, modo inmersivo y cooperativo.
 
-### Menú debug
+Para instalarlo por primera vez, bajá la [b257](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
+Si ya lo tenés, la [b269](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b269) es la prueba más nueva.
+No incluye archivos del juego: hace falta tu propia copia. Guardá siempre en una ranura nueva. Si encontrás una
+falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues) o en el [Discord](https://discord.gg/fn6cyHMm4S). Ko-fi: próximamente.
 
-En la build 176 y las siguientes, incluida la [b257 de prueba](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
+En el **menú debug** (**L + R + −**, y **R** hasta la pestaña Debug) usá una partida de prueba: viajar a los DLC
+puede romper misiones y `killall` también puede matar personajes amigos.
 
-1. Cargá primero una **partida de prueba** y guardá aparte una copia de las tuyas.
-2. Mantené **L + R + −** para abrir el panel de ajustes.
-3. Apretá **R** hasta la última pestaña, **4/4 Debug** (con L volvés).
-4. **Arriba / Abajo** eligen, **ZL / ZR** saltan una página y **A** ejecuta. **B** o **L + R + −** cierran el panel.
+## Thanks
 
-Trae viajes, modo dios, atravesar paredes, cámara libre, hora del día, chapas y experiencia. La lista está en
-`sdmc:/switch/nv-rs-switch/debug.txt`, que se crea al abrir la pestaña por primera vez. Podés agregar líneas con la forma
-`Etiqueta | comando de consola`, con `;` entre varios comandos; después, reiniciá el juego.
+This port exists because of the work of:
 
-**Cuidado:** son comandos de la consola del juego. Viajar a las zonas de los DLC puede romper misiones, y «Matar enemigos
-cercanos» (`killall`) también puede matar personajes amigos.
+- **[slaterain](https://github.com/slaterain)**, creator of [nv-rs](https://github.com/slaterain/nv-rs), the
+  Rust engine this port is built on. The style of this page also comes from nv-rs.
+- **[phase-1ne](https://github.com/phase-1ne)**, whose [nv-rs fork](https://github.com/phase-1ne/nv-rs)
+  provided nearly all of the native code used here. That work continues in the
+  [Mojave Conservation Initiative](https://github.com/phase-1ne/mojave-ci).
 
-## Credits and license
+And personal thanks to:
 
-Built on [slaterain's nv-rs](https://github.com/slaterain/nv-rs) and [phaseone's fork](https://github.com/phase-1ne/nv-rs);
-nv-rs's own page is [`README.md`](../README.md). Like nv-rs, it is made largely with AI coding agents. GPL v3 or later.
-Not affiliated with Bethesda, Obsidian or Microsoft; see [LEGAL.md](../LEGAL.md).
+- **AuramTheWolf**, for her contagious enthusiasm.
+- **Mom and lil' bro**, for helping and supporting me.
+
+nv-rs also builds in work by other mod authors; see [its credits](../README.md#credits).
+
+## Legal and license
+
+Original code is licensed under the [GNU GPL v3 or later](../LICENSE). Fallout and Fallout: New Vegas are
+trademarks of their respective owners. Read [LEGAL.md](../LEGAL.md) for the full notice.

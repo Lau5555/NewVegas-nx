@@ -736,7 +736,7 @@ pub fn convert_with_sun(
     } else {
         None
     };
-    convert_inner(p, link, Some(sun), blank, skinned)
+    convert_inner(p, link, Some(sun), blank, skinned, false)
 }
 
 /// The sampler of the game's own projected actor shadows in a lit pixel shader (`ShadowMap`, s6 in
@@ -754,7 +754,11 @@ pub fn game_shadow_sampler(p: &Program) -> Option<u32> {
 
 /// Converts a shader to WGSL, linked as `link` says.
 pub fn convert(p: &Program, link: &Link) -> Result<String, Error> {
-    convert_inner(p, link, None, None, false)
+    static SELECT_C0: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let select_c0 = cfg!(target_os = "horizon")
+        && *SELECT_C0
+            .get_or_init(|| std::env::var("NVSW_SELECCION_C0").is_ok_and(|v| v.trim() == "1"));
+    convert_inner(p, link, None, None, false, select_c0)
 }
 
 fn convert_inner(
@@ -763,6 +767,7 @@ fn convert_inner(
     sun: Option<u32>,
     blank: Option<u32>,
     skinned: bool,
+    select_c0: bool,
 ) -> Result<String, Error> {
     if p.stage == Stage::Pixel && p.major < 2 {
         return Err(Error::Unsupported(format!("{} pixel shaders", p.profile())));
@@ -863,7 +868,7 @@ fn convert_inner(
             }
         }
     }
-    g.module()?;
+    g.module(select_c0)?;
     Ok(g.out)
 }
 
@@ -889,7 +894,7 @@ impl Gen<'_> {
         self.p.stage == Stage::Vertex
     }
 
-    fn module(&mut self) -> Result<(), Error> {
+    fn module(&mut self, select_c0: bool) -> Result<(), Error> {
         if self.vertex() && self.link.clip == Clip::Distances {
             self.out.push_str("enable clip_distances;\n");
         }
@@ -975,7 +980,23 @@ impl Gen<'_> {
                 let _ = writeln!(self.out, "var<private> odepth: vec4<f32>;");
             }
         }
-        if self.relative_constants && !self.defs.is_empty() {
+        // Switch: select evaluates both operands. Only the uniform array always
+        // has 256 rows. Mask the address before loading, then reject out-of-range
+        // indices (negative i becomes a large u32). DEF c0 overrides row zero.
+        if select_c0
+            && self.vertex()
+            && !self.link.storage
+            && self.relative_constants
+            && self.defs.len() == 1
+            && self.defs.contains_key(&0)
+        {
+            let v = self.defs[&0].map(float);
+            let _ = writeln!(
+                self.out,
+                "fn cr(i: i32) -> vec4<f32> {{\n    let dato = select(vec4<f32>(0.0), C.c[i & 255], u32(i) <= 255u);\n    return select(dato, vec4<f32>({}, {}, {}, {}), i == 0);\n}}",
+                v[0], v[1], v[2], v[3]
+            );
+        } else if self.relative_constants && !self.defs.is_empty() {
             self.out
                 .push_str("fn cr(i: i32) -> vec4<f32> {\n    switch i {\n");
             for (n, v) in &self.defs.clone() {
@@ -2043,10 +2064,9 @@ mod tests {
         assert!(s.contains("} else {"), "{s}");
     }
 
-    #[test]
-    fn relative_constants_read_definitions_and_the_register_file() {
+    fn relative_vertex() -> Vec<u32> {
         // vs_3_0: def c10; dcl_position v0, o0; mova a0.x, v0.x; mov r0, c8[a0.x]; add o0, r0, v0.
-        let t = [
+        vec![
             0xFFFE_0300,
             0x0500_0051,
             0xA00F_000A,
@@ -2072,7 +2092,12 @@ mod tests {
             0x80E4_0000,
             0x90E4_0000,
             super::super::END,
-        ];
+        ]
+    }
+
+    #[test]
+    fn relative_constants_read_definitions_and_the_register_file() {
+        let t = relative_vertex();
         let link = Link {
             inputs: vec![Input::Float(4)],
             ..Link::default()
@@ -2094,6 +2119,41 @@ mod tests {
             s.contains("out.position = opos + vec4<f32>(R.sys[0].xy * opos.w, 0.0, 0.0);"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn select_c0_only_changes_the_uniform_vertex_reader_with_one_def_at_zero() {
+        let mut t = relative_vertex();
+        let mut link = Link {
+            inputs: vec![Input::Float(4)],
+            ..Link::default()
+        };
+        let generate = |tokens: &[u32], link: &Link, enabled| {
+            let p = parse(tokens).unwrap();
+            let s = convert_inner(&p, link, None, None, false, enabled).unwrap();
+            validate(&s);
+            s
+        };
+        // A single DEF away from c0 stays on the old path.
+        assert_eq!(generate(&t, &link, true), converts(&t, &link));
+        let other = t[1..7].to_vec();
+        t[2] = 0xA00F_0000;
+        let off = generate(&t, &link, false);
+        assert!(off.contains("case 0: { return vec4<f32>(1.0, 2.0, 3.0, 4.0); }"));
+        let on = generate(&t, &link, true);
+        let mut expected = off.clone();
+        expected.replace_range(
+            off.find("fn cr(").unwrap()..off.find("fn body(").unwrap(),
+            "fn cr(i: i32) -> vec4<f32> {\n    let dato = select(vec4<f32>(0.0), C.c[i & 255], u32(i) <= 255u);\n    return select(dato, vec4<f32>(1.0, 2.0, 3.0, 4.0), i == 0);\n}\n",
+        );
+        assert_eq!(on, expected);
+        link.storage = true;
+        assert_eq!(generate(&t, &link, true), generate(&t, &link, false));
+        link.storage = false;
+        t.splice(7..7, other);
+        assert_eq!(generate(&t, &link, true), generate(&t, &link, false));
+        t.drain(1..13);
+        assert_eq!(generate(&t, &link, true), generate(&t, &link, false));
     }
 
     /// b222: the shader for draws without the alpha test is the other one less the test: no

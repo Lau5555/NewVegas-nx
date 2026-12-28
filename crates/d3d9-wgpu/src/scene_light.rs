@@ -81,7 +81,7 @@ pub fn place_line(parts: Option<Parts>) -> String {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 /// The port-private `SetTransform` state (FourCC `NVAO`, as NVIDIA's `ATOC` render state) that
 /// carries [`Params`] in its 16 words. No Direct3D 9 transform state has this number.
@@ -121,6 +121,20 @@ pub fn clamp_strength(strength: f32) -> f32 {
         return STRENGTH;
     }
     strength.clamp(*STRENGTH_RANGE.start(), *STRENGTH_RANGE.end())
+}
+
+// Shared by the host's startup selection and the quick menu at Present.
+// Only the producer of scene words reads this, never the replay or GPU thread.
+static ACTIVE_STRENGTH: AtomicU32 = AtomicU32::new(STRENGTH.to_bits());
+
+/// Set at startup or between frames. Custom startup values keep their precision.
+pub fn set_strength(value: f32) {
+    ACTIVE_STRENGTH.store(clamp_strength(value).to_bits(), Ordering::Relaxed);
+}
+
+/// The strength to record with this frame's camera.
+pub fn strength() -> f32 {
+    f32::from_bits(ACTIVE_STRENGTH.load(Ordering::Relaxed))
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -241,6 +255,31 @@ pub const SWITCH_STATE: u32 = u32::from_le_bytes(*b"NVLS");
 /// player wants in the low bits ([`Parts`]).
 static SWITCH: AtomicU8 = AtomicU8::new(0);
 const SWITCHABLE: u8 = 0x80;
+// Bits 2..3 hold the pending quick-menu level. Zero leaves the strength alone.
+// Queue the level and on/off bits together, even when only the level changed.
+const LEVEL: u8 = 0x0c;
+const LEVELS: [f32; 3] = [0.5, 0.7, 1.0];
+
+pub(crate) fn panel_lighting(ambient: Option<usize>, shadows: Option<bool>) {
+    let mut was = SWITCH.load(Ordering::Relaxed);
+    loop {
+        let mut parts = Parts::of_bits(was);
+        let mut pending = was & LEVEL;
+        if let Some(index) = ambient {
+            assert!(index <= LEVELS.len());
+            parts.ambient_occlusion = index != 0;
+            pending = (index as u8) << 2;
+        }
+        if let Some(on) = shadows {
+            parts.sun_shadows = on;
+        }
+        let next = SWITCHABLE | pending | parts.bits();
+        match SWITCH.compare_exchange_weak(was, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(now) => was = now,
+        }
+    }
+}
 
 /// Lets the player switch the new lighting while playing, from the run's choice `start` (the host,
 /// on wgpu only, before the game makes its device): devices made from now on make their depth
@@ -282,7 +321,7 @@ pub fn switch_key() -> Option<Parts> {
         let next = Parts::of_bits(was).next();
         match SWITCH.compare_exchange_weak(
             was,
-            SWITCHABLE | next.bits(),
+            SWITCHABLE | (was & LEVEL) | next.bits(),
             Ordering::Relaxed,
             Ordering::Relaxed,
         ) {
@@ -298,10 +337,19 @@ pub fn switch_key() -> Option<Parts> {
 /// platform to record ([`SWITCH_STATE`]) right after the `Present`. None while they are the same or
 /// the switch is not allowed.
 pub fn switch_due() -> Option<Parts> {
-    if !switchable() {
+    let mut state = SWITCH.load(Ordering::Relaxed);
+    if state & LEVEL != 0 {
+        // Take one coherent snapshot. A later request stays queued for next frame.
+        state = SWITCH.fetch_and(!LEVEL, Ordering::Relaxed);
+        let index = (state & LEVEL) >> 2;
+        if index != 0 {
+            set_strength(LEVELS[usize::from(index - 1)]);
+        }
+    }
+    if state & SWITCHABLE == 0 {
         return None;
     }
-    let want = wanted();
+    let want = Parts::of_bits(state);
     if want == Parts::now() {
         return None;
     }

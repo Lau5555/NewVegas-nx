@@ -909,6 +909,45 @@ pub mod panel {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
+    // El idioma es del panel. No cambia sLanguage, perfiles ni claves del motor.
+    fn language_path() -> PathBuf {
+        root().join("menu-language.txt")
+    }
+
+    fn load_english() -> bool {
+        std::fs::read_to_string(language_path()).is_ok_and(|s| s.trim() == "en")
+    }
+
+    fn language() -> &'static AtomicBool {
+        static ENGLISH: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
+        ENGLISH.get_or_init(|| AtomicBool::new(load_english()))
+    }
+
+    fn english() -> bool {
+        language().load(Ordering::Relaxed)
+    }
+
+    fn tr(es: &'static str, en: &'static str) -> &'static str {
+        if english() {
+            en
+        } else {
+            es
+        }
+    }
+
+    fn change_language(en: bool) {
+        language().store(en, Ordering::Relaxed);
+        let result = write(&language_path(), if en { "en\n" } else { "es\n" });
+        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match result {
+            Ok(()) => tr("Idioma guardado", "Language saved").into(),
+            Err(_) => tr(
+                "Idioma solo para esta sesion",
+                "Language changed for this session only",
+            )
+            .into(),
+        });
+    }
+
     /// Las filas, en el orden en que se ven.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Row {
@@ -938,10 +977,11 @@ pub mod panel {
         TransparencyMultisample,
         /// b231: las opciones de INI medidas para el hilo principal.
         AnimationTasks,
+        Language,
     }
 
     /// Cuántas filas tiene la pestaña de gráficos.
-    const ROW_COUNT: usize = 22;
+    const ROW_COUNT: usize = 23;
     /// Cuántas filas se ven a la vez: la lista se corre con el cursor.
     const VISIBLE_ROWS: usize = 13;
 
@@ -968,6 +1008,7 @@ pub mod panel {
         Row::WaterDisplacement,
         Row::TransparencyMultisample,
         Row::AnimationTasks,
+        Row::Language,
     ];
 
     /// Los valores de cada fila, como se ven. Sin acentos: la fuente del overlay es ASCII.
@@ -1007,6 +1048,7 @@ pub mod panel {
 
     fn values(row: Row) -> &'static [&'static str] {
         match row {
+            Row::Language => &["Espanol", "English"],
             Row::Profile => &PROFILE,
             Row::Preset => &PRESET,
             Row::Resolution => &RESOLUTION,
@@ -1034,38 +1076,85 @@ pub mod panel {
 
     fn title(row: Row) -> &'static str {
         match row {
-            Row::Profile => "Perfil rapido",
-            Row::Preset => "Modo de motor (sPreset)",
-            Row::Resolution => "Resolucion (iSize W x H)",
-            Row::FrameLimit => "Limite de FPS (iFrameLimit)",
-            Row::FpsCounter => "Contador de FPS",
-            Row::Textures => "Calidad de texturas",
-            Row::Multisample => "Antialiasing (iMultiSample)",
-            Row::Anisotropy => "Filtrado anisotropico",
-            Row::Ambient => "Oclusion ambiental nv-rs",
-            Row::SunShadows => "Sombras solares nv-rs",
-            Row::Water => "Reflejos de agua",
-            Row::GameThreads => "Hilos del juego",
-            Row::DrawingThread => "Hilo de dibujo",
-            Row::Distances => "Distancias de vision",
-            Row::ScreenEffects => "Efectos de pantalla",
-            Row::DepthOfField => "Profundidad de campo",
-            Row::RadialBlur => "Desenfoque radial",
-            Row::Decals => "Calcomanias por cuadro",
-            Row::WaterRefractions => "Refraccion del agua",
-            Row::WaterDisplacement => "Ondas del agua",
-            Row::TransparencyMultisample => "AA de transparencias",
-            Row::AnimationTasks => "Animaciones en tareas",
+            Row::Language => "Idioma / Language",
+            Row::Profile => tr("Perfil rapido", "Quick profile"),
+            Row::Preset => tr("Modo de motor (sPreset)", "Engine mode (sPreset)"),
+            Row::Resolution => tr("Resolucion (iSize W x H)", "Resolution (iSize W x H)"),
+            Row::FrameLimit => tr("Limite de FPS (iFrameLimit)", "FPS limit (iFrameLimit)"),
+            Row::FpsCounter => tr("Contador de FPS", "FPS counter"),
+            Row::Textures => tr("Calidad de texturas", "Texture quality"),
+            Row::Multisample => tr(
+                "Antialiasing (iMultiSample)",
+                "Anti-aliasing (iMultiSample)",
+            ),
+            Row::Anisotropy => tr("Filtrado anisotropico", "Anisotropic filtering"),
+            Row::Ambient => tr("Oclusion ambiental nv-rs", "nv-rs ambient occlusion"),
+            Row::SunShadows => tr("Sombras solares nv-rs", "nv-rs sun shadows"),
+            Row::Water => tr("Reflejos de agua", "Water reflections"),
+            Row::GameThreads => tr("Hilos del juego", "Game threads"),
+            Row::DrawingThread => tr("Hilo de dibujo", "Render thread"),
+            Row::Distances => tr("Distancias de vision", "View distances"),
+            Row::ScreenEffects => tr("Efectos de pantalla", "Screen effects"),
+            Row::DepthOfField => tr("Profundidad de campo", "Depth of field"),
+            Row::RadialBlur => tr("Desenfoque radial", "Radial blur"),
+            Row::Decals => tr("Calcomanias por cuadro", "Decals per frame"),
+            Row::WaterRefractions => tr("Refraccion del agua", "Water refraction"),
+            Row::WaterDisplacement => tr("Ondas del agua", "Water ripples"),
+            Row::TransparencyMultisample => tr("AA de transparencias", "Transparency AA"),
+            Row::AnimationTasks => tr("Animaciones en tareas", "Animation tasks"),
         }
     }
 
     /// Si la fila sólo se aplica al reiniciar el juego (el motor lee su INI al arrancar).
+    // Los nombres que se guardan en INI siguen siendo los originales.
+    fn display_value(value: &str) -> &str {
+        if !english() {
+            return value;
+        }
+        match value {
+            "Alto" | "Alta" => "High",
+            "Medio" | "Media" => "Medium",
+            "Bajo" | "Baja" => "Low",
+            "0 (sin limite)" => "0 (unlimited)",
+            "Solo entorno" => "World only",
+            "Entorno + Personajes" => "World + characters",
+            "Muy cerca" => "Very near",
+            "Cerca" => "Near",
+            "En paralelo" => "Parallel",
+            "De a uno (lento)" => "Serial (slow)",
+            "Propio" => "Dedicated",
+            "Hilo principal" => "Main thread",
+            "Ninguno" => "None",
+            "Sin definir" => "Unset",
+            "Personalizadas" | "Personalizado" => "Custom",
+            "Bloom (de fabrica)" => "Bloom (default)",
+            _ => value,
+        }
+    }
+
+    fn timing(row: Row) -> &'static str {
+        match row {
+            Row::Language | Row::FrameLimit | Row::FpsCounter => tr("Inmediato", "Immediate"),
+            Row::AnimationTasks | Row::Decals => tr("Al guardar", "On save"),
+            Row::Distances => tr(
+                "Al guardar, pasto al reiniciar",
+                "On save, grass on restart",
+            ),
+            Row::Ambient => tr("En el proximo cuadro", "Next frame"),
+            Row::SunShadows => tr(
+                "ON/OFF en vivo, nivel al reiniciar",
+                "Live on/off, level on restart",
+            ),
+            Row::Profile => tr("Perfil completo al reiniciar", "Full profile on restart"),
+            _ => tr("Al reiniciar", "On restart"),
+        }
+    }
+
     fn restarts(row: Row) -> bool {
         matches!(
             row,
             Row::Profile
                 | Row::Preset
-                | Row::Ambient
                 | Row::SunShadows
                 | Row::Resolution
                 | Row::Textures
@@ -1106,8 +1195,12 @@ pub mod panel {
     static TAB: AtomicUsize = AtomicUsize::new(0);
     /// Bloque 27 (port de Switch): las pestañas (gráficos, nv-rs, mods, depuración).
     const TABS: usize = 4;
-    const TAB_LINE: &str =
-        " L/R: pestana anterior/siguiente (Graficos, nv-rs, Mods, Debug)   L+R+- cerrar\n";
+    fn tab_line() -> &'static str {
+        tr(
+            " L/R pestana (Graficos, nv-rs, Mods, Debug)   L+R+- cerrar\n",
+            " L/R tab (Graphics, nv-rs, Mods, Debug)   L+R+- close\n",
+        )
+    }
 
     /// Bloque 27: la tabla de opciones de nv-rs, la misma que lee el host (`host::game_ini`) y
     /// muestra el launcher en la PC: sección, clave, variable, valor de fábrica y comentario.
@@ -1274,8 +1367,11 @@ pub mod panel {
                     entry.changed = true;
                 }
                 None => {
-                    *SAID.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(format!("{}: se cambia en el .ini, no desde el panel", entry.key));
+                    *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                        "{}: {}",
+                        entry.key,
+                        tr("se cambia en el .ini", "edit in the .ini file")
+                    ));
                 }
             }
         }
@@ -1300,13 +1396,21 @@ pub mod panel {
                 Ok(()) => {
                     row.changed = false;
                     test_said = Some(format!(
-                        "Modo prueba: {} (al reiniciar)",
-                        if row.value == "1" { "si" } else { "no" }
+                        "{}: {} ({})",
+                        tr("Modo prueba", "Test mode"),
+                        if row.value == "1" {
+                            tr("si", "yes")
+                        } else {
+                            "no"
+                        },
+                        tr("al reiniciar", "on restart")
                     ));
                 }
                 Err(e) => {
-                    *SAID.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(format!("no guardo el modo prueba: {e}"));
+                    *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                        "{}: {e}",
+                        tr("no guardo el modo prueba", "Could not save test mode")
+                    ));
                     return;
                 }
             }
@@ -1322,7 +1426,8 @@ pub mod panel {
         let (mut fallout, mut settings) = match files {
             Ok(files) => files,
             Err(e) => {
-                *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("No se pudo leer: {e}"));
+                *SAID.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(format!("{}: {e}", tr("No se pudo leer", "Could not read")));
                 return;
             }
         };
@@ -1334,8 +1439,14 @@ pub mod panel {
         let made = write(&fallout_path(), &fallout).and_then(|()| write(&settings_path(), &settings));
         let saved = made.is_ok();
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match made {
-            Ok(()) => format!("guardado: {n} opciones en Fallout-switch.ini (al reiniciar)"),
-            Err(e) => format!("no guardo: {e}"),
+            Ok(()) => format!(
+                "{n} {}",
+                tr(
+                    "opciones guardadas en Fallout-switch.ini (al reiniciar)",
+                    "settings saved to Fallout-switch.ini (on restart)"
+                )
+            ),
+            Err(e) => format!("{}: {e}", tr("no guardo", "Could not save")),
         });
         if saved {
             for k in nv.list.iter_mut() {
@@ -1369,15 +1480,15 @@ pub mod panel {
         let section = k.section.trim_start_matches("nv-rs ");
         let is_test = k.section == TEST_MODE;
         let value = match (k.key.starts_with('b'), k.value.trim()) {
-            _ if is_test && by_script && !k.changed => "SI (por guion)",
-            (true, "1") => "si",
+            _ if is_test && by_script && !k.changed => tr("SI (por guion)", "YES (script)"),
+            (true, "1") => tr("si", "yes"),
             (true, _) => "no",
             (false, v) => v,
         };
         let mark = if k.changed { '+' } else { ' ' };
         let env = if k.overridden { '!' } else { ' ' };
         let name: String = if is_test {
-            TEST_MODE_NAME.to_string()
+            tr(TEST_MODE_NAME, "Test mode (ignore settings below)").to_string()
         } else {
             format!("{section}: {}", k.key).chars().take(44).collect()
         };
@@ -1394,18 +1505,37 @@ pub mod panel {
             return String::new();
         };
         let mut out = String::new();
-        out.push_str(" AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 2/4 nv-rs\n");
-        out.push_str(TAB_LINE);
-        out.push_str(" Arriba/Abajo  ZL/ZR pagina  Izq/Der cambiar  A guardar (y al cerrar)  B cerrar\n");
-        out.push_str(" Al reiniciar    + sin guardar    ! definido en entorno.txt al arrancar\n");
+        out.push_str(tr(
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 2/4 nv-rs\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 2/4 nv-rs\n",
+        ));
+        out.push_str(tab_line());
+        out.push_str(tr(
+            " Arriba/Abajo  ZL/ZR pagina  Izq/Der cambiar  A guardar (y al cerrar)  B cerrar\n",
+            " Up/Down  ZL/ZR page  Left/Right change  A save (also on close)  B close\n",
+        ));
+        out.push_str(tr(
+            " Al reiniciar    + sin guardar    ! definido en entorno.txt al arrancar\n",
+            " On restart    + unsaved    ! set by entorno.txt on startup\n",
+        ));
         let end = (nv.top + MOD_ROWS).min(nv.list.len());
         for i in nv.top..end {
             let k = &nv.list[i];
             let cursor = if i == nv.cursor { '>' } else { ' ' };
-out.push_str(&nvrs_line(k, cursor, TEST_BY_SCRIPT.load(Ordering::Relaxed)));
+            out.push_str(&nvrs_line(
+                k,
+                cursor,
+                TEST_BY_SCRIPT.load(Ordering::Relaxed),
+            ));
         }
         if nv.list.len() > MOD_ROWS {
-            out.push_str(&format!(" {}-{} de {}\n", nv.top + 1, end, nv.list.len()));
+            out.push_str(&format!(
+                " {}-{} {} {}\n",
+                nv.top + 1,
+                end,
+                tr("de", "of"),
+                nv.list.len()
+            ));
         }
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(line) = said.as_ref() {
@@ -1433,38 +1563,121 @@ out.push_str(&nvrs_line(k, cursor, TEST_BY_SCRIPT.load(Ordering::Relaxed)));
 
     /// La lista por defecto: viajes con `coc` (celdas de `FalloutNV.esm` y los DLC) y los comandos de
     /// desarrollador más usados. El jugador la cambia editando `debug.txt` en la SD.
-    const DEBUG_DEFAULT: &str = "\
-# Pestaña Debug del panel L+R+- : una linea por accion, \"Etiqueta | comando de consola\".
-# Los comandos corren en la consola del juego (coc, tgm, tcl, player.additem...).
-# Las lineas que empiezan con # se ignoran. Varios comandos en una linea: separalos con ;
-Viaje: Goodsprings | coc Goodsprings
-Viaje: Primm | coc Primm
-Viaje: Novac | coc Novac
-Viaje: Camp McCarran | coc CampMcCarranGate
-Viaje: Freeside (puerta norte) | coc FreesideNorthGate
-Viaje: The Strip (puerta) | coc StripFSGate
-Viaje: Strip - Lucky 38 | coc StripLucky38
-Viaje: Lucky 38 casino | coc Lucky38CasinoFloor01
-Viaje: Presa Hoover | coc HooverDamExt
-Viaje: Black Mountain | coc BlackMountain
-Viaje: HELIOS One | coc HELIOSOneTower
-DLC Dead Money: lobby Sierra Madre (puede romper misiones) | coc NVDLC01Lobby
-DLC Honest Hearts: campamento Zion (puede romper misiones) | coc NVDLC02SecSFCamp
-DLC Old World Blues: X-8 (puede romper misiones) | coc NVDLC03X8Main
-Modo dios on/off | tgm
-Atravesar paredes on/off | tcl
-IA on/off | tai
-Camara libre on/off | tfc
-Ocultar interfaz on/off | tm
-Hora: mediodia | set gamehour to 12
-Hora: medianoche | set gamehour to 0
-Tiempo normal (timescale 30) | set timescale to 30
-Tiempo lento (timescale 5) | set timescale to 5
-+1000 chapas | player.additem f 1000
-+1000 XP | rewardxp 1000
-Llenar salud | player.resethealth
-Matar enemigos cercanos | killall
-";
+    const MAP_COMMAND: &str = "tmm 1 1 0";
+    const MAP_LABEL: &str = "Descubrir todo el mapa (incluye ocultos y viaje rapido)";
+    const ACTIONS: &[(&str, &str, &str)] = &[
+        (
+            "Viaje: Goodsprings",
+            "Travel: Goodsprings",
+            "coc Goodsprings",
+        ),
+        ("Viaje: Primm", "Travel: Primm", "coc Primm"),
+        ("Viaje: Novac", "Travel: Novac", "coc Novac"),
+        (
+            "Viaje: Camp McCarran",
+            "Travel: Camp McCarran",
+            "coc CampMcCarranGate",
+        ),
+        (
+            "Viaje: Freeside (puerta norte)",
+            "Travel: Freeside (north gate)",
+            "coc FreesideNorthGate",
+        ),
+        (
+            "Viaje: The Strip (puerta)",
+            "Travel: The Strip (gate)",
+            "coc StripFSGate",
+        ),
+        (
+            "Viaje: Strip - Lucky 38",
+            "Travel: Strip - Lucky 38",
+            "coc StripLucky38",
+        ),
+        (
+            "Viaje: Lucky 38 casino",
+            "Travel: Lucky 38 casino",
+            "coc Lucky38CasinoFloor01",
+        ),
+        (
+            "Viaje: Presa Hoover",
+            "Travel: Hoover Dam",
+            "coc HooverDamExt",
+        ),
+        (
+            "Viaje: Black Mountain",
+            "Travel: Black Mountain",
+            "coc BlackMountain",
+        ),
+        (
+            "Viaje: HELIOS One",
+            "Travel: HELIOS One",
+            "coc HELIOSOneTower",
+        ),
+        (
+            "DLC Dead Money: lobby Sierra Madre (puede romper misiones)",
+            "DLC Dead Money: Sierra Madre lobby (may break quests)",
+            "coc NVDLC01Lobby",
+        ),
+        (
+            "DLC Honest Hearts: campamento Zion (puede romper misiones)",
+            "DLC Honest Hearts: Zion camp (may break quests)",
+            "coc NVDLC02SecSFCamp",
+        ),
+        (
+            "DLC Old World Blues: X-8 (puede romper misiones)",
+            "DLC Old World Blues: X-8 (may break quests)",
+            "coc NVDLC03X8Main",
+        ),
+        ("Modo dios on/off", "God mode on/off", "tgm"),
+        ("Atravesar paredes on/off", "No collision on/off", "tcl"),
+        ("IA on/off", "AI on/off", "tai"),
+        ("Camara libre on/off", "Free camera on/off", "tfc"),
+        ("Ocultar interfaz on/off", "Hide interface on/off", "tm"),
+        ("Hora: mediodia", "Time: noon", "set gamehour to 12"),
+        ("Hora: medianoche", "Time: midnight", "set gamehour to 0"),
+        (
+            "Tiempo normal (timescale 30)",
+            "Normal time (timescale 30)",
+            "set timescale to 30",
+        ),
+        (
+            "Tiempo lento (timescale 5)",
+            "Slow time (timescale 5)",
+            "set timescale to 5",
+        ),
+        ("+1000 chapas", "+1000 caps", "player.additem f 1000"),
+        ("+1000 XP", "+1000 XP", "rewardxp 1000"),
+        ("Llenar salud", "Restore health", "player.resethealth"),
+        ("Matar enemigos cercanos", "Kill nearby enemies", "killall"),
+        (
+            MAP_LABEL,
+            "Discover all locations (includes hidden and fast travel)",
+            MAP_COMMAND,
+        ),
+    ];
+
+    fn default_debug() -> String {
+        let mut text = String::from(
+            "# Etiqueta | comando / Label | command\n# Una accion por linea / One action per line. # comment, ; separator\n",
+        );
+        for (label, _, command) in ACTIONS {
+            text.push_str(&format!("{label} | {command}\n"));
+        }
+        text
+    }
+
+    impl DebugEntry {
+        fn display(&self) -> &str {
+            if english() {
+                for &(es, en, command) in ACTIONS {
+                    if self.label == es && self.command == command {
+                        return en;
+                    }
+                }
+            }
+            &self.label
+        }
+    }
 
     fn debug_path() -> PathBuf {
         root().join("debug.txt")
@@ -1474,12 +1687,18 @@ Matar enemigos cercanos | killall
         let path = debug_path();
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(_) => {
-                let _ = write(&path, DEBUG_DEFAULT);
-                DEBUG_DEFAULT.to_string()
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let text = default_debug();
+                let _ = write(&path, &text);
+                text
             }
+            Err(_) => default_debug(),
         };
-        let list = text
+        parse_debug(&text)
+    }
+
+    fn parse_debug(text: &str) -> Debug {
+        let mut list: Vec<_> = text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -1492,6 +1711,18 @@ Matar enemigos cercanos | killall
                 })
             })
             .collect();
+        // Las SD anteriores ya tienen debug.txt. No reescribir acciones del jugador.
+        if !list.iter().any(|e| {
+            let mut words = e.command.split_whitespace();
+            words.next().is_some_and(|w| {
+                w.eq_ignore_ascii_case("tmm") || w.eq_ignore_ascii_case("ShowAllMapMarkers")
+            }) && words.eq(["1", "1", "0"])
+        }) {
+            list.push(DebugEntry {
+                label: MAP_LABEL.into(),
+                command: MAP_COMMAND.into(),
+            });
+        }
         Debug { list, cursor: 0, top: 0 }
     }
 
@@ -1502,6 +1733,17 @@ Matar enemigos cercanos | killall
 
     /// Bloque 154: el resultado de una línea de la pestaña de depuración, en la línea de estado.
     pub fn debug_said(line: String) {
+        let line = if english() {
+            if let Some(cmd) = line.strip_suffix(": hecho") {
+                format!("{cmd}: done")
+            } else if let Some(cmd) = line.strip_suffix(": no compilo") {
+                format!("{cmd}: command failed")
+            } else {
+                line
+            }
+        } else {
+            line
+        };
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
     }
 
@@ -1537,7 +1779,11 @@ Matar enemigos cercanos | killall
             for c in entry.command.split(';').map(str::trim).filter(|c| !c.is_empty()) {
                 pending.push(c.to_string());
             }
-            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("pedido: {}", entry.label));
+            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                "{}: {}",
+                tr("pedido", "requested"),
+                entry.display()
+            ));
         }
         if debug.cursor < debug.top {
             debug.top = debug.cursor;
@@ -1558,22 +1804,34 @@ Matar enemigos cercanos | killall
             return String::new();
         };
         let mut out = String::new();
-        out.push_str(" AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 4/4 Debug\n");
-        out.push_str(TAB_LINE);
-        out.push_str(" Arriba/Abajo elegir   ZL/ZR pagina   A ejecutar   B cerrar\n");
-        out.push_str(" Lista editable en la SD: switch/nv-rs-deko3d/debug.txt\n");
-        if debug.list.is_empty() {
-            out.push_str(" debug.txt no tiene acciones\n");
-        }
+        out.push_str(tr(
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 4/4 Debug\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 4/4 Debug\n",
+        ));
+        out.push_str(tab_line());
+        out.push_str(tr(
+            " Arriba/Abajo elegir   ZL/ZR pagina   A ejecutar   B cerrar\n",
+            " Up/Down select   ZL/ZR page   A run   B close\n",
+        ));
+        out.push_str(tr(
+            " Lista editable en la SD: switch/nv-rs-switch/debug.txt\n",
+            " Edit commands in switch/nv-rs-switch/debug.txt\n",
+        ));
         let end = (debug.top + MOD_ROWS).min(debug.list.len());
         for i in debug.top..end {
             let e = &debug.list[i];
             let cursor = if i == debug.cursor { '>' } else { ' ' };
-            let label: String = e.label.chars().take(60).collect();
+            let label: String = e.display().chars().take(60).collect();
             out.push_str(&format!("{cursor} {label}\n"));
         }
         if debug.list.len() > MOD_ROWS {
-            out.push_str(&format!(" {}-{} de {}\n", debug.top + 1, end, debug.list.len()));
+            out.push_str(&format!(
+                " {}-{} {} {}\n",
+                debug.top + 1,
+                end,
+                tr("de", "of"),
+                debug.list.len()
+            ));
         }
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(line) = said.as_ref() {
@@ -1626,8 +1884,12 @@ Matar enemigos cercanos | killall
     /// Guarda el orden y los activos en `mods/orden.txt`.
     fn save_mods(mods: &Mods) {
         let said = match mods.lista.guardar() {
-            Ok(()) => "mods guardados (aplica al reiniciar)".to_string(),
-            Err(e) => format!("no guardo los mods: {e}"),
+            Ok(()) => tr(
+                "mods guardados (aplica al reiniciar)",
+                "Mods saved (on restart)",
+            )
+            .to_string(),
+            Err(e) => format!("{}: {e}", tr("no guardo los mods", "Could not save mods")),
         };
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
     }
@@ -1829,6 +2091,22 @@ Matar enemigos cercanos | killall
             }
         }
 
+        #[test]
+        fn map_command_is_added_only_when_missing() {
+            let fresh = parse_debug(&default_debug());
+            assert_eq!(fresh.list.len(), ACTIONS.len());
+            assert_eq!(fresh.list.last().unwrap().command, MAP_COMMAND);
+            for alias in ["TMM", "ShowAllMapMarkers"] {
+                let text = format!("Mi mapa | {alias} 1  1 0");
+                let old = parse_debug(&text);
+                assert_eq!(old.list.len(), 1);
+                assert_eq!(old.list[0].label, "Mi mapa");
+            }
+            let old = parse_debug("Solo visibles | tmm 1 1 1");
+            assert_eq!(old.list.len(), 2);
+            assert_eq!(old.list[1].command, MAP_COMMAND);
+        }
+
         /// La única prueba que pone `NV_SETTINGS_DIR`.
         #[test]
         fn test_mode_is_kept_in_its_own_file() {
@@ -1890,14 +2168,10 @@ Matar enemigos cercanos | killall
             crate::frame_rate::show(chosen.values[4] == 1);
         }
         if changed(Row::Ambient) || changed(Row::SunShadows) {
-            let mut parts = crate::scene_light::wanted();
-            if changed(Row::Ambient) {
-                parts.ambient_occlusion = chosen.values[8] > 0;
-            }
-            if changed(Row::SunShadows) {
-                parts.sun_shadows = chosen.values[9] > 0;
-            }
-            crate::scene_light::allow_switch(parts);
+            crate::scene_light::panel_lighting(
+                changed(Row::Ambient).then_some(chosen.values[Row::Ambient as usize]),
+                changed(Row::SunShadows).then_some(chosen.values[Row::SunShadows as usize] > 0),
+            );
         }
         #[cfg(target_os = "horizon")]
         if changed(Row::FrameLimit) {
@@ -1913,8 +2187,11 @@ Matar enemigos cercanos | killall
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).extend(live_changes(chosen));
         }
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match &made {
-            Ok(()) => "Cambios guardados".into(),
-            Err(e) => format!("No se guardo todo: {e}"),
+            Ok(()) => tr("Cambios guardados", "Changes saved").into(),
+            Err(e) => format!(
+                "{}: {e}",
+                tr("No se guardo todo", "Some changes could not be saved")
+            ),
         });
         made
     }
@@ -2164,6 +2441,7 @@ Matar enemigos cercanos | killall
             Some("1") => values[21] = 1,
             raw => custom[21] = Some(raw.map_or_else(|| "Sin definir".into(), |v| format!("INI {v}"))),
         }
+        values[Row::Language as usize] = usize::from(english());
         Chosen {
             values,
             row: 0,
@@ -2272,6 +2550,10 @@ Matar enemigos cercanos | killall
                 (at + 1) % count
             };
             chosen.values[chosen.row] = next;
+            if row == Row::Language {
+                change_language(next == 1);
+                return false;
+            }
             if row == Row::Profile {
                 // Los perfiles no cambian texturas ni hilos elegidos por separado.
                 for (i, value) in profile_values(next).into_iter().enumerate().take(12) {
@@ -2326,8 +2608,13 @@ Matar enemigos cercanos | killall
             if mods.lista.alternar(mods.cursor) {
                 save_mods(mods);
             } else {
-                *SAID.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some("FalloutNV.esm se queda activo: el juego no arranca sin el".into());
+                *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+                    tr(
+                        "FalloutNV.esm se queda activo: el juego no arranca sin el",
+                        "FalloutNV.esm must stay enabled for the game to start",
+                    )
+                    .into(),
+                );
             }
         }
         // El cursor se queda a la vista.
@@ -2373,11 +2660,21 @@ Matar enemigos cercanos | killall
             return String::new();
         };
         let mut out = String::new();
-        out.push_str(" AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 1/4 Graficos\n");
-        out.push_str(TAB_LINE);
-        out.push_str(" Arriba/Abajo elegir   Izq/Der cambiar   A guardar (y al cerrar)   B cerrar\n");
-        out.push_str(" * reiniciar para aplicar todo    ! definido en entorno.txt al arrancar\n");
-        // Bloque 219: con 22 filas la lista no entra; se ve una ventana que sigue al cursor.
+        out.push_str(tr(
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 1/4 Graficos\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 1/4 Graphics\n",
+        ));
+        out.push_str(tab_line());
+        out.push_str(tr(
+            " Arriba/Abajo elegir   Izq/Der cambiar   A guardar (y al cerrar)   B cerrar\n",
+            " Up/Down select   Left/Right change   A save (also on close)   B close\n",
+        ));
+        out.push_str(&format!(
+            " {}    {}    ! entorno.txt\n",
+            timing(ROWS[chosen.row]),
+            tr("* requiere reinicio", "* needs restart")
+        ));
+        // Bloque 219: con 23 filas la lista no entra; se ve una ventana que sigue al cursor.
         let first = chosen.row.saturating_sub(VISIBLE_ROWS / 2).min(ROW_COUNT - VISIBLE_ROWS);
         let shown = first..first + VISIBLE_ROWS;
         out.push_str(if first > 0 { " ...\n" } else { "\n" });
@@ -2386,16 +2683,25 @@ Matar enemigos cercanos | killall
                 continue;
             }
             if i == 0 {
-                out.push_str(" LANZADOR\n");
+                out.push_str(tr(
+                    " LANZADOR       Arriba desde perfil: Idioma / Language\n",
+                    " LAUNCHER       Up from profile: Idioma / Language\n",
+                ));
             }
             if row == Row::ScreenEffects {
-                out.push_str(" IMAGEN (LANZADOR ORIGINAL)\n");
+                out.push_str(tr(
+                    " IMAGEN (LANZADOR ORIGINAL)\n",
+                    " IMAGE (ORIGINAL LAUNCHER)\n",
+                ));
             }
             if row == Row::FrameLimit {
-                out.push_str(" GRAFICOS Y RENDIMIENTO\n");
+                out.push_str(tr(
+                    " GRAFICOS Y RENDIMIENTO\n",
+                    " GRAPHICS AND PERFORMANCE\n",
+                ));
             }
             if row == Row::GameThreads {
-                out.push_str(" HILOS\n");
+                out.push_str(tr(" HILOS\n", " THREADS\n"));
             }
             let cursor = if i == chosen.row { '>' } else { ' ' };
             let env = if ENV_ROWS.load(Ordering::Relaxed) & (1 << row as usize) != 0 { '!' } else { ' ' };
@@ -2403,7 +2709,11 @@ Matar enemigos cercanos | killall
             out.push_str(&format!(
                 "{cursor} {:<29}{:>18}{star}{env}\n",
                 title(row),
-                chosen.custom[i].as_deref().unwrap_or(values(row)[chosen.values[i]])
+                display_value(
+                    chosen.custom[i]
+                        .as_deref()
+                        .unwrap_or(values(row)[chosen.values[i]])
+                )
             ));
         }
         out.push_str(if shown.end < ROW_COUNT { " ...\n" } else { "\n" });
@@ -2422,18 +2732,31 @@ Matar enemigos cercanos | killall
             *guard = load_mods();
         }
         let Some(mods) = guard.as_ref() else {
-            return " Los mods estan apagados (NVSW_MODS=0)\n".into();
+            return tr(
+                " Los mods estan apagados (NVSW_MODS=0)\n",
+                " Mods disabled (NVSW_MODS=0)\n",
+            )
+            .into();
         };
         let mut out = String::new();
-        out.push_str(" AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 3/4 Mods\n");
-        out.push_str(TAB_LINE);
-        out.push_str(" Arriba/Abajo elegir   A activar/desactivar   ZL/ZR prioridad   B cerrar\n");
+        out.push_str(tr(
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 3/4 Mods\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 3/4 Mods\n",
+        ));
+        out.push_str(tab_line());
+        out.push_str(tr(
+            " Arriba/Abajo elegir   A activar/desactivar   ZL/ZR prioridad   B cerrar\n",
+            " Up/Down select   A enable/disable   ZL/ZR priority   B close\n",
+        ));
         let entradas = &mods.lista.entradas;
         let plugins = entradas.iter().filter(|m| m.clase == mods_carpeta::Clase::Plugin).count();
         let active = entradas.iter().filter(|m| m.activo).count();
         out.push_str(&format!(
-            " {} de la carpeta mods, {plugins} plugins de Data, {active} activos\n",
-            entradas.len() - plugins
+            " {} {}, {plugins} {}, {active} {}\n",
+            entradas.len() - plugins,
+            tr("de la carpeta mods", "in mods folder"),
+            tr("plugins de Data", "plugins in Data"),
+            tr("activos", "active")
         ));
         let end = (mods.top + MOD_ROWS).min(entradas.len());
         for i in mods.top..end {
@@ -2446,13 +2769,17 @@ Matar enemigos cercanos | killall
         }
         if entradas.len() > MOD_ROWS {
             out.push_str(&format!(
-                " {}-{} de {}\n",
+                " {}-{} {} {}\n",
                 mods.top + 1,
                 end,
+                tr("de", "of"),
                 entradas.len()
             ));
         }
-        out.push_str(" Los cambios se aplican al reiniciar el juego\n");
+        out.push_str(tr(
+            " Los cambios se aplican al reiniciar el juego\n",
+            " Changes take effect when the game restarts\n",
+        ));
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(line) = said.as_ref() {
             out.push_str(&format!(" {line}\n"));

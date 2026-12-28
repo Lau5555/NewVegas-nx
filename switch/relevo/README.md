@@ -28,7 +28,8 @@ de la versión de PC** (perfil `medium.ini`). No se ganan cuadros bajando gráfi
 | **b261** | La b260 con el arreglo del cierre al activar un mod de carpeta, el aviso «Mods saved» y el guardado en cada cambio. Commit `a98447cc0`. **Instalada y jugada por el usuario el 26/12**; sin medir FPS. |
 | **b266** | Instalada. Se probó el refugio y se midieron tres tipos de pelea. Cierre jugando en el comparador de islas de Havok, sin causa confirmada. | Pruebas |
 | **b267** | Código integrado para CI. Diagnóstico de memoria, detector de islas, candado experimental, análisis de mezcla y atajo para grupos de texturas. | Arranque y carga bien. Jugando se cerró sin memoria de video. |
-| **b268** | b267 más el arreglo del cierre cuando un bloque de la placa no entra en memoria. | Pendiente de validación |
+| **b268** | b267 más el arreglo del cierre cuando un bloque de la placa no entra en memoria. | Instalada y probada en exterior, interiores y combate |
+| **b269** | Menú rápido ES/EN, mapa completo en Debug, intensidad de oclusión en vivo y selección C0 experimental apagada. | Preparada para CI, sin validar en Switch |
 
 - El código de la b258 está en `local/switch-phase-b222`, ya unido con la b257 (`local/switch-phase-b255-cinco`).
 - **Qué parte de la b257 ayuda: la memoria contigua** (tabla en PROBLEMAS.md). `NV_PAR_RENDER` y `NVSW_ADELANTO` no suman nada visible en pelea.

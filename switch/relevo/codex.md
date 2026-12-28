@@ -911,3 +911,36 @@ Rama local/codex-islas-candado. Ambos cambios apagados y sin integrar. No están
 ### 27/12 · Integración local de b267
 
 La rama local/switch-phase-b222 avanzó de 490786e63 a 623d5a5c2 sin conflictos. Se actualizó PARCHE a 267. Incluye el diagnóstico de memoria anterior y las cuatro opciones experimentales apagadas. La b266 sigue instalada y b257 sigue publicada. La causa del cierre de física sigue abierta. El orden de prueba está en README.md. No se modificó el workflow.
+
+## b269 · Preparación y pendientes del 28/12
+
+Base b268, con el arreglo de memoria de GPU. La revisión de b268 incluyó
+exterior, Lucky 38, Vault 3, combate y bajas. b269 conserva el ajuste de
+animaciones del usuario. Sin cambios en el workflow ni en la calidad inicial.
+
+- En Gráficos, subir desde Perfil para elegir Idioma / Language. Se guarda
+  en menu-language.txt. Comprobar ambas direcciones, reabrir y reiniciar.
+- Debug añade Descubrir todo el mapa sin sobrescribir listas anteriores.
+  El comando tmm 1 1 0 incluye marcadores ocultos y viaje rápido. Probar
+  sólo en sesión aislada sin guardar.
+- Revisar OFF, 0.5, 0.7 y 1.0 de oclusión ambiental al cambiar de cuadro.
+- NVSW_SELECCION_C0=1 activa el lector experimental de matrices. Por defecto
+  apagado. Calentar ambos modos y comparar 0/1/1/0 con cámara estable,
+  manos, caras, equipo y cuerpos caídos. Medir tiempos GPU, FPS y p95.
+
+En PC pasaron 199 pruebas de biblioteca del render, una integración de menú,
+seis pruebas de iluminación de plataforma y la integración del cambio de luces.
+La selección de matrices coincidió con las seis referencias de los tres
+programas de vértices en ambos modos. Falta validación en consola.
+
+### Pendientes para después de solicitar b269
+
+1. Estudiar si se puede cambiar la calidad de texturas sin reiniciar.
+   Seguir la carga de mipmaps, la caché y la vida de las vistas en uso.
+   Medir el pico al coexistir las dos versiones, la liberación y los tirones.
+   Conservar la textura previa si la nueva no entra en memoria.
+2. Revisar qué otros ajustes pueden aplicarse entre cuadros o al recargar
+   una zona. Empezar por distancia del pasto, sombras de personajes y filtros.
+   Identificar qué recursos necesitan recrearse y qué necesita reinicio.
+3. Evaluar cada opción por separado antes de cambiar el menú o los valores
+   por defecto. Mantener las animaciones en tareas apagadas en las pruebas.

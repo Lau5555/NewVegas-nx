@@ -958,10 +958,6 @@ pub use d3d9_wgpu::scene_light::GameView as SceneView;
 static SCENE_LIGHT: std::sync::OnceLock<fn(&Engine) -> Option<SceneView>> =
     std::sync::OnceLock::new();
 
-/// The new lighting's strength ([`want_scene_light`]), as `f32` bits; 0 until the run chose one (the
-/// step's default stands).
-static SCENE_LIGHT_STRENGTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 /// Turns the new lighting on (ambient occlusion, `d3d9_wgpu::scene_light`;
 /// the run's choice, `host::fixes::Choice::ambient_occlusion`), before the game makes its device,
 /// at `strength` (`host::fixes::Choice::ambient_occlusion_strength`; clamped to
@@ -972,10 +968,7 @@ static SCENE_LIGHT_STRENGTH: std::sync::atomic::AtomicU32 = std::sync::atomic::A
 /// when JIP skips it; the device runs the step once a frame, at the first). Never called while off: nothing is then read or recorded.
 pub fn want_scene_light(read: fn(&Engine) -> Option<SceneView>, strength: f32) {
     d3d9_wgpu::scene_light::enable(true);
-    SCENE_LIGHT_STRENGTH.store(
-        d3d9_wgpu::scene_light::clamp_strength(strength).to_bits(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    d3d9_wgpu::scene_light::set_strength(strength);
     let _ = SCENE_LIGHT.set(read);
     engine_core::world_drawn::install(world_drawn);
     engine_core::world_drawn::install_depth_clear_skipped(depth_clear_skipped);
@@ -998,10 +991,7 @@ pub fn want_lighting_switch(
     d3d9_wgpu::scene_light::enable(start.ambient_occlusion);
     d3d9_wgpu::sun_shadow::enable(start.sun_shadows);
     d3d9_wgpu::scene_light::allow_switch(start);
-    SCENE_LIGHT_STRENGTH.store(
-        d3d9_wgpu::scene_light::clamp_strength(strength).to_bits(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    d3d9_wgpu::scene_light::set_strength(strength);
     let _ = SCENE_LIGHT.set(read);
     engine_core::world_drawn::install(world_drawn);
     engine_core::world_drawn::install_depth_clear_skipped(depth_clear_skipped);
@@ -1165,7 +1155,7 @@ fn world_drawn_lit(e: &mut Engine, read: fn(&Engine) -> Option<SceneView>) {
 }
 
 /// Records the frame's camera and sun as `read` finds them, for the backend's new lighting
-/// (`SetTransform` of `d3d9_wgpu::scene_light::STATE`) on the device `this`, at the run's strength;
+/// (`SetTransform` of `d3d9_wgpu::scene_light::STATE`) on the device `this`, at the frame's strength;
 /// nothing when the game has no usable camera.
 fn record_scene_light(e: &mut Engine, this: u32, read: fn(&Engine) -> Option<SceneView>) {
     if let Some(m) = scene_light_words(read(e).as_ref()) {
@@ -1174,13 +1164,10 @@ fn record_scene_light(e: &mut Engine, this: u32, read: fn(&Engine) -> Option<Sce
 }
 
 /// The new lighting's words for the frame's camera and sun in `view` (`d3d9_wgpu::scene_light::STATE`),
-/// at the run's strength; none when the game has no usable camera.
+/// at the frame's strength; none when the game has no usable camera.
 fn scene_light_words(view: Option<&SceneView>) -> Option<[u32; 16]> {
     let mut p = view.and_then(d3d9_wgpu::scene_light::Params::from_game)?;
-    let chosen = SCENE_LIGHT_STRENGTH.load(std::sync::atomic::Ordering::Relaxed);
-    if chosen != 0 {
-        p.strength = f32::from_bits(chosen);
-    }
+    p.strength = d3d9_wgpu::scene_light::strength();
     Some(p.to_words())
 }
 
@@ -4779,10 +4766,10 @@ mod tests {
         };
         // The default strength until the run chose one; then the chosen one.
         assert_eq!(strength(&mut e), d3d9_wgpu::scene_light::STRENGTH);
-        let was =
-            SCENE_LIGHT_STRENGTH.swap(0.85f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        let was = d3d9_wgpu::scene_light::strength();
+        d3d9_wgpu::scene_light::set_strength(0.85);
         let chosen = strength(&mut e);
-        SCENE_LIGHT_STRENGTH.store(was, std::sync::atomic::Ordering::Relaxed);
+        d3d9_wgpu::scene_light::set_strength(was);
         assert_eq!(chosen, 0.85);
         // No usable camera: nothing.
         world_drawn_lit(&mut e, |_| None);

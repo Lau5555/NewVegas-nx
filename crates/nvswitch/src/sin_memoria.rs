@@ -4,6 +4,20 @@
 //! `stderr.txt`, que perdió su final. Con el pedazo libre más grande al lado del total libre se distingue un heap
 //! agotado (poco libre) de uno partido (mucho libre, sin un pedazo que alcance).
 
+/// Cada cuántos informes de 30 s recorrer el heap. Cero omite sólo la consulta
+/// periódica. Ante una reserva fallida siempre se mide, independientemente de esto.
+pub fn intervalo_heap(valor: Option<&str>) -> u32 {
+    valor.and_then(|s| s.trim().parse().ok()).unwrap_or(1)
+}
+
+pub fn muestra_heap(cada: u32, informe: u32, medir: impl FnOnce() -> String) -> String {
+    if cada != 0 && informe % cada == 0 {
+        medir()
+    } else {
+        String::new()
+    }
+}
+
 /// Una línea en la pila; lo que no entra se corta.
 pub struct Linea {
     buf: [u8; 320],
@@ -68,6 +82,28 @@ pub fn mayor_bloque(techo: usize, mut entra: impl FnMut(usize) -> bool) -> usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intervalo_del_heap_conserva_el_registro_normal() {
+        for valor in [None, Some(""), Some("-1"), Some("abc"), Some("4294967296"), Some("1")] {
+            let cada = intervalo_heap(valor);
+            assert_eq!(cada, 1);
+            assert_eq!(muestra_heap(cada, 1, || "original".into()), "original");
+        }
+    }
+
+    #[test]
+    fn no_llama_al_contador_en_informes_omitidos() {
+        let cada = intervalo_heap(Some(" 4 "));
+        for i in 1..=12 {
+            assert!(muestra_heap(intervalo_heap(Some("0")), i, || panic!("heap apagado")).is_empty());
+            let texto = muestra_heap(cada, i, || {
+                assert!(matches!(i, 4 | 8 | 12));
+                "medido".into()
+            });
+            assert_eq!(!texto.is_empty(), matches!(i, 4 | 8 | 12));
+        }
+    }
 
     #[test]
     fn la_linea_junta_texto_y_numeros() {

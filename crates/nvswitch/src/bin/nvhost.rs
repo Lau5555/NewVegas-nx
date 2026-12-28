@@ -1692,6 +1692,8 @@ fn latido() {
     // que en la consola deja de escribirse a los pocos segundos; acá queda en `log.txt`.
     let mut nativo_dicho = false;
     let mut vueltas: u32 = 0;
+    // mallinfo puede retener el candado de malloc durante más de dos cuadros.
+    let cada_heap = sin_memoria::intervalo_heap(std::env::var("NVSW_HEAP_CADA").ok().as_deref());
     // b240: latidos seguidos sin un cuadro nuevo. Latidos y no segundos: con el juego suspendido en HOME el reloj sigue.
     let mut quietos = 0u32;
     let mut recorrido_dicho = (0u8, 0u64);
@@ -1758,7 +1760,12 @@ fn latido() {
             pgo::volcar(u64::from(vueltas / 24), log);
         }
         if vueltas % 6 == 0 {
-            log(&format!("[nvhost] bloque 115: {}{} (frame {})", telemetria::linea(), heap_libre(), FRAMES_SEEN.load(Relaxed)));
+            log(&format!(
+                "[nvhost] bloque 115: {}{} (frame {})",
+                telemetria::linea(),
+                sin_memoria::muestra_heap(cada_heap, vueltas / 6, heap_libre),
+                FRAMES_SEEN.load(Relaxed)
+            ));
             {
                 // Bloque 118: lo nativo de deko3d desde la línea anterior (~30 s).
                 let st = d3d9_wgpu::nativo::take_stats();

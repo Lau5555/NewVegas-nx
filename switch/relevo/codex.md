@@ -1176,3 +1176,11 @@ NVSW_PERSONAJES=1 cuenta por ventanas de 60 cuadros completos las visitas serial
 23 pruebas de guiones OK. engine-core en PC con límite de 3000 MB dio 1292 aprobadas (incluido el contador), 24 ignoradas y 2 fallos de typed/mod.rs:1852,2227, también en serie. Referencia aislada b1f0845b1 con engine-core, qos y el mapa de prueba dio 1291 aprobadas, 24 ignoradas y los mismos 2 fallos. Posible discrepancia entre las pruebas y replaced en typed/mod.rs:385, que permite reemplazos por dirección. No se modificaron esas pruebas.
 
 Sin compilar engine-typed ni nvhost, sin CI ni consola. Pendiente validar los enganches y comparar tiros, cuerpo a cuerpo y criaturas en sesiones separadas del rendimiento. Falta identificar la fracción de recálculos con idéntica transformación y shader.
+
+### 28/12 · local/codex-b270 · intermedios de escritura · 5306c4ae0
+
+Revisado el informe de búferes. bridge.c usa ranuras hasta 1 MiB y busca coincidencia exacta de tamaño alineado y banderas para bloques mayores. El pedido de 1,9 MiB de b267 es una hipótesis. Los promedios históricos no determinan picos ni destrucciones por origen. No reservar todavía los 12 MiB propuestos.
+
+NVSW_SUBIDAS_CUENTA=1 registra en la cola el origen real, tamaños, picos, liberaciones y destrucciones directas de intermedios. Conserva el mecanismo de vallas y el camino normal al apagarlo. Avisos ante fallos de lista o reserva, sin reintentar ni recuperar escrituras. Ver MEDIR-RUTA.md.
+
+Pasaron 31 pruebas de backend, 203 de render, 23 de guiones y un modelo C temporal con UBSan de las funciones modificadas y asignador simulado. Falta compilar el puente completo y las rutas Horizon, medir GPU, fragmentación y mayor tramo libre, y atribuir otros orígenes de destrucción. Sin CI ni consola. Próximo control en exterior, casino, pelea y cambios de celda.

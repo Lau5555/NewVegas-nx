@@ -1754,6 +1754,7 @@ pub struct Device {
     /// Entries the draws offered the pipeline list: each pipeline once for each plane state it
     /// was drawn with this run.
     list_offers: u64,
+    alpha_misses: Option<Box<AlphaMisses>>,
     /// Shader modules made on the device's thread for a draw or a listed pipeline (not ahead on
     /// the module threads; tests).
     modules_here: u64,
@@ -2542,6 +2543,9 @@ impl Device {
             binds: PassBinds::default(),
             made_on_draws: 0,
             list_offers: 0,
+            alpha_misses: std::env::var("NVSW_FALTANTES_ALFA")
+                .is_ok_and(|v| v.trim() == "1")
+                .then(Box::default),
             modules_here: 0,
             modules_ahead: None,
             ahead_burst: (0, std::time::Duration::ZERO, 0),
@@ -6639,6 +6643,13 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 None => {
                     // Bounded: render states with continuous values (depth bias) could grow
                     // it without end.
+                    // Observe the live cache before eviction. Never use the probe for drawing.
+                    let probe = self.alpha_misses.as_ref().map(|_| {
+                        let ready = alpha_base_ready(&key, |base| {
+                            self.pipelines.get(base).is_some_and(|(pipe, _)| pipe.is_some())
+                        });
+                        (ready, self.pipelines.len(), std::time::Instant::now())
+                    });
                     if self.pipelines.len() >= 4096 {
                         self.pipelines.clear();
                     }
@@ -6653,6 +6664,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                         topology,
                         &sampler_keys,
                     );
+                    if let (Some(stats), Some((ready, size, start))) = (&mut self.alpha_misses, probe) {
+                        stats.record(key.alpha, ready, size, p.is_some(), start.elapsed());
+                    }
                     self.pipelines.insert(key.clone(), (p.clone(), bit));
                     (p, true)
                 }
@@ -13134,6 +13148,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
     /// own few for clears, copies and counts are not counted, nor kept in the pipeline cache), what
     /// that took, and the longest time between two presents on this thread.
     fn report_made(&mut self) {
+        if let Some(stats) = &mut self.alpha_misses {
+            stats.report();
+        }
         let m = std::mem::take(&mut self.made);
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
         eprintln!(
@@ -14120,6 +14137,75 @@ fn alpha_on_gpu() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(target_os = "horizon")
         && *ON.get_or_init(|| std::env::var("NVSW_ALFA_GPU").is_ok_and(|v| v.trim() == "1"))
+}
+
+// Only called on a synchronous draw miss with NVSW_FALTANTES_ALFA=1.
+fn alpha_base_ready(key: &PipeKey, ready: impl FnOnce(&PipeKey) -> bool) -> bool {
+    key.alpha.is_some() && ready(&PipeKey { alpha: None, ..key.clone() })
+}
+
+#[derive(Default)]
+struct AlphaMisses {
+    total: u64,
+    failed: u64,
+    cleared: u64,
+    peak_before_insert: usize,
+    cost: std::time::Duration,
+    groups: std::collections::BTreeMap<(u32, u16), AlphaGroup>,
+}
+
+#[derive(Default)]
+struct AlphaGroup {
+    count: u64,
+    ready: u64,
+    cost: std::time::Duration,
+    ready_cost: std::time::Duration,
+}
+
+impl AlphaMisses {
+    fn record(&mut self, alpha: Option<GpuAlpha>, ready: bool, size: usize, ok: bool, cost: std::time::Duration) {
+        self.total += 1;
+        self.failed += u64::from(!ok);
+        self.cleared += u64::from(size >= 4096);
+        self.peak_before_insert = self.peak_before_insert.max(size);
+        self.cost += cost;
+        if let Some(a) = alpha {
+            let reference = match a {
+                GpuAlpha::Never => 0,
+                GpuAlpha::Below(n) | GpuAlpha::From(n) => n,
+            };
+            let g = self.groups.entry((a.compare(), reference)).or_default();
+            g.count += 1;
+            g.cost += cost;
+            if ready {
+                g.ready += 1;
+                g.ready_cost += cost;
+            }
+        }
+    }
+
+    fn report(&mut self) {
+        if self.total == 0 {
+            return;
+        }
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.;
+        let mut rows: Vec<_> = self.groups.iter().collect();
+        rows.sort_by_key(|(_, g)| std::cmp::Reverse(g.ready_cost));
+        let mut summary = format!(
+            "[alfa] faltantes={} fallidos={} ms={:.2} pico_previo={} vaciados={} con_alfa={} base_lista={} ms_base={:.2} grupos={}",
+            self.total, self.failed, ms(self.cost), self.peak_before_insert, self.cleared,
+            rows.iter().map(|(_, g)| g.count).sum::<u64>(),
+            rows.iter().map(|(_, g)| g.ready).sum::<u64>(),
+            ms(rows.iter().map(|(_, g)| g.ready_cost).sum()), rows.len()
+        );
+        for ((op, reference), g) in rows.into_iter().take(5) {
+            use std::fmt::Write;
+            let _ = write!(summary, " op={op}@{reference} {}/{} {:.2}/{:.2}ms",
+                g.ready, g.count, ms(g.ready_cost), ms(g.cost));
+        }
+        eprintln!("NV_D3D9 wgpu: {summary}");
+        *self = Self::default();
+    }
 }
 
 /// An alpha test for the GPU, its reference in steps of 1/4096.
@@ -15688,6 +15774,40 @@ mod tests {
         assert_eq!(kept_sample_counts(F::Bgra8Unorm, r16_2x), [1, 2]);
         let all = |_: F, c: u32| [1, 2, 4, 8].contains(&c);
         assert_eq!(kept_sample_counts(F::Bgra8Unorm, all), [1, 2, 4, 8]);
+    }
+
+    #[test]
+    fn alpha_probe_matches_only_the_same_base() {
+        let mut key = PipeKey {
+            vs: 4, ps: 2, decl: 1, strides: [8; 8], topology: 4, index32: true,
+            colours: [None; 4], depth: None, states: [3; 30], samples: 1,
+            filterable: 1, atoc: false, count: false, opaque: true,
+            alpha: Some(GpuAlpha::From(32)), clip: wgsl::Clip::Off, sun: false,
+        };
+        let base = PipeKey { alpha: None, ..key.clone() };
+        assert!(alpha_base_ready(&key, |k| k == &base));
+        assert!(!alpha_base_ready(&key, |_| false));
+        assert_eq!(key.alpha, Some(GpuAlpha::From(32)));
+        key.states[4] += 1;
+        assert!(!alpha_base_ready(&key, |k| k == &base));
+        assert!(!alpha_base_ready(&base, |_| panic!("no alpha")));
+    }
+
+    #[test]
+    fn alpha_probe_separates_comparisons_and_intervals() {
+        let mut stats = AlphaMisses::default();
+        let dt = std::time::Duration::from_millis(2);
+        stats.record(None, false, 4096, false, dt);
+        stats.record(Some(GpuAlpha::From(7)), true, 1, true, dt);
+        stats.record(Some(GpuAlpha::Below(7)), false, 2, true, dt);
+        stats.record(Some(GpuAlpha::From(8)), false, 3, true, dt);
+        assert_eq!((stats.total, stats.failed, stats.cleared), (4, 1, 1));
+        assert_eq!(stats.groups.len(), 3);
+        assert_eq!(stats.groups[&(7, 7)].ready_cost, dt);
+        assert_eq!(stats.groups[&(2, 7)].ready, 0);
+        stats.report();
+        assert_eq!(stats.total, 0);
+        assert!(stats.groups.is_empty());
     }
 
     /// The GPU's alpha test answers as the shader's for every comparison, reference and step of the

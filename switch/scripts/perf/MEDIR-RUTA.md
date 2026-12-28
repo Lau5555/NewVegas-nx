@@ -34,3 +34,7 @@ El perfil cambia sólo los grupos de enemigos de la ruta por ocho humanos armado
 ### texkill (b270 con NVSW_TEXKILL_VECTOR)
 
 Usa la misma ruta de ocho armados que mascara. Cambia sólo TEXKILL vectorial (0/1/1/0), con ALFA_MASCARA apagada. Comprobar recortes y siluetas, p95 y compilaciones.
+
+### recortes (desde b270 con 5201c364e y d858eee88)
+
+En la ruta de ocho armados, A apaga máscara alfa y TEXKILL vectorial, B activa ambos. Fija NV_D3D9_MUL=rapida y NVSW_CANALES_VISTA=1 en las dos condiciones. Calentar ambas antes de ABBA. Comparar p95, FPS, dibujos y compilaciones. Revisar pelo, rejas, follaje y destellos. Para atribuir un cambio, repetir con mascara y texkill por separado y comprobar que el entorno base use también multiplicación rápida.

@@ -124,6 +124,21 @@ class TestRuta(unittest.TestCase):
         self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
         self.assertEqual(a.read("entorno.txt"), BASE)
 
+    def test_recortes_conjuntos(self):
+        self.assertEqual(m.ruta_para("recortes"), m.ruta_para("mascara"))
+        base = BASE + b"NV_D3D9_MUL=d3d9\nNVSW_ALFA_MASCARA=1\nNVSW_TEXKILL_VECTOR=0\n"
+        for valor in (0, 1):
+            env, cambios = m.perfil(base, "recortes", valor, "salida")
+            for modo in ("mascara", "texkill"):
+                clave = m.OPCIONES[modo]
+                self.assertEqual(cambios[clave], str(valor))
+                self.assertEqual(env.count((clave + "=").encode()), 1)
+            self.assertEqual(cambios["NV_D3D9_MUL"], "rapida")
+            self.assertEqual(cambios["NVSW_CANALES_VISTA"], "1")
+            self.assertEqual(cambios["NVSW_ALFA_GPU"], "0")
+            self.assertEqual(cambios["NVSW_OPACOS"], "0")
+            self.assertNotIn(b"recortes=", env)
+
     def test_texkill_aislado(self):
         self.assertEqual(m.ruta_para("texkill"), m.ruta_para("mascara"))
         for modo, otro in [("texkill", "mascara"), ("mascara", "texkill")]:

@@ -21,12 +21,14 @@ OPCIONES = {
     "texkill": "NVSW_TEXKILL_VECTOR",
     "mips": "NVSW_MIPS_COMPACTOS", "mascara": "NVSW_ALFA_MASCARA",
 }
+ARMADOS = ("mascara", "texkill", "recortes")
+ETIQUETAS = {**OPCIONES, "recortes": OPCIONES["mascara"] + "+" + OPCIONES["texkill"]}
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
 
 
 def ruta_para(opcion):
     ruta = RUTA.read_bytes()
-    if opcion not in ("mascara", "texkill"):
+    if opcion not in ARMADOS:
         return ruta
     inicio = ruta.index(b"orden player.placeatme ")
     fin = ruta.index(b"mundo 6", inicio)
@@ -40,9 +42,13 @@ def perfil(base, opcion, valor, carpeta):
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
                    NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
-    if opcion in ("mascara", "texkill"):
+    if opcion in ARMADOS:
         cambios["NVSW_OPACOS"] = "0"
-    cambios[OPCIONES[opcion]] = str(valor)
+    if opcion == "recortes":
+        cambios["NV_D3D9_MUL"] = "rapida"
+        cambios[OPCIONES["mascara"]] = cambios[OPCIONES["texkill"]] = str(valor)
+    else:
+        cambios[OPCIONES[opcion]] = str(valor)
     # Nunca agregar la misma clave dos veces. Conservar lo ajeno como está.
     lineas = [s for s in base.decode().splitlines() if s.partition("=")[0].strip() not in cambios]
     lineas.extend(f"{k}={v}" for k, v in cambios.items())
@@ -223,14 +229,14 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="b269 o posterior, ya instalada en B")
-    parser.add_argument("opcion", choices=OPCIONES)
+    parser.add_argument("opcion", choices=ETIQUETAS)
     parser.add_argument("--base", type=Path, required=True, help="entorno original esperado")
     parser.add_argument("--consola-libre", action="store_true", required=True)
     parser.add_argument("--solo-control", action="store_true", help="sólo una pasada A")
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "mascara", "texkill") else 269), "opción no disponible")
+    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", *ARMADOS) else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")
     host = os.environ["SWITCH_HOST"]
@@ -260,7 +266,7 @@ def main():
             p = tanda / etiqueta
             p.mkdir()
             os.chdir(p)
-            print(etiqueta, OPCIONES[args.opcion], valor, flush=True)
+            print(etiqueta, ETIQUETAS[args.opcion], valor, flush=True)
             try:
                 filas = pasada(a, args.version, sha, base, args.opcion, valor, tanda.name + "-" + etiqueta)
             except BaseException as error:
@@ -275,7 +281,7 @@ def main():
             for r in salida.values():
                 r["variacion_fps_pct"] = (r["B"]["fps"] / r["A"]["fps"] - 1) * 100
             informe = {"tramos": salida, "compilaciones_ultimo_informe": compilaciones,
-                       "variable": OPCIONES[args.opcion], "A": a0, "B": 1-a0}
+                       "variable": ETIQUETAS[args.opcion], "A": a0, "B": 1-a0}
             if any(n != 0 for n in compilaciones.values()):
                 informe["aviso"] = "Compilaciones o recuento desconocido. No atribuir el cambio sólo a la opción."
                 print(informe["aviso"])

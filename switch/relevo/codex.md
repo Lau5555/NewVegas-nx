@@ -1066,3 +1066,13 @@ Registro [alfa] por intervalo con faltantes, fallidos, ms, pico previo a inserta
 PC con límite 3000M, d3d9-wgpu --lib sin engine-typed. Antes 199 pruebas, después 201 con variable ausente y 201 con valor 1. Pruebas nuevas de coincidencia, umbral, comparación y reinicio del intervalo. Sin compilación Horizon ni medición de FPS.
 
 En una futura build autorizada, repetir el mismo recorrido con caché caliente y canales fijos. Activar el contador en ambas condiciones, alternar sólo NVSW_ALFA_GPU 0/1/1/0. Desactivar la precarga experimental. Separar tirones tras cada tramo y revisar cuánto de ms se concentra en ms_base. Si hay vaciados, revisar primero la presión de caché antes de agregar más variantes. Sin cambios en la b269 instalada.
+
+### b270 · Preparación inicial de shaders · 8b294e59b
+
+**Medido en b269.** Los dos bloques de menu-log.txt en codex-b269-28-install dieron 6740 y 6465 ms para 3293 pipelines anticipados, cero compilaciones UAM hasta el informe de 3300. En ruta/log.txt, con C0 y canales, 3293 pipelines en 20057 ms (1021 ms de módulos). Los 37 registros lentos [pipe199] anteriores al primer made ahead suman 12267,3 ms en UAM y 1167,1 ms de lectura. Al informe de 3300 hubo 31 compilaciones. Tiempos acumulados, pueden coincidir entre hilos y algunos son previos al cronómetro. No representan el tiempo total hasta el menú. Diferentes opciones y caché, sin prueba aislada de C0. Repetir con las mismas opciones sin borrar nada antes de atribuirle una penalización permanente.
+
+**Código.** NVSW_SHADER_PREVIA=0 estaba en las sesiones. En pipelines.rs::etapa esto obliga a volver a producir GLSL incluso para buscar un DKSH ya disponible en shaders.rs::HECHOS. NVSW_ETAPAS_RAM=1, experimental y apagado, habilita la reutilización previa a naga sólo en memoria. Omite los registros pre- en SD aunque la previa normal esté habilitada. Mantiene la caché uam- habitual. En shader_cache.rs::resolver_etapa conserva las primeras 1024 claves válidas, comparte el DKSH por Arc y copia la tabla de texturas. El límite es por entradas, no bytes. No evita la primera compilación de shaders nuevos ni modifica el render.
+
+**PC.** wgpu-dk --lib, 21 pruebas antes y 23 después con valores predeterminados y con previa 0 y RAM 0/1. Dos pruebas nuevas cubren reuso, ranuras, errores y límite. Avisos de código sin usar en PC. No se compiló Horizon ni se midió ahorro.
+
+**Próximo control.** En b269 repetir primero la ruta C0 y canales con caché caliente. En una futura build autorizada fijar previa 0, dejar apagados alfa y precarga del paquete y alternar sólo NVSW_ETAPAS_RAM 0/1/1/0. Comparar made ahead, etapas sin naga, compilaciones UAM, memoria mínima, imagen y tirones. Separar las pasadas que compilen programas. Sin CI ni consola en esta revisión.

@@ -10,6 +10,7 @@
 //! A draw goes through the executor's packet ([`packet`]): the Direct3D 9 side builds it from the
 //! state ([`Device::draw_packet`]) and the executor draws it ([`Device::execute_draw`]).
 
+mod constantes;
 mod fondo;
 mod native;
 mod native_scene;
@@ -1561,6 +1562,7 @@ pub struct Device {
     blocks: [u32; 4],
     /// The float constants each stage's last written block carries.
     block_fregs: [u32; 2],
+    constantes: Option<constantes::Cuenta>,
     /// A pair's sampler layouts by its samplers' key ([`Device::sampler_layout`]): the pixel
     /// shader's group and the vertex shader's, and the pipeline layout of the two.
     #[allow(clippy::type_complexity)]
@@ -2530,6 +2532,7 @@ impl Device {
             stage_buffer,
             blocks: [0; 4],
             block_fregs: [0; 2],
+            constantes: constantes::Cuenta::nueva(),
             sampler_layouts: Map::default(),
             pipelines: Map::default(),
             last_pipeline: None,
@@ -5970,7 +5973,15 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 Some(f) => &f[..16 * fregs[0] as usize],
                 None => &self.regs.vsf[..16 * fregs[0] as usize],
             };
-            self.blocks[2] = write_block(&mut self.ring, &[], f);
+            self.blocks[2] = constantes::escribir(
+                self.constantes.as_mut(),
+                0,
+                &mut self.ring,
+                fresh,
+                self.blocks[2],
+                self.block_fregs[0],
+                f,
+            );
             self.block_centre = centre;
             self.block_fregs[0] = fregs[0];
         }
@@ -6006,7 +6017,15 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 Some(f) => &f[..16 * fregs[1] as usize],
                 None => &self.regs.psf[..16 * fregs[1] as usize],
             };
-            self.blocks[3] = write_block(&mut self.ring, &[], f);
+            self.blocks[3] = constantes::escribir(
+                self.constantes.as_mut(),
+                1,
+                &mut self.ring,
+                fresh,
+                self.blocks[3],
+                self.block_fregs[1],
+                f,
+            );
             self.block_fregs[1] = fregs[1];
         }
         if vs_due {
@@ -12907,6 +12926,11 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             frame_texture = Some(t);
         }
         self.flush();
+        if let Some(cuenta) = &mut self.constantes {
+            if self.presents % 60 == 0 {
+                cuenta.informar(self.presents);
+            }
+        }
         #[cfg(target_os = "horizon")]
         if self.presents % 60 == 0 && wgpu_deko3d::subidas::activo() {
             let cuadro = self.presents;

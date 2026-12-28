@@ -1034,3 +1034,25 @@ Tres consultas de foco sin conexión. No se enviaron botones ni se cambió la in
 4. Estudiar el pico de memoria al cambiar texturas en vivo y cómo conservar la versión anterior si falla una reserva.
 
 Reservar para hardware la comparación de FPS y tirones, el foco real de HOME y la vibración. No atribuir mejoras a las opciones de b270 hasta medirlas por separado.
+
+### 28/12 · Revisión de Phase, ReNUT y pipelines tras b269
+
+GitHub sin PR abiertos en ambos proyectos al consultar. [Phase #123](https://github.com/phase-1ne/nv-rs/pull/123) termina en 917bb3f5e (25/12, enlace al mapa 3D). [ReNUT #5](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base/pull/5) termina en 5c5e409a9 (20/12, sesiones de clkrst y ts). Ya conocidos. [ReNUT #4](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base/pull/4) cerrado sin integrar. No trasladar resultados de Space Marine a Fallout.
+
+**Medido.** Suma de los informes periódicos “made since the last report” de cada log.txt, sólo trabajo al dibujar. No incluyen necesariamente el final de sesión. Preparación del primer Present por separado. Series codex-b268-alfa-271805 y codex-b269-28-install/ruta.
+
+| Sesión | Pipelines previos | Tiempo previo | Informes | Pipelines al dibujar | Módulos al dibujar | Tiempo acumulado al crearlos |
+|---|---:|---:|---:|---:|---:|---:|
+| b268 A1r | 3293 | 6796 ms | 9 | 0 | 0 | 0 ms |
+| b268 B1 | 3810 | 7278 ms | 9 | 178 | 0 | 512 ms |
+| b268 B2 | 3833 | 7376 ms | 11 | 177 | 2 | 530 ms |
+| b268 A2 | 3293 | 6853 ms | 9 | 0 | 0 | 0 ms |
+| b269 C0 y canales | 3293 | 20057 ms | 14 | 0 | 0 | 0 ms |
+
+A y B usan canales. Sólo B usa alfa GPU. El archivo tirones.txt acumula sesiones. El cuadro de 1235,3 ms también presente en la copia de b269 corresponde a B2 tras el tramo de combate. No sumarlo a b269 ni a los 530 ms de informes parciales.
+
+b269 con dos opciones experimentales, sin comparación aislada. Paquete de 641 programas, 4681 KiB, abierto en 341 ms. Al envío 600 ya había compilado 31 programas (12,3 s acumulados). Al 10800 seguían siendo 31, con 286 de caché. No sumar los tiempos de compilación al total de preparación porque pueden solaparse. El aviso UAM de extensión GL_ARB_shader_texture_image_samples no soportada merece identificación aparte. Cero pipelines atados sin objeto al último informe. En ruta.csv, pelea de 633 cuadros a 17,57 FPS, p95 75,81 ms y peor 148,88 ms. La creación al dibujar no explica esa caída sostenida.
+
+**Código.** En crates/d3d9-wgpu/src/device.rs:6559–6579 el dibujo incorpora key.alpha. La preparación en 7295–7297 reconstruye opaque pero deja alpha en None deliberadamente. En 14116–14147 la comparación y el umbral forman parte de la clave. En crates/wgpu-dk/native/bridge.c:1286 y 2076–2077 la referencia se guarda en el pipeline y se envía con dkCmdBufSetAlphaRef. La precarga local de b270 aprovecha el recorrido inicial del paquete, sin evitar compilaciones nuevas ni reconstruir claves ausentes.
+
+**Hipótesis y próxima prueba.** Contar las claves faltantes que ya existen al quitar sólo alpha y agrupar por comparación y umbral. Si dominan, preparar sólo las variantes observadas en otra pasada, o evaluar referencia dinámica manteniendo la comparación y el orden exacto de comandos. Medir memoria, tiempo inicial, p95 y rejas, pelo y transparencias. No está demostrado que las 355 creaciones sean todas por alfa. Dejar alfa apagada. Para los FPS sostenidos priorizar aislar C0 frente a canales solos en una serie 0/1/1/0 con caché caliente y cámara fija. Sin consola, CI ni cambios de código en esta revisión.

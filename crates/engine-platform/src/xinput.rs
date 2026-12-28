@@ -316,8 +316,10 @@ impl PadSource for MandoConsola {
     }
 
     fn set_state(&mut self, user: u32, _vibration: &[u8; 4]) -> u32 {
-        // La vibración del mando de la consola no se mueve: el juego cree que el mando la aceptó.
+        // Sólo la ruta Horizon opcional recibe las intensidades del jugador 1.
         if user == 0 {
+            #[cfg(target_os = "horizon")]
+            crate::vibracion_nx::publicar(*_vibration);
             ERROR_SUCCESS
         } else {
             ERROR_DEVICE_NOT_CONNECTED

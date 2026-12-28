@@ -142,6 +142,8 @@ pub mod window;
 pub mod winsock;
 #[cfg(any(test, target_os = "horizon"))]
 mod mando_nx;
+#[cfg(target_os = "horizon")]
+mod vibracion_nx;
 pub mod xinput;
 pub mod zone;
 

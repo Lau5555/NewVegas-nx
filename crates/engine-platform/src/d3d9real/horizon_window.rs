@@ -800,6 +800,7 @@ fn start_pad() {
 /// principal ([`start_pad`]); acá sólo se lee.
 fn pad_loop(mut pad: PadState) {
     let mut feed = PadFeed::new();
+    let vibracion = crate::vibracion_nx::iniciar();
     let mut recorrido = Recorrido::desde_entorno();
     let mut last = std::time::Instant::now();
     loop {
@@ -826,8 +827,14 @@ fn pad_loop(mut pad: PadState) {
             sticks = [[ix, iy], [dx, dy]];
             botones = b;
         }
+        let foco = !(vibracion || feed.perfil.retorno) || unsafe { appletGetFocusState() } == 1;
+        if vibracion {
+            let externo = foco && pad.active_id_mask & 1 != 0 && !pad.active_handheld
+                && !d3d9_wgpu::frame_rate::panel::open() && ms <= 1000.0;
+            crate::vibracion_nx::mando(if externo { pad.style_set } else { 0 });
+        }
         if feed.perfil.retorno {
-            let origen = if unsafe { appletGetFocusState() } == 1 {
+            let origen = if foco {
                 u32::from(pad.active_id_mask) | (u32::from(pad.active_handheld) << 8)
             } else { 0 };
             let (limpiar, filtrados) = feed.perfil.filtrar(origen, ms > 1000.0, botones);

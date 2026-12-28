@@ -18,9 +18,19 @@ OPCIONES = {
     "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
     "heap": "NVSW_HEAP_CADA", "ram": "NVSW_ETAPAS_RAM",
     "precarga": "NVSW_PRECARGA_PAQUETE", "lote": "NVSW_LOTE_COMPARTIDO",
-    "mips": "NVSW_MIPS_COMPACTOS",
+    "mips": "NVSW_MIPS_COMPACTOS", "mascara": "NVSW_ALFA_MASCARA",
 }
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
+
+
+def ruta_para(opcion):
+    ruta = RUTA.read_bytes()
+    if opcion != "mascara":
+        return ruta
+    inicio = ruta.index(b"orden player.placeatme ")
+    fin = ruta.index(b"mundo 6", inicio)
+    return (ruta[:inicio] + b"orden player.placeatme 001689b2 4 1200 0\n"
+            b"orden player.placeatme 001689b2 4 1400 0\n" + ruta[fin:])
 
 
 def perfil(base, opcion, valor, carpeta):
@@ -29,6 +39,8 @@ def perfil(base, opcion, valor, carpeta):
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
                    NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
+    if opcion == "mascara":
+        cambios["NVSW_OPACOS"] = "0"
     cambios[OPCIONES[opcion]] = str(valor)
     # Nunca agregar la misma clave dos veces. Conservar lo ajeno como está.
     lineas = [s for s in base.decode().splitlines() if s.partition("=")[0].strip() not in cambios]
@@ -147,7 +159,7 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     exigir(antes["entorno.txt"] == base, "entorno no coincide con la referencia")
     exigir(re.findall(rb"(?im)^\s*bTaskletActorSceneGraphUpdates\s*=\s*(\d+)", antes["Fallout-switch.ini"]) == [b"0"],
            "revisar Animaciones en tareas, no se cambia el INI")
-    ruta = RUTA.read_bytes()
+    ruta = ruta_para(opcion)
     env, cambios = perfil(base, opcion, valor, "sdmc:/" + a.SD + carpeta)
     Path("ruta.txt").write_bytes(ruta)
     Path("medicion.txt").write_bytes(env)
@@ -217,7 +229,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips") else 269), "opción no disponible")
+    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "mascara") else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")
     host = os.environ["SWITCH_HOST"]
@@ -241,9 +253,9 @@ def main():
             ("WA", a0), ("WB", 1-a0), ("A1", a0), ("B1", 1-a0), ("B2", 1-a0), ("A2", a0)]
         resultados = []
         compilaciones = {}
-        ruta_original = RUTA.read_bytes()
+        ruta_original = ruta_para(args.opcion)
         for etiqueta, valor in orden:
-            exigir(RUTA.read_bytes() == ruta_original, "ruta modificada durante la tanda")
+            exigir(ruta_para(args.opcion) == ruta_original, "ruta modificada durante la tanda")
             p = tanda / etiqueta
             p.mkdir()
             os.chdir(p)

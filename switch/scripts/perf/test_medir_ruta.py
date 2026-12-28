@@ -124,6 +124,17 @@ class TestRuta(unittest.TestCase):
         self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
         self.assertEqual(a.read("entorno.txt"), BASE)
 
+    def test_mascara_armados(self):
+        ruta = m.ruta_para("mascara")
+        self.assertEqual(ruta.count(b"placeatme"), 2)
+        self.assertEqual(ruta.count(b"placeatme 001689b2 4 "), 2)
+        self.assertEqual(m.ruta_para("mips"), m.RUTA.read_bytes())
+        for valor in (0, 1):
+            _, cambios = m.perfil(BASE, "mascara", valor, "salida")
+            self.assertEqual(cambios["NVSW_ALFA_MASCARA"], str(valor))
+            self.assertEqual(cambios["NVSW_ALFA_GPU"], "0")
+            self.assertEqual(cambios["NVSW_OPACOS"], "0")
+
     def test_mips_sin_marca_no_se_admiten(self):
         with self.assertRaisesRegex(ValueError, "uso de mips"):
             self.pasada("mips")

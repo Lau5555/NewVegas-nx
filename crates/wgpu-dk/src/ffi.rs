@@ -148,6 +148,8 @@ unsafe extern "C" {
     pub fn dkp_descriptors(out: *mut u32);
 
     pub fn dkp_buffer(ctx: *mut c_void, size: u64, mappable: bool) -> *mut c_void;
+    pub fn dkp_upload_buffer(ctx: *mut c_void, size: u64, source: *mut u32) -> *mut c_void;
+    pub fn dkp_upload_free(buffer: *mut c_void, size: *mut u64) -> bool;
     pub fn dkp_buffer_free(buffer: *mut c_void);
     pub fn dkp_buffer_data(buffer: *mut c_void) -> *mut c_void;
     pub fn dkp_buffer_address(buffer: *mut c_void) -> u64;

@@ -25,6 +25,7 @@ pub(crate) enum Basura {
     Textura(Nat),
     Vista(Nat),
     Buffer(Nat),
+    Subida(Nat),
     Comandos(Nat),
     Muestreador(i32),
     Pipeline(Nat),
@@ -87,6 +88,11 @@ fn liberar(ctx: Nat, b: Basura) {
             Basura::Textura(t) => ffi::dkp_texture_free(ptr(t)),
             Basura::Vista(v) => ffi::dkp_view_free(ptr(v)),
             Basura::Buffer(x) => ffi::dkp_buffer_free(ptr(x)),
+            Basura::Subida(x) => {
+                let mut bytes = 0;
+                let destruido = ffi::dkp_upload_free(ptr(x), &mut bytes);
+                crate::subidas::liberar(bytes, destruido);
+            }
             Basura::Comandos(c) => ffi::dkp_cmd_free(ptr(c)),
             Basura::Muestreador(s) => ffi::dkp_sampler_free(ptr(ctx), s),
             Basura::Pipeline(p) => ffi::dkp_pipeline_free(ptr(p)),

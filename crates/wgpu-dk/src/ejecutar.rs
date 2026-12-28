@@ -151,6 +151,9 @@ fn grabar(
     {
         let cmd = unsafe { crate::ffi::dkp_cmd(nativo::ptr(ctx)) } as Nat;
         if cmd == 0 {
+            if crate::subidas::activo() {
+                crate::marca(&format!("[subidas] fallo de lista operaciones={}", escrituras.len()));
+            }
             crate::marca("[wgpu-dk] dkp_cmd: sin memoria para una lista de comandos");
             return None;
         }

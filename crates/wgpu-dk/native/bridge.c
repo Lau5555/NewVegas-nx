@@ -618,9 +618,9 @@ static DkMemBlock make_memory(DkDevice device, uint64_t size, uint32_t flags) {
 
 // A block the GPU and CPU are done with: parked for the next allocation of its size and kind (up to
 // the pool's limits), or given back at once.
-static void destroy_memory(DkMemBlock block, uint32_t flags) {
+static bool destroy_memory(DkMemBlock block, uint32_t flags) {
     if (!block)
-        return;
+        return false;
     const uint32_t size = dkMemBlockGetSize(block);
     mutexLock(&pool_lock);
     if (!pool_closed && pool_count < block_pool_limit && pool_bytes + size <= block_pool_bytes) {
@@ -630,7 +630,7 @@ static void destroy_memory(DkMemBlock block, uint32_t flags) {
         ++pool_count;
         pool_bytes += size;
         mutexUnlock(&pool_lock);
-        return;
+        return false;
     }
     mutexUnlock(&pool_lock);
     uint64_t started = armGetSystemTick();
@@ -638,6 +638,7 @@ static void destroy_memory(DkMemBlock block, uint32_t flags) {
     stat_end(stat_block_destroy, started);
     __atomic_fetch_sub(&live_blocks, 1, __ATOMIC_RELAXED);
     __atomic_fetch_sub(&live_bytes, size, __ATOMIC_RELAXED);
+    return true; // destroyed immediately, not parked
 }
 
 // The parked blocks given back, the pool left open: an allocation the console refused is tried
@@ -872,7 +873,7 @@ static Slot *take_slot(Context *ctx, int pool, int class) {
     return &slots[0];
 }
 
-void *dkp_buffer(void *ptr, uint64_t size, bool mappable) {
+static void *buffer_from(void *ptr, uint64_t size, bool mappable, bool *reused) {
     Context *ctx = ptr;
     if (!ctx)
         return NULL;
@@ -890,7 +891,7 @@ void *dkp_buffer(void *ptr, uint64_t size, bool mappable) {
             buffer->offset = buffer->slot->offset;
         }
     } else {
-        buffer->memory = make_memory(ctx->device, size, mappable ? mappable_flags : gpu_flags);
+        buffer->memory = make_memory_from(ctx->device, size, mappable ? mappable_flags : gpu_flags, reused);
     }
     if (!buffer->memory) {
         free(buffer);
@@ -899,11 +900,24 @@ void *dkp_buffer(void *ptr, uint64_t size, bool mappable) {
     return buffer;
 }
 
+void *dkp_buffer(void *ptr, uint64_t size, bool mappable) {
+    return buffer_from(ptr, size, mappable, NULL);
+}
+
+// Diagnostic only. Report the allocator's decision, not a guess from the size.
+void *dkp_upload_buffer(void *ptr, uint64_t size, uint32_t *source) {
+    bool reused = false;
+    Buffer *b = buffer_from(ptr, size, true, &reused);
+    *source = !b ? 0 : b->slot ? 1 : reused ? 2 : 3;
+    return b;
+}
+
 // wgpu-core frees a buffer only once no submitted work uses it, so its slot is reusable at once.
-void dkp_buffer_free(void *ptr) {
+static bool release_buffer(void *ptr) {
     Buffer *buffer = ptr;
     if (!buffer)
-        return;
+        return false;
+    bool destroyed = false;
     if (buffer->slot) {
         Context *ctx = buffer->ctx;
         mutexLock(&ctx->alloc_lock);
@@ -911,9 +925,20 @@ void dkp_buffer_free(void *ptr) {
         ctx->free_slots[buffer->pool][buffer->size_class] = buffer->slot;
         mutexUnlock(&ctx->alloc_lock);
     } else {
-        destroy_memory(buffer->memory, buffer->pool ? mappable_flags : gpu_flags);
+        destroyed = destroy_memory(buffer->memory, buffer->pool ? mappable_flags : gpu_flags);
     }
     free(buffer);
+    return destroyed;
+}
+
+void dkp_buffer_free(void *ptr) {
+    release_buffer(ptr);
+}
+
+bool dkp_upload_free(void *ptr, uint64_t *size) {
+    Buffer *b = ptr;
+    *size = b->size;
+    return release_buffer(ptr);
 }
 
 void *dkp_buffer_data(void *ptr) {

@@ -12907,6 +12907,11 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             frame_texture = Some(t);
         }
         self.flush();
+        #[cfg(target_os = "horizon")]
+        if self.presents % 60 == 0 && wgpu_deko3d::subidas::activo() {
+            let cuadro = self.presents;
+            self.on_queue(move |_| wgpu_deko3d::subidas::informar(cuadro));
+        }
         // El rastro HDR (`NVSW_RASTRO_HDR`): fin del cuadro, en el hilo que envía y tras sus listas.
         #[cfg(target_os = "horizon")]
         if wgpu_deko3d::rastro_hdr::activo() {

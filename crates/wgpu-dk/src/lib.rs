@@ -34,6 +34,7 @@ mod paquete;
 mod pipelines;
 mod previa;
 pub mod rastro_hdr;
+pub mod subidas;
 mod riesgos;
 #[cfg(target_os = "horizon")]
 mod tiempos;

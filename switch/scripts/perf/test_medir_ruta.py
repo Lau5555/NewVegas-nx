@@ -215,6 +215,7 @@ class TestRuta(unittest.TestCase):
             for env, c in perfiles:
                 self.assertEqual(c["NV_SAVE_OUT"], "aislada")
                 self.assertEqual(c["NVSW_PERSONAJES"], "0")
+                self.assertEqual(c["NVSW_SUBIDAS_CUENTA"], "0")
                 self.assertEqual(env.count(b"NV_SAVE_OUT="), 1)
                 self.assertNotIn(b"original", env)
 

@@ -60,3 +60,15 @@ Para comparar tiros, cuerpo a cuerpo y criaturas, usar sólo ventanas completas 
 Sumar cada columna y dividir por cuadros para comparar carga media. Para la proporción de aciertos usar aciertos / (aciertos + calculos) si hay llamadas. No sumar serial_rep ni recalculos al total. Una repetición puede corresponder a otro shader o a una transformación distinta. Las tareas que crucen el corte se cuentan al registrar el evento.
 
 En esta carpeta, ejecutar `python3 -B personajes.py log.txt 2401 2760` sólo si esos son los cuadros del tramo. Los límites son inclusivos. Usar el registro de una sesión. El resumen devuelve los límites efectivos y rechaza discontinuidades entre ventanas. Una proporción de aciertos nula en JSON indica que no hubo llamadas.
+
+### Intermedios de escritura (NVSW_SUBIDAS_CUENTA=1)
+
+Diagnóstico aparte, apagado durante ABBA. En exterior, casino, pelea y cambios de celda, recoger líneas [subidas] de log.txt. El corte se encola cada 60 presentaciones. El primer intervalo puede incluir cargas. Las liberaciones pueden corresponder a pedidos de intervalos anteriores.
+
+- hist incluye pedidos no vacíos, incluso fallidos, en seis rangos con límites superiores inclusivos 1, 2, 4, 8 y 32 MiB y un último rango mayor de 32. bytes y mayor incluyen relleno de las copias.
+- La suma del histograma debe coincidir con fallos + ranuras + pozo + nuevos. ranuras puede incluir el alta de una placa de ranuras. pozo y nuevos sólo cuentan bloques dedicados reutilizados y creados.
+- vivos y pendientes son intermedios y bytes solicitados aún sin liberar al corte. pico y pico_bytes son sus máximos durante el intervalo. No incluyen el redondeo de la reserva nativa ni el depósito de bloques libres.
+- liberados incluye los devueltos al depósito y las ranuras. destruidos sólo cuenta destrucciones inmediatas de intermedios dedicados. No cuenta purgas posteriores.
+- Si aparece fallo de lista, sin intermedio o dkp_submit falló, conservar el registro y revisar la imagen. No dar por válida la medición de FPS.
+
+Comparar nuevos y destruidos por presentación tras calentar. Si son raros, descartar la reserva fija para este escenario. Si se repiten, estimar capacidad con los picos y revisar margen y fragmentación antes de implementar trozos.

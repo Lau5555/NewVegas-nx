@@ -185,7 +185,17 @@ pub(crate) fn grabar(cmd: crate::nativo::Nat, esc: &[Escritura], cuenta: &mut cr
     if total == 0 {
         return None;
     }
-    let Some((inter, gpu, cpu)) = nativo::buffer(total as u64, true) else {
+    let medir = crate::subidas::activo();
+    let reserva = if medir {
+        crate::subidas::reservar(total as u64)
+    } else {
+        nativo::buffer(total as u64, true)
+    };
+    let Some((inter, gpu, cpu)) = reserva else {
+        if medir {
+            let perdidas = esc.iter().filter(|e| e.bytes() != 0).count();
+            crate::marca(&format!("[subidas] sin intermedio copias={perdidas} bytes={total}"));
+        }
         crate::objetos::sin_soporte_pub("intermedio de las escrituras de la cola (sin memoria)");
         return None;
     };
@@ -220,5 +230,5 @@ pub(crate) fn grabar(cmd: crate::nativo::Nat, esc: &[Escritura], cuenta: &mut cr
         cuenta.bytes += n as u64;
         off += alinear(n, ALINEACION);
     }
-    Some(Basura::Buffer(inter))
+    Some(if medir { Basura::Subida(inter) } else { Basura::Buffer(inter) })
 }

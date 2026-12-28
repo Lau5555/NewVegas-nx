@@ -80,3 +80,7 @@ NVSW_RIESGOS_LOCAL=1 reutiliza tablas de dependencias vacías por hilo y listas 
 ### lectura (desde b271)
 
 NVSW_GRUPO_LECTURA=1 clasifica la disposición al crearla. Cuando todas las entradas son de lectura, evita buscar su tipo en cada uso. Mantiene el control individual para cualquier grupo mixto. El perfil exige la marca de uso en B y mantiene riesgos apagado. Comparar el tiempo de cola en casino y exterior y verificar barreras con la misma secuencia de comandos.
+
+### directo (desde b271)
+
+NVSW_BINDING_DIRECTO=1 usa índices para series consecutivas en la preparación de dibujos. Deja riesgos y lectura apagados. La marca del registro sólo confirma la preparación de una serie. Para evaluar el efecto, comparar tiempo de cola y p95 con igual cantidad de dibujos en exterior y casino. Revisar también materiales, texturas y animación con iluminación cambiante.

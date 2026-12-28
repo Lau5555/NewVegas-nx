@@ -14,6 +14,7 @@ from validar_ruta import abba, exigir, resumen, validar
 RUTA = Path(__file__).with_name("ruta-abba.txt")
 SAVES = "own/game/Documents/My Games/FalloutNV/Saves/"
 OPCIONES = {
+    "directo": "NVSW_BINDING_DIRECTO",
     "riesgos": "NVSW_RIESGOS_LOCAL", "lectura": "NVSW_GRUPO_LECTURA",
     "canales": "NVSW_CANALES_VISTA", "alfa": "NVSW_ALFA_GPU",
     "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
@@ -217,6 +218,9 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     if opcion == "lote":
         usado = b"[lote] escrituras compartidas " in actual
         exigir(usado == bool(valor), "uso de lote compartido no coincide con el modo")
+    if opcion == "directo":
+        exigir((b"[binding] serie consecutiva preparada" in actual) == bool(valor),
+               "preparación de binding directo no coincide con el modo")
     if opcion == "lectura":
         exigir((b"[riesgos] grupo de lectura" in actual) == bool(valor),
                "grupo de lectura no coincide con el modo")
@@ -246,7 +250,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(args.opcion not in ("riesgos", "lectura") or numero >= 271, "opción requiere b271")
+    exigir(args.opcion not in ("riesgos", "lectura", "directo") or numero >= 271, "opción requiere b271")
     exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "offsets", *ARMADOS) else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")

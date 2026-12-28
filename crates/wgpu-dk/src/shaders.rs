@@ -247,6 +247,55 @@ fn bits_muestras(mut entradas: impl Iterator<Item = (u32, bool)>) -> u32 {
     }).unwrap_or(0)
 }
 
+/// Base de una serie consecutiva, calculada después de ordenar el vector inmutable.
+/// MAX también usa el camino original para una entrada única con ese binding.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Indice(u32);
+
+impl Default for Indice {
+    fn default() -> Self {
+        Self(u32::MAX)
+    }
+}
+
+impl Indice {
+    pub fn nuevo(bindings: impl Iterator<Item = u32>) -> Self {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| std::env::var("NVSW_BINDING_DIRECTO").is_ok_and(|v| v.trim() == "1")) {
+            let indice = Self::serie(bindings);
+            if indice.0 != u32::MAX {
+                static MARCA: std::sync::Once = std::sync::Once::new();
+                MARCA.call_once(|| crate::marca("[binding] serie consecutiva preparada"));
+            }
+            indice
+        } else {
+            Self::default()
+        }
+    }
+
+    fn serie(mut bindings: impl Iterator<Item = u32>) -> Self {
+        let Some(base) = bindings.next() else { return Self::default() };
+        let mut anterior = base;
+        for b in bindings {
+            if anterior.checked_add(1) != Some(b) {
+                return Self::default();
+            }
+            anterior = b;
+        }
+        Self(base)
+    }
+
+    #[inline]
+    pub fn buscar<T>(self, entradas: &[T], binding: u32, clave: impl Fn(&T) -> u32) -> Option<&T> {
+        if self.0 == u32::MAX {
+            return entradas.binary_search_by_key(&binding, clave).ok().map(|i| &entradas[i]);
+        }
+        let entrada = entradas.get(binding.checked_sub(self.0)? as usize)?;
+        debug_assert_eq!(clave(entrada), binding);
+        Some(entrada)
+    }
+}
+
 /// Las ranuras de una disposición de pipeline.
 #[derive(Debug, Default)]
 pub(crate) struct Ranuras {
@@ -254,6 +303,7 @@ pub(crate) struct Ranuras {
     pub grupos: Vec<Vec<Ranura>>,
     /// Bits de bindings de los ocho grupos que Estado puede preparar.
     pub muestras: [u32; 8],
+    pub indices: [Indice; 8],
     pub mapas: [glsl::BindingMap; 3],
     /// Los inmediatos van a un uniform buffer: su ranura por etapa.
     pub inmediatos: [Option<u8>; 3],
@@ -302,6 +352,7 @@ pub(crate) fn ranuras(grupos: &[Option<Arc<DisposicionDk>>], inmediatos: u32) ->
             .collect();
         entradas.sort_by_key(|e| e.binding);
         if let Some(bits) = r.muestras.get_mut(g) {
+            r.indices[g] = Indice::nuevo(entradas.iter().map(|e| e.binding));
             *bits = mascara_muestras(entradas.iter().map(|e| {
                 (e.binding, matches!(e.clase, Clase::Textura | Clase::Muestreador))
             }));
@@ -504,5 +555,30 @@ fn grupos_de_muestras_equivalen_a_marcar_texturas_sucias() {
             }
             assert_eq!(bits(recursos) & bits(ranuras) != 0, sucias);
         }
+    }
+}
+
+#[test]
+fn indices_consecutivos_huecos_duplicados_y_extremos() {
+    fn comprobar(claves: &[u32], directa: bool) {
+        let entradas: Vec<_> = claves.iter().copied().enumerate().collect();
+        let indice = Indice::serie(claves.iter().copied());
+        assert_eq!(indice.0 != u32::MAX, directa);
+        for b in (0..72).chain([u32::MAX - 2, u32::MAX - 1, u32::MAX]) {
+            let original = entradas.binary_search_by_key(&b, |e| e.1).ok().map(|k| &entradas[k]);
+            assert_eq!(indice.buscar(&entradas, b, |e| e.1), original);
+            assert_eq!(Indice::default().buscar(&entradas, b, |e| e.1), original);
+        }
+    }
+    comprobar(&[], false);
+    comprobar(&[0, 1, 2, 3], true);
+    comprobar(&[32, 33, 34, 35], true);
+    comprobar(&[0, 1, 4, 5], false);
+    comprobar(&[0, 1, 1, 2], false);
+    comprobar(&[u32::MAX], false);
+    comprobar(&[u32::MAX - 1, u32::MAX], true);
+    for mascara in 0u32..4096 {
+        let claves: Vec<u32> = (0..12).filter(|b| mascara & (1 << b) != 0).collect();
+        comprobar(&claves, !claves.is_empty() && claves.windows(2).all(|w| w[0] + 1 == w[1]));
     }
 }

@@ -317,7 +317,8 @@ impl DeviceInterface for Dispositivo {
         let muestras = crate::shaders::mascara_muestras(entradas.iter().map(|(b, recurso)| {
             (*b, matches!(recurso, Ligado::Vista(_) | Ligado::Sampler(_)))
         }));
-        DispatchBindGroup::custom(GrupoLigado(Arc::new(BindGroupDk { disposicion, entradas, dinamicos, muestras })))
+        let indice = crate::shaders::Indice::nuevo(entradas.iter().map(|(b, _)| *b));
+        DispatchBindGroup::custom(GrupoLigado(Arc::new(BindGroupDk { disposicion, entradas, dinamicos, muestras, indice })))
     }
 
     fn create_pipeline_layout(&self, desc: &wgpu::PipelineLayoutDescriptor<'_>) -> DispatchPipelineLayout {
@@ -1192,6 +1193,7 @@ pub(crate) enum Ligado {
 
 #[derive(Debug)]
 pub(crate) struct BindGroupDk {
+    pub indice: crate::shaders::Indice,
     pub muestras: u32,
     pub disposicion: Arc<DisposicionDk>,
     /// En orden de binding.

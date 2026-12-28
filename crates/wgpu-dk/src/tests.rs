@@ -481,6 +481,7 @@ fn el_rastro_hdr_anota_copias_pasadas_y_lecturas() {
     let copia = |o: &Arc<TextureDk>, d: &Arc<TextureDk>| Comando::CopiarTexturaATextura { origen: lado(o), destino: lado(d), tam: wgpu::Extent3d::default() };
     let pasada = |destino: &Arc<TextureDk>, lee: &Arc<TextureDk>| {
         let grupo = Arc::new(BindGroupDk {
+            indice: Default::default(),
             muestras: 0,
             disposicion: Arc::new(DisposicionDk { entradas: Vec::new(), solo_lectura: false }),
             entradas: vec![(0, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(lee, 0, 0))))],
@@ -646,6 +647,7 @@ fn grupos_de_lectura_conservan_los_accesos_y_las_escrituras_mixtas() {
             let entradas = vec![entrada(9, if mixta { almacen } else { textura }), entrada(1, textura)];
             assert_eq!(solo_lectura(&entradas), !mixta);
             let grupo = BindGroupDk {
+                indice: Default::default(),
                 muestras: 0,
                 disposicion: Arc::new(DisposicionDk {
                     solo_lectura: activa && solo_lectura(&entradas), entradas,

@@ -99,7 +99,7 @@ impl<'a> Estado<'a> {
     fn recurso(&self, b: naga::ResourceBinding) -> Option<&'a Ligado> {
         let (g, _) = self.grupos.get(b.group as usize)?.as_ref()?;
         // En orden de binding (create_bind_group).
-        g.entradas.binary_search_by_key(&b.binding, |(n, _)| *n).ok().map(|k| &g.entradas[k].1)
+        g.indice.buscar(&g.entradas, b.binding, |e| e.0).map(|e| &e.1)
     }
 
     /// Ata lo que un dibujo o un despacho lee y depende de más de una orden: los buffers e imágenes
@@ -126,10 +126,9 @@ impl<'a> Estado<'a> {
                 // dinámicos.
                 let mut dinamicos = desp.iter();
                 for (k_entrada, (binding, ligado)) in g.entradas.iter().enumerate() {
-                    let Ok(k) = ranuras.binary_search_by_key(binding, |r| r.binding) else {
+                    let Some(&r) = disp.ranuras.indices[i].buscar(ranuras, *binding, |r| r.binding) else {
                         continue;
                     };
-                    let r = ranuras[k];
                     match ligado {
                         Ligado::Buffer { buffer, desde, tam } => {
                             let dinamico = g.dinamicos[k_entrada];

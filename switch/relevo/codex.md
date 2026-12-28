@@ -1056,3 +1056,13 @@ b269 con dos opciones experimentales, sin comparación aislada. Paquete de 641 p
 **Código.** En crates/d3d9-wgpu/src/device.rs:6559–6579 el dibujo incorpora key.alpha. La preparación en 7295–7297 reconstruye opaque pero deja alpha en None deliberadamente. En 14116–14147 la comparación y el umbral forman parte de la clave. En crates/wgpu-dk/native/bridge.c:1286 y 2076–2077 la referencia se guarda en el pipeline y se envía con dkCmdBufSetAlphaRef. La precarga local de b270 aprovecha el recorrido inicial del paquete, sin evitar compilaciones nuevas ni reconstruir claves ausentes.
 
 **Hipótesis y próxima prueba.** Contar las claves faltantes que ya existen al quitar sólo alpha y agrupar por comparación y umbral. Si dominan, preparar sólo las variantes observadas en otra pasada, o evaluar referencia dinámica manteniendo la comparación y el orden exacto de comandos. Medir memoria, tiempo inicial, p95 y rejas, pelo y transparencias. No está demostrado que las 355 creaciones sean todas por alfa. Dejar alfa apagada. Para los FPS sostenidos priorizar aislar C0 frente a canales solos en una serie 0/1/1/0 con caché caliente y cámara fija. Sin consola, CI ni cambios de código en esta revisión.
+
+### b270 · Diagnóstico de variantes de alfa · ec1ba69f8
+
+Rama local/codex-b270. En crates/d3d9-wgpu/src/device.rs, NVSW_FALTANTES_ALFA=1 activa el contador al crear el dispositivo. Apagado por defecto. Sólo ante un fallo de búsqueda durante el dibujo síncrono comprueba una copia de la clave sin el campo alpha. Exige que la base tenga objeto. Nunca la usa para dibujar ni cambia la lista guardada.
+
+Registro [alfa] por intervalo con faltantes, fallidos, ms, pico previo a insertar, vaciados al alcanzar 4096, con_alfa, base_lista y ms_base. Los cinco grupos con más tiempo de base disponible muestran operación @ umbral en unidades de 1/4096 y casos y tiempos con base sobre total del grupo. La búsqueda ocurre antes de un posible vaciado. Una base disponible pudo crearse durante el juego. El tiempo incluye preparación de módulos y posibles vaciados, no equivale a ahorro.
+
+PC con límite 3000M, d3d9-wgpu --lib sin engine-typed. Antes 199 pruebas, después 201 con variable ausente y 201 con valor 1. Pruebas nuevas de coincidencia, umbral, comparación y reinicio del intervalo. Sin compilación Horizon ni medición de FPS.
+
+En una futura build autorizada, repetir el mismo recorrido con caché caliente y canales fijos. Activar el contador en ambas condiciones, alternar sólo NVSW_ALFA_GPU 0/1/1/0. Desactivar la precarga experimental. Separar tirones tras cada tramo y revisar cuánto de ms se concentra en ms_base. Si hay vaciados, revisar primero la presión de caché antes de agregar más variantes. Sin cambios en la b269 instalada.

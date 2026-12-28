@@ -1137,3 +1137,9 @@ Rama local/codex-b270. NVSW_MIPS_COMPACTOS=1, apagado de fábrica. Device::uploa
 **Modelo local.** Naga 30.0.1 y UAM sobre seis ejemplos con la sustitución aislada redujeron el código entre 424 y 432 bytes. STB1009 pasó de 696 a 272 bytes y maxGPR de 6 a 4. No mide tiempo GPU. La función siempre verdadera podría perder un atajo.
 
 **Pendiente.** Perfil mascara (500d98653), 15 pruebas simuladas OK. Ruta exterior con ocho armados, distinta del escenario histórico. Verificar uso efectivo del shader, calentamiento, p95, FPS y bordes transparentes en ABBA. Sin build ni consola.
+
+### 28/12 · local/codex-b270 · TEXKILL · d858eee88
+
+NVSW_TEXKILL_VECTOR=1 usa any con cuatro comparaciones estrictas sólo para máscara completa. Apagado o parcial conserva la expresión anterior. En modelo local de SLS2000 bajaron las ramas UIF de 68 a 65. UAM generó 64 bytes menos en SLS2000, SLS2017, SLS2033 y SKIN2000, sin bajar registros. Ejemplos con fixup, falta medir con canales en vista. No implica más FPS.
+
+203 pruebas de render y 16 de guion OK tras liberar caché temporal propia por cuota. El modelo cubre 2401 combinaciones con NaN, infinitos y ceros de ambos signos. Falta validar hardware, siluetas y tiempos en ABBA texkill sin máscara alfa. Sin CI ni consola.

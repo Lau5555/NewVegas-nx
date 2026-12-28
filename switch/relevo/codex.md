@@ -1101,3 +1101,9 @@ Sólo PC. Revisados ensayo.py de canales, alfa y grupos b268, ruta269.py, contin
 2. ruta269.py fija C0 y canales en 1 y alterna tiempos GPU o mezcla. También enciende contadores de física. Es diagnóstico. Para comparar C0 variar sólo C0 y fijar instrumentación, recorrido, cámara, calentamiento y condiciones de combate. No comparar directamente contra b268.
 3. Tomar límites de sesión para tirones, perf y stderr. Las colas de 850000 bytes pueden unir sesiones o perder el inicio. La presencia de ruta.csv tampoco asegura éxito porque una ruta cortada también lo escribe. Validar filas, duración, log y final antes de retirar archivos de prueba. Separar cierre fallido de restauración pendiente y comprobar HOME antes de restaurar.
 4. No usar medianas.py para estos resultados. Filtra tramos con peor cuadro de 1,5 s o más y promedia por mediana de ventanas. Mantener los tirones fuera del tramo identificados aparte, con su sesión.
+
+### Guiones corregidos para próximas tandas · 9f846b70d
+
+Rama local/codex-b270. Usar [medir_ruta.py y validar_ruta.py](../scripts/perf/MEDIR-RUTA.md) para las rutas desde b269. Reemplazan a los lanzadores por tanda de las carpetas históricas, que no se modificaron. El guion de C0 ahora cambia sólo C0 con canales fijos. SHA-256 de B descargado en cada pasada, salidas de guardado y tirones independientes, control de prefijo de los registros acumulativos, verificación de resumen y CSV antes de retirar rutas. Si el cierre falla, restaurar sólo con HOME libre y entorno conocido. Revisar archivos pendientes antes de continuar.
+
+PC sin red, 11 pruebas simuladas incluido ciclo WA/WB/A1/B1/B2/A2, 54 tramos históricos de 13 pasadas validados. Ninguna prueba del nuevo lanzador en Switch todavía. Primera prueba recomendada con permiso, b269 c0 --solo-control. Revisar la carpeta aislada, la identificación de HOME y la restauración. El modo de control no activa C0. Para ensayar C0 se usa la tanda completa.

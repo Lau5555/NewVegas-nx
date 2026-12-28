@@ -1,0 +1,28 @@
+# Medición de la tarjeta B desde b269
+
+Para las próximas rutas usar `medir_ruta.py` en lugar de volver a ejecutar los ensayos archivados de b268 y b269. Las mediciones históricas se conservan tal como se tomaron. No usar `medianas.py` para resumir estas rutas. El lanzador clásico `medir-swkit.sh` es para otras builds y puede instalar NRO.
+
+## Sin consola
+
+Desde switch/scripts/perf se pueden ejecutar las pruebas o validar una carpeta que tenga ruta.txt, ruta.csv y un log.txt de una sola sesión.
+
+```sh
+python3 -B -m unittest -q test_medir_ruta
+python3 -B validar_ruta.py "$CARPETA"
+```
+
+## Con la Switch libre y autorización para la tanda
+
+Usar el entorno local de nx-autodev 0.9.0, Python 3.11 o posterior, Pillow y las referencias visuales del kit. Definir SWITCH_HOST con la dirección confirmada, sin SWITCH_CONSOLE. ENTORNO_BASE debe apuntar a la copia local de entorno.txt que se verificó con el usuario. Se compara byte a byte. No reutilizar una copia vieja si cambiaron las opciones. Requiere HOME libre, la tarjeta B, batería de al menos 24 %, Animaciones en tareas apagada y la partida de prueba Save1_Exterior. No instala ni cambia de build. Verifica de nuevo B en cada arranque contra el NRO y SHA256SUMS locales.
+
+```sh
+python3 -Bu medir_ruta.py b269 c0 --base "$ENTORNO_BASE" --consola-libre --solo-control
+```
+
+Ese comando hace una sola pasada de control con canales activos y C0 apagado. Para una tanda completa autorizada, omitir --solo-control. Se hacen dos calentamientos WA y WB fuera de la comparación y luego A1, B1, B2, A2. La opción es canales, alfa, grupos o c0. Desde b270 también heap, ram o precarga. A vale 0 y B vale 1 salvo en heap, donde A mide cada 30 s y B desactiva el conteo periódico. Los controles instrumentados de GPU y física quedan apagados. Comparar únicamente dentro de una tanda. Revisar compilaciones, posición final, dibujos, peores cuadros y diferencias visuales antes de recomendar un ajuste.
+
+## Efectos y fallos
+
+Cada pasada escribe sus propios ruta.txt, entorno temporal y carpeta de prueba en la SD, que se conserva con sus guardados y tirones. La ruta incluye combate y killall en la sesión aislada. El guion compara INI, listado y tamaños de partidas, autoguardados y cierres. No compara el contenido de cada partida manual. Cuando log.txt alcanza 512 KiB se respalda y verifica en PC y en la SD antes de reiniciarlo por el tope de 1 MiB. Sólo retira ruta.txt y ruta.csv si son los de esa pasada y pasaron la validación. El juego reemplaza deko3d-stderr.txt al arrancar. Se conserva el anterior en PC. perf.txt se separa por prefijo de bytes.
+
+En un fallo conservar la carpeta impresa y detenerse. Si se cortó la conexión o no aparece entorno-restaurado, comprobar HOME libre y comparar entorno.txt con antes/entorno.txt y medicion.txt. Sólo restaurar con autorización cuando el contenido aún coincide con la configuración de la prueba. No relanzar encima de rutas pendientes ni borrar archivos desconocidos. El archivo abba.json sólo se genera al completar la tanda. Un aviso de compilación exige revisar la caché. El recuento corresponde al último informe disponible.

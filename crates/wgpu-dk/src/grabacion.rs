@@ -94,13 +94,59 @@ pub(crate) struct Pasada {
     pub ordenes: Vec<OrdenDePasada>,
 }
 
+// El grupo del anillo lleva cuatro desplazamientos. La orden debe ser
+// dueña de los datos hasta que la cola los consuma, incluso si se muda.
+#[derive(Debug)]
+pub(crate) enum Desplazamientos {
+    Uno([u32; 1]),
+    Dos([u32; 2]),
+    Cuatro([u32; 4]),
+    Lista(Vec<u32>),
+}
+
+impl Desplazamientos {
+    pub(crate) fn grabar(datos: &[u32]) -> Self {
+        static LOCAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let local = *LOCAL.get_or_init(|| {
+            std::env::var("NVSW_OFFSETS_LOCAL").is_ok_and(|v| v.trim() == "1")
+        });
+        if local && datos.len() == 4 {
+            static PRIMERA: std::sync::Once = std::sync::Once::new();
+            PRIMERA.call_once(|| crate::marca("[offsets] cuatro desplazamientos locales"));
+        }
+        Self::copiar(datos, local)
+    }
+
+    pub(crate) fn copiar(datos: &[u32], local: bool) -> Self {
+        match (local, datos) {
+            (true, [a]) => Self::Uno([*a]),
+            (true, [a, b]) => Self::Dos([*a, *b]),
+            (true, [a, b, c, d]) => Self::Cuatro([*a, *b, *c, *d]),
+            _ => Self::Lista(datos.to_vec()),
+        }
+    }
+}
+
+impl std::ops::Deref for Desplazamientos {
+    type Target = [u32];
+
+    fn deref(&self) -> &[u32] {
+        match self {
+            Self::Uno(v) => v,
+            Self::Dos(v) => v,
+            Self::Cuatro(v) => v,
+            Self::Lista(v) => v,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum OrdenDePasada {
     Pipeline(Arc<PipelineDk>),
     BindGroup {
         indice: u32,
         grupo: Option<Arc<BindGroupDk>>,
-        desplazamientos: Vec<u32>,
+        desplazamientos: Desplazamientos,
     },
     Indices {
         buffer: Arc<BufferDk>,

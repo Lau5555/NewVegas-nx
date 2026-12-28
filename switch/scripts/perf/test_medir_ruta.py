@@ -166,6 +166,14 @@ class TestRuta(unittest.TestCase):
         with patch(__name__ + ".LOG", b"[mips] niveles 1, relleno diferido 248 B, transferidos sin duplicar 8 B\n" + LOG):
             self.assertEqual(len(self.pasada("mips")["sitio"]), 20)
 
+    def test_offsets_necesita_evidencia(self):
+        with self.assertRaisesRegex(ValueError, "desplazamientos locales"):
+            self.pasada("offsets")
+
+    def test_offsets_con_marca(self):
+        with patch(__name__ + ".LOG", b"[offsets] cuatro desplazamientos locales\n" + LOG):
+            self.assertEqual(len(self.pasada("offsets")["sitio"]), 20)
+
     def test_lote_necesita_evidencia_de_uso(self):
         with self.assertRaisesRegex(ValueError, "lote compartido"):
             self.pasada("lote")

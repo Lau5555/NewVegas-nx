@@ -484,7 +484,7 @@ fn el_rastro_hdr_anota_copias_pasadas_y_lecturas() {
             entradas: vec![(0, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(lee, 0, 0))))],
             dinamicos: vec![false],
         });
-        let ata = || OrdenDePasada::BindGroup { indice: 0, grupo: Some(grupo.clone()), desplazamientos: Vec::new() };
+        let ata = || OrdenDePasada::BindGroup { indice: 0, grupo: Some(grupo.clone()), desplazamientos: crate::grabacion::Desplazamientos::grabar(&[]) };
         Comando::Pasada(Pasada {
             etiqueta: Some("escena".into()),
             colores: vec![Some(AdjuntoDeColor {
@@ -592,6 +592,22 @@ fn mip_compacto_conserva_los_bytes_y_el_tamano_del_envio() {
             }
             let corta = Cow::Borrowed(&fuente[..fuente.len() - 1]);
             assert!(memoria::preparar_textura(destino, corta, layout, tam, true).is_none());
+        }
+    }
+}
+
+#[test]
+fn desplazamientos_conservan_orden_y_propiedad() {
+    use crate::grabacion::Desplazamientos as D;
+    assert_eq!(std::mem::size_of::<D>(), std::mem::size_of::<Vec<u32>>());
+    for n in [0, 1, 2, 3, 4, 5, 12, 13] {
+        for local in [false, true] {
+            let mut datos: Vec<u32> = (0..n).map(|i| u32::MAX - i * 256).collect();
+            let esperado = datos.clone();
+            let orden = D::copiar(&datos, local);
+            datos.fill(0);
+            assert_eq!(&*orden, esperado.as_slice());
+            assert_eq!(matches!(orden, D::Uno(_) | D::Dos(_) | D::Cuatro(_)), local && matches!(n, 1 | 2 | 4));
         }
     }
 }

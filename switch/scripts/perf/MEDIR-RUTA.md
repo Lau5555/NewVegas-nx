@@ -42,3 +42,7 @@ En la ruta de ocho armados, A apaga máscara alfa y TEXKILL vectorial, B activa 
 ### Interpretación de ABBA
 
 A y B conservan el resumen agrupado. variacion_fps_pct compara las medias de FPS de las pasadas con igual peso. pasadas incluye A1, B1, B2 y A2. repeticion_pct compara la segunda con la primera del mismo modo. Si esa variación alcanza el efecto, los dibujos difieren más de 3 % o faltan datos de compilación, el resultado queda sin resolver. En pelea y refugio comparar al menos tres tandas. Una señal preliminar no es un intervalo de confianza.
+
+### offsets (b270 con NVSW_OFFSETS_LOCAL)
+
+Ruta normal con A=0 y B=1. Exige en B la marca del primer grupo de cuatro desplazamientos locales. Priorizar exterior y casino. Comparar tiempo de dibujo y cola además de FPS. La marca confirma uso, no cantidad de reservas evitadas.

@@ -1542,7 +1542,7 @@ impl RenderPassInterface for PasadaDeRender {
         self.orden(OrdenDePasada::BindGroup {
             indice: index,
             grupo: bind_group.map(|g| nuestro!(g, GrupoLigado).0.clone()),
-            desplazamientos: offsets.to_vec(),
+            desplazamientos: Desplazamientos::grabar(offsets),
         });
     }
 

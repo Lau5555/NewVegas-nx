@@ -92,10 +92,10 @@ class TestRuta(unittest.TestCase):
         os.chdir(tmp.name)
         self.a = Consola()
 
-    def pasada(self):
+    def pasada(self, opcion="c0"):
         with patch.object(m, "ejecutar", lambda a: a.juego()), patch.object(m, "RUTA", Path("plan")):
             Path("plan").write_bytes(RUTA)
-            return m.pasada(self.a, "b269", self.a.sha, BASE, "c0", 1, "prueba")
+            return m.pasada(self.a, "b269", self.a.sha, BASE, opcion, 1, "prueba")
 
     def test_tanda_completa_sin_consola(self):
         root = Path.cwd()
@@ -123,6 +123,12 @@ class TestRuta(unittest.TestCase):
         self.assertEqual(salida["tramos"]["sitio"]["variacion_fps_pct"], 0)
         self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
         self.assertEqual(a.read("entorno.txt"), BASE)
+
+    def test_lote_necesita_evidencia_de_uso(self):
+        with self.assertRaisesRegex(ValueError, "lote compartido"):
+            self.pasada("lote")
+        self.assertIn("ruta.csv", self.a.listing())
+        self.assertEqual(self.a.read("entorno.txt"), BASE)
 
     def test_sesion_completa(self):
         self.assertEqual(len(self.pasada()["sitio"]), 20)

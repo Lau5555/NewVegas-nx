@@ -17,7 +17,7 @@ OPCIONES = {
     "canales": "NVSW_CANALES_VISTA", "alfa": "NVSW_ALFA_GPU",
     "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
     "heap": "NVSW_HEAP_CADA", "ram": "NVSW_ETAPAS_RAM",
-    "precarga": "NVSW_PRECARGA_PAQUETE",
+    "precarga": "NVSW_PRECARGA_PAQUETE", "lote": "NVSW_LOTE_COMPARTIDO",
 }
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
 
@@ -193,6 +193,9 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     for k, v in cambios.items():
         prefijo = "[nvhost] bloque 113: entorno " + k + "="
         exigir([l for l in lineas if l.startswith(prefijo)] == [prefijo + v], "entorno " + k)
+    if opcion == "lote":
+        usado = b"[lote] escrituras compartidas " in actual
+        exigir(usado == bool(valor), "uso de lote compartido no coincide con el modo")
     compilaciones = re.findall(r"programas (?:\d+) de la caché y (\d+) compilados", "\n".join(lineas))
     Path("compilaciones.json").write_text(json.dumps(int(compilaciones[-1]) if compilaciones else None))
     Path("resumen.json").write_text(json.dumps({k: resumen(v) for k, v in filas.items()}, indent=2))
@@ -211,7 +214,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga") else 269), "opción no disponible")
+    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote") else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")
     host = os.environ["SWITCH_HOST"]

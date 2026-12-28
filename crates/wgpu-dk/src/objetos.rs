@@ -486,6 +486,48 @@ impl DeviceInterface for Dispositivo {
 #[derive(Debug)]
 pub struct Cola(Arc<Estado>);
 
+/// El hilo de cola a veces ya posee el nivel entero. Mantener esa asignación
+/// hasta grabar la copia, sin alterar el orden de escrituras ni el límite de envío.
+pub fn escribir_mip(
+    cola: &wgpu::Queue,
+    textura: wgpu::TexelCopyTextureInfo<'_>,
+    datos: std::borrow::Cow<'_, [u8]>,
+    layout: wgpu::TexelCopyBufferLayout,
+    tam: wgpu::Extent3d,
+) {
+    static ACTIVO: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("NVSW_MIPS_COMPACTOS").is_ok_and(|v| v.trim() == "1"));
+    if !*ACTIVO || cola.as_custom::<Cola>().is_none() || tam.width == 0 || tam.height == 0
+        || tam.depth_or_array_layers != 1 || textura.texture.as_custom::<Textura>().is_none_or(|t| t.0.nativa == 0)
+    {
+        return cola.write_texture(textura, &datos, layout, tam);
+    }
+    stats::sumar(stats::COPIAS, 1);
+    let origen = datos.as_ptr();
+    let propio = matches!(&datos, std::borrow::Cow::Owned(_));
+    let Some(e) = crate::memoria::preparar_textura(copia_de_textura(&textura), datos, layout, tam, true) else {
+        return sin_soporte("write_texture con datos cortos o formato sin bloque copiable");
+    };
+    if let crate::memoria::Escritura::Textura { datos, .. } = &e {
+        static N: AtomicU64 = AtomicU64::new(0);
+        static RELLENO: AtomicU64 = AtomicU64::new(0);
+        static MOVIDOS: AtomicU64 = AtomicU64::new(0);
+        let ahorro = (e.bytes() - datos.len()) as u64;
+        let movidos = if propio && datos.as_ptr() == origen { datos.len() as u64 } else { 0 };
+        if ahorro != 0 || movidos != 0 {
+            let r = RELLENO.fetch_add(ahorro, Ordering::Relaxed) + ahorro;
+            let m = MOVIDOS.fetch_add(movidos, Ordering::Relaxed) + movidos;
+            let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+            if n == 1 || n % 1024 == 0 {
+                crate::marca(&format!("[mips] niveles {n}, relleno diferido {r} B, transferidos sin duplicar {m} B"));
+            }
+        }
+    }
+    if crate::memoria::anotar(e) {
+        crate::ejecutar::vaciar();
+    }
+}
+
 impl QueueInterface for Cola {
     fn write_buffer(&self, buffer: &DispatchBuffer, offset: wgpu::BufferAddress, data: &[u8]) {
         BufferDk::escribir(&nuestro!(buffer, Buffer).0, offset, data);

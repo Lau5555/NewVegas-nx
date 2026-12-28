@@ -165,6 +165,10 @@ fn write_texture_reacomoda_las_filas_por_bloque() {
             assert_eq!(datos[d + 16], 0, "el relleno de la fila alineada queda en cero");
         }
     }
+    let multi = memoria::preparar_textura(destino.clone(), std::borrow::Cow::Owned(data.clone()), layout, tam, true).unwrap();
+    assert_eq!(multi.bytes(), datos.len());
+    let Escritura::Textura { datos: otras, .. } = multi else { unreachable!() };
+    assert_eq!(otras, datos);
     // Un mip de 2x2 de BC1 se copia como el bloque entero de 4x4.
     let r = memoria::region(&destino, wgpu::Extent3d { width: 2, height: 2, depth_or_array_layers: 1 });
     assert_eq!((r.z, r.width, r.height, r.depth), (1, 4, 4, 1));
@@ -524,4 +528,70 @@ fn el_rastro_hdr_vuelca_solo_al_empezar_la_falla() {
     assert!(r.juzgado(34, &[]).is_empty() && r.juzgado(35, &[(1, 1, 1)]).is_empty());
     let volcados = (0..5).filter(|_| r.juzgado(36, &[(1, 1, 0)]).is_empty() && !r.juzgado(37, &[(1, 1, 1)]).is_empty()).count();
     assert_eq!(volcados, 2);
+}
+
+#[test]
+fn mip_compacto_conserva_los_bytes_y_el_tamano_del_envio() {
+    use crate::grabacion::CopiaDeTextura;
+    use crate::memoria::{self, Escritura};
+    use crate::objetos::TextureDk;
+    use std::borrow::Cow;
+    use wgpu::TextureFormat::*;
+
+    let mut semilla = 0xa17b8f21u32;
+    let mut siguiente = || {
+        semilla = semilla.wrapping_mul(1664525).wrapping_add(1013904223);
+        semilla
+    };
+    for formato in [Bc1RgbaUnorm, Bc3RgbaUnorm, Rgba8Unorm, R8Unorm, Rgba16Float] {
+        let (bw, bh) = formato.block_dimensions();
+        let bloque = formato.block_copy_size(None).unwrap();
+        for i in 0..80 {
+            let (w, h) = if i < 11 {
+                (1024 >> i, 1024 >> i)
+            } else {
+                (1 + siguiente() % 271, 1 + siguiente() % 113)
+            };
+            let tam = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+            let destino = CopiaDeTextura {
+                textura: std::sync::Arc::new(TextureDk {
+                    tam, mips: 1, muestras: 1, dimension: wgpu::TextureDimension::D2,
+                    formato, uso: wgpu::TextureUsages::COPY_DST, de_la_pantalla: None, nativa: 0, propia: false,
+                }),
+                mip: 0, origen: wgpu::Origin3d::ZERO, aspecto: wgpu::TextureAspect::All,
+            };
+            let util = w.div_ceil(bw) * bloque;
+            let filas = h.div_ceil(bh);
+            let extra = if i >= 11 && i % 3 == 0 { 5 } else { 0 };
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: u64::from(extra), bytes_per_row: Some(util + extra), rows_per_image: Some(filas),
+            };
+            let n = extra + (filas - 1) * (util + extra) + util;
+            let fuente: Vec<u8> = (0..n).map(|_| (siguiente() >> 24) as u8).collect();
+            let normal = memoria::textura(destino.clone(), &fuente, layout, tam).unwrap();
+            let Escritura::Textura { datos: referencia, fila, .. } = &normal else { unreachable!() };
+            for origen in [Cow::Borrowed(fuente.as_slice()), Cow::Owned(fuente.clone())] {
+                let original = origen.as_ptr();
+                let propio = matches!(&origen, Cow::Owned(_));
+                let e = memoria::preparar_textura(destino.clone(), origen, layout, tam, true).unwrap();
+                assert_eq!(e.bytes(), normal.bytes());
+                assert_eq!(e.bytes(), referencia.len());
+                let Escritura::Textura { datos, fila: paso, filas: alto, .. } = &e else { unreachable!() };
+                assert_eq!((*paso, *alto), (*fila, filas));
+                if extra == 0 {
+                    assert_eq!(datos.len(), fuente.len());
+                    if propio {
+                        assert_eq!(datos.as_ptr(), original);
+                    }
+                }
+                let mut salida = vec![std::mem::MaybeUninit::new(0xa5); e.bytes()];
+                memoria::copiar_filas(datos, *paso as usize, &mut salida);
+                // SAFETY: todo el vector ya se inicializó a 0xa5 antes de la copia.
+                let salida = unsafe { salida.assume_init_ref() };
+                assert_eq!(salida, referencia.as_slice(), "{formato:?} {w}x{h}");
+            }
+            let corta = Cow::Borrowed(&fuente[..fuente.len() - 1]);
+            assert!(memoria::preparar_textura(destino, corta, layout, tam, true).is_none());
+        }
+    }
 }

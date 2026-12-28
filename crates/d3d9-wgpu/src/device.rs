@@ -3619,38 +3619,35 @@ impl Device {
             (s.width, s.height)
         };
         let (texture, level, layer) = (tex.texture.clone(), s.level, s.layer);
-        let write = move |queue: &wgpu::Queue, bytes: &[u8]| {
+        let write = move |queue: &wgpu::Queue, bytes: std::borrow::Cow<'_, [u8]>| {
             let _timed = hitch::Timed::new(hitch::Call::WriteTexture);
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(rows),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
+            let dst = wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                aspect: wgpu::TextureAspect::All,
+            };
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(rows),
+            };
+            let size = wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            };
+            #[cfg(target_os = "horizon")]
+            wgpu_deko3d::escribir_mip(queue, dst, bytes, layout, size);
+            #[cfg(not(target_os = "horizon"))]
+            queue.write_texture(dst, &bytes, layout, size);
         };
         // After the batches handed to the queue thread, as when they were submitted here.
         if self.queue_idle() {
-            write(&self.queue, &bytes);
+            write(&self.queue, bytes);
         } else {
             let bytes = bytes.into_owned();
-            self.on_queue(move |queue| write(queue, &bytes));
+            self.on_queue(move |queue| write(queue, std::borrow::Cow::Owned(bytes)));
         }
         if mirrors == Mirrors::Check {
             self.check_mirror(surface, data);

@@ -40,7 +40,7 @@ mod tiempos;
 mod shader_cache;
 mod shaders;
 
-pub use objetos::{Instancia, LoteCompartido};
+pub use objetos::{Instancia, LoteCompartido, escribir_mip};
 /// Plan 6b, E2b: si las texturas de profundidad se pueden cargar (`textureLoad`) desde WGSL.
 pub use shaders::{llega_a_glsl, profundidad_legible};
 

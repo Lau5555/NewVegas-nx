@@ -1,0 +1,23 @@
+menu 5
+orden load Save1_Exterior
+mundo 12
+orden coc Lucky38CasinoFloor01
+mundo 12
+medir casino 18
+orden coc Vault3b
+mundo 12
+medir refugio 18
+orden load Save1_Exterior
+mundo 12
+orden tgm
+orden DisablePlayerControls 0 0 0 1 0 0 0
+medir exterior 32
+orden player.placeatme 001689a0 4 1200 0
+orden player.placeatme 00167ee2 4 1400 0
+orden player.placeatme 001689a0 4 900 0
+orden player.placeatme 00167ee2 4 900 0
+mundo 6
+medir pelea 36
+orden killall
+medir caida 20
+medir bajas 44

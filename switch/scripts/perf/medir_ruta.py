@@ -1,0 +1,268 @@
+"""ABBA de ruta207 sobre la tarjeta B ya instalada. Ver MEDIR-RUTA.md."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+
+from validar_ruta import abba, exigir, resumen, validar
+
+RUTA = Path(__file__).with_name("ruta-abba.txt")
+SAVES = "own/game/Documents/My Games/FalloutNV/Saves/"
+OPCIONES = {
+    "canales": "NVSW_CANALES_VISTA", "alfa": "NVSW_ALFA_GPU",
+    "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
+    "heap": "NVSW_HEAP_CADA", "ram": "NVSW_ETAPAS_RAM",
+    "precarga": "NVSW_PRECARGA_PAQUETE",
+}
+ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
+
+
+def perfil(base, opcion, valor, carpeta):
+    cambios = dict.fromkeys(OPCIONES.values(), "0")
+    cambios.update(NVSW_HEAP_CADA="1", NVSW_CANALES_VISTA="1", NVSW_RUTA="1",
+                   NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
+                   NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
+                   NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
+    cambios[OPCIONES[opcion]] = str(valor)
+    # Nunca agregar la misma clave dos veces. Conservar lo ajeno como está.
+    lineas = [s for s in base.decode().splitlines() if s.partition("=")[0].strip() not in cambios]
+    lineas.extend(f"{k}={v}" for k, v in cambios.items())
+    return ("\n".join(lineas) + "\n").encode(), cambios
+
+
+def sesion(anterior, final):
+    exigir(final.startswith(anterior), "registro truncado o reemplazado")
+    return final[len(anterior):]
+
+
+def verificar_nro(a, esperado):
+    # La copia local jamás sustituye la lectura de B. swkit calcula el hash al descargar.
+    with tempfile.TemporaryDirectory(dir=".") as tmp:
+        destino = Path(tmp) / "instalado.nro"
+        recibido = a.kit("get", a.SD + a.B, destino)
+        with destino.open("rb") as archivo:
+            real = hashlib.file_digest(archivo, "sha256").hexdigest()
+        exigir(real == esperado == recibido["sha256"], "NRO instalado distinto del esperado")
+    return real
+
+
+def libre(a):
+    info = a.kit("info", "--expect-kit", "0.9.0")
+    exigir(not info["alert"] and not info["lease"] and not info["title_id"], "alerta o consola ocupada")
+    a.free()
+
+
+def estado(a, nombre):
+    p = Path(nombre)
+    p.mkdir()
+    for f in ("entorno.txt", "Fallout-switch.ini", "FalloutPrefs-switch.ini"):
+        datos = a.read(f)
+        exigir(datos, f)
+        (p / f).write_bytes(datos)
+    entradas = a.kit("ls", a.SD + SAVES.rstrip("/"))["entries"]
+    lista = sorted((e["name"], e["size"]) for e in entradas)
+    (p / "partidas").write_text(json.dumps(lista))
+    exigir(any(n.lower() == "save1_exterior.fos" for n, _ in lista), "falta Save1_Exterior")
+    for f in ("autosave.fos", "autosave.nvse"):
+        if any(n == f for n, _ in lista):
+            a.kit("get", a.SD + SAVES + f, p / f)
+    (p / "cierres").write_text(json.dumps(a.kit("crashes")["reports"], sort_keys=True))
+    return {f.name: f.read_bytes() for f in p.iterdir()}
+
+
+def restaurar(a, base, env):
+    libre(a)
+    actual = a.read("entorno.txt")
+    exigir(actual in (base, env), "entorno ajeno, no se sobrescribe")
+    if actual != base:
+        a.write("entorno.txt", base)
+    exigir(a.read("entorno.txt") == base, "restauración pendiente")
+    Path("entorno-restaurado").touch()
+
+
+def ejecutar(a):
+    a.kit("press", "A")
+    time.sleep(.24)
+    a.detach()
+    time.sleep(12)
+    fin = time.monotonic() + 640
+    while time.monotonic() < fin:
+        a.active()
+        if "ruta.csv" in a.listing():
+            time.sleep(4)
+            a.active()
+            return
+        time.sleep(4)
+    raise RuntimeError("tiempo excedido")
+
+
+def lanzar(a, ruta, env, base):
+    abierto = False
+    try:
+        a.write("ruta.txt", ruta)
+        a.write("entorno.txt", env)
+        libre(a)
+        exigir(a.read("entorno.txt") == env and a.read("ruta.txt") == ruta, "cambio antes del inicio")
+        exigir(not {"ruta.csv", "comandos.txt"} & a.listing(), "órdenes nuevas")
+        a.home(Path("."))
+        abierto = True
+        ejecutar(a)
+    finally:
+        # Un error al cerrar nunca autoriza escribir mientras la aplicación siga abierta.
+        try:
+            if abierto:
+                a.close_game(Path("."))
+        finally:
+            try:
+                if abierto:
+                    a.detach()
+            finally:
+                restaurar(a, base, env)
+
+
+def retirar(a, ruta, csv):
+    libre(a)
+    exigir(a.read("ruta.txt") == ruta and a.read("ruta.csv") == csv, "archivos cambiados")
+    for f, contenido in (("ruta.txt", ruta), ("ruta.csv", csv)):
+        libre(a)
+        exigir(a.read(f) == contenido, f + " ajeno")
+        a.kit("rm", a.SD + f)
+    exigir(not ORDENES & a.listing(), "limpieza incompleta")
+
+
+def pasada(a, version, esperado, base, opcion, valor, carpeta):
+    libre(a)
+    exigir(a.kit("sysinfo")["battery"] >= 24, "batería insuficiente")
+    exigir(not (ORDENES | {carpeta}) & a.listing(), "órdenes o carpeta preexistentes")
+    a.home(Path("."))
+    sha = verificar_nro(a, esperado)
+    Path("instalado.sha256").write_text(sha + "\n")
+    antes = estado(a, "antes")
+    exigir(antes["entorno.txt"] == base, "entorno no coincide con la referencia")
+    exigir(re.findall(rb"(?im)^\s*bTaskletActorSceneGraphUpdates\s*=\s*(\d+)", antes["Fallout-switch.ini"]) == [b"0"],
+           "revisar Animaciones en tareas, no se cambia el INI")
+    ruta = RUTA.read_bytes()
+    env, cambios = perfil(base, opcion, valor, "sdmc:/" + a.SD + carpeta)
+    Path("ruta.txt").write_bytes(ruta)
+    Path("medicion.txt").write_bytes(env)
+    libre(a)
+    archivos = a.listing()
+    exigir(not (ORDENES | {carpeta}) & archivos, "consola cambió")
+    perf = a.read("perf.txt") if "perf.txt" in archivos else b""
+    Path("perf-antes.txt").write_bytes(perf)
+    log = a.read("log.txt") if "log.txt" in archivos else b""
+    Path("log-antes.txt").write_bytes(log)
+    if "deko3d-stderr.txt" in archivos:
+        Path("deko3d-antes.txt").write_bytes(a.read("deko3d-stderr.txt"))
+    # put crea los directorios intermedios. Verificar que la salida única está vacía.
+    a.write(carpeta + "/prueba.txt", b"NVRS-NX\n")
+    exigir([e["name"] for e in a.kit("ls", a.SD + carpeta)["entries"]] == ["prueba.txt"],
+           "salida no aislada")
+    # log.txt deja de registrar al llegar a 1 MiB. Respaldar antes de rotar.
+    if len(log) >= 512 * 1024:
+        copia = carpeta + "/log-anterior.txt"
+        a.write(copia, log)
+        exigir(a.read(copia) == Path("log-antes.txt").read_bytes() == a.read("log.txt"), "respaldo")
+        a.write("log.txt", b"\n")
+        log = b"\n"
+    exigir(a.read("entorno.txt") == base and not ORDENES & a.listing(), "estado cambió")
+    lanzar(a, ruta, env, base)
+    libre(a)
+    final = a.read("log.txt")
+    Path("log-final.txt").write_bytes(final)
+    datos = a.read("ruta.csv")
+    Path("ruta.csv").write_bytes(datos)
+    exigir(estado(a, "despues") == antes, "cambiaron archivos o cierres")
+    actual = sesion(log, final)
+    Path("log.txt").write_bytes(actual)
+    completo = a.read("perf.txt")
+    Path("perf-final.txt").write_bytes(completo)
+    Path("perf.txt").write_bytes(sesion(perf, completo))
+    Path("tirones.txt").write_bytes(a.read(carpeta + "/tirones.txt"))
+    # bridge.c abre stderr en modo w al crear el dispositivo.
+    Path("deko3d-stderr.txt").write_bytes(a.read("deko3d-stderr.txt"))
+    filas = validar(ruta, datos, actual)
+    lineas = actual.decode(errors="replace").splitlines()
+    exigir([l for l in lineas if "arrancando (bloque " in l] ==
+           [f"[nvhost] nv-rs-switch 0.{version[1:]}: arrancando (bloque {version[1:]})"], "versión o sesión")
+    for k, v in cambios.items():
+        prefijo = "[nvhost] bloque 113: entorno " + k + "="
+        exigir([l for l in lineas if l.startswith(prefijo)] == [prefijo + v], "entorno " + k)
+    compilaciones = re.findall(r"programas (?:\d+) de la caché y (\d+) compilados", "\n".join(lineas))
+    Path("compilaciones.json").write_text(json.dumps(int(compilaciones[-1]) if compilaciones else None))
+    Path("resumen.json").write_text(json.dumps({k: resumen(v) for k, v in filas.items()}, indent=2))
+    retirar(a, ruta, datos)
+    libre(a)
+    return filas
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version", help="b269 o posterior, ya instalada en B")
+    parser.add_argument("opcion", choices=OPCIONES)
+    parser.add_argument("--base", type=Path, required=True, help="entorno original esperado")
+    parser.add_argument("--consola-libre", action="store_true", required=True)
+    parser.add_argument("--solo-control", action="store_true", help="sólo una pasada A")
+    args = parser.parse_args()
+    exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
+    numero = int(args.version[1:])
+    exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga") else 269), "opción no disponible")
+    base = args.base.read_bytes()
+    exigir(base.strip(), "referencia vacía")
+    host = os.environ["SWITCH_HOST"]
+    exigir(host and os.getenv("SYSAGENT_HOST", host) == host, "hosts distintos")
+    exigir(not os.getenv("SWITCH_CONSOLE") and os.getenv("SWITCH_PORT", "6000") == "6000",
+           "selección de consola ambigua")
+    os.environ["SYSAGENT_HOST"] = host
+    import abba_swkit as a
+    exigir(a.corrida.TITULO == "05FC7BA04DE58000", "se requiere la tarjeta B")
+    for f in (a.KIT, a.corrida.REFERENCIA, a.REF / "cerrar-b.jpg", a.REF / "suspendido-b.jpg"):
+        exigir(f.is_file(), f)
+    root = a.ROOT / "medidas"
+    with (root / ".freebuff.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _, sha = a.local(args.version)
+        tanda = Path(tempfile.mkdtemp(prefix=f"ruta-{args.version}-{args.opcion}-", dir=root))
+        print(tanda, flush=True)
+        # Dos calentamientos fuera del análisis. En heap, A conserva el conteo normal.
+        a0 = int(args.opcion == "heap")
+        orden = [("A1", a0)] if args.solo_control else [
+            ("WA", a0), ("WB", 1-a0), ("A1", a0), ("B1", 1-a0), ("B2", 1-a0), ("A2", a0)]
+        resultados = []
+        compilaciones = {}
+        ruta_original = RUTA.read_bytes()
+        for etiqueta, valor in orden:
+            exigir(RUTA.read_bytes() == ruta_original, "ruta modificada durante la tanda")
+            p = tanda / etiqueta
+            p.mkdir()
+            os.chdir(p)
+            print(etiqueta, OPCIONES[args.opcion], valor, flush=True)
+            try:
+                filas = pasada(a, args.version, sha, base, args.opcion, valor, tanda.name + "-" + etiqueta)
+            except BaseException as error:
+                msg = "entorno verificado" if Path("entorno-restaurado").exists() else "verificar HOME y entorno"
+                print("Tanda detenida", p, msg, error, flush=True)
+                raise
+            if not etiqueta.startswith("W"):
+                resultados.append(filas)
+                compilaciones[etiqueta] = json.loads(Path("compilaciones.json").read_text())
+        if not args.solo_control:
+            salida = abba(resultados)
+            for r in salida.values():
+                r["variacion_fps_pct"] = (r["B"]["fps"] / r["A"]["fps"] - 1) * 100
+            informe = {"tramos": salida, "compilaciones_ultimo_informe": compilaciones,
+                       "variable": OPCIONES[args.opcion], "A": a0, "B": 1-a0}
+            if any(n != 0 for n in compilaciones.values()):
+                informe["aviso"] = "Compilaciones o recuento desconocido. No atribuir el cambio sólo a la opción."
+                print(informe["aviso"])
+            (tanda / "abba.json").write_text(json.dumps(informe, indent=2))
+        print("HOME y entorno verificados", flush=True)
+
+
+if __name__ == "__main__":
+    main()

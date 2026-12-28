@@ -1,0 +1,205 @@
+"""Pruebas sin red. No importar swkit ni ejecutar un lanzamiento real."""
+import hashlib
+import json
+import sys
+from types import SimpleNamespace
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import medir_ruta as m
+from validar_ruta import abba, resumen, validar
+
+BASE = b"NVSW_CANALES_VISTA=0\nNV_SAVE_OUT=original\n"
+RUTA = b"medir sitio 1\n"
+CSV = b"tramo,ms,dibujos\n" + b"sitio,50.00,200\n" * 20
+LOG = (b"[ruta207] tramo=sitio cuadros=20 segundos=1.0 fps=20.00 p50=50.0 p95=50.0 "
+       b"p99=50.0 max=50.0 sobre100=0 dibujos=200.0 fin=0,0,0,0\n[ruta207] terminada\n")
+
+
+class Consola:
+    SD = "switch/prueba/"
+    B = "b.nro"
+    ocupada = False
+
+    def __init__(self):
+        self.archivos = {"entorno.txt": BASE, self.B: b"NRO", "perf.txt": b"viejo",
+                         "Fallout-switch.ini": b"bTaskletActorSceneGraphUpdates=0", "FalloutPrefs-switch.ini": b"prefs",
+                         "log.txt": b"x" * 524288}
+        self.sha = hashlib.sha256(self.archivos[self.B]).hexdigest()
+
+    def free(self):
+        if self.ocupada:
+            raise RuntimeError("ocupada")
+
+    def home(self, carpeta):
+        self.free()
+
+    def listing(self):
+        return {s.split("/")[0] for s in self.archivos}
+
+    def write(self, f, b):
+        self.free()
+        self.archivos[f] = b
+
+    def read(self, f):
+        return self.archivos[f]
+
+    def kit(self, op, *args):
+        if op == "info":
+            return dict(alert=False, lease=None, title_id=None)
+        if op == "sysinfo":
+            return dict(battery=90)
+        if op == "crashes":
+            return dict(reports=[])
+        nombre = args[0].removeprefix(self.SD)
+        if op == "get":
+            data = self.read(nombre)
+            Path(args[1]).write_bytes(data)
+            return dict(sha256=hashlib.sha256(data).hexdigest())
+        if op == "ls":
+            if nombre == m.SAVES.rstrip("/"):
+                return dict(entries=[dict(name="Save1_Exterior.fos", size=100)])
+            return dict(entries=[dict(name="prueba.txt")])
+        if op == "rm":
+            self.free()
+            del self.archivos[nombre]
+            return {}
+        raise AssertionError(op)
+
+    def juego(self):
+        self.ocupada = True
+        env = self.read("entorno.txt")
+        self.archivos["log.txt"] += (b"[nvhost] nv-rs-switch 0.269: arrancando (bloque 269)\n"
+            + b"".join(b"[nvhost] bloque 113: entorno " + x + b"\n" for x in env.splitlines()) + LOG)
+        self.archivos.update({"ruta.csv": CSV, "prueba/tirones.txt": b"nuevo",
+                              "deko3d-stderr.txt": b"nuevo", "perf.txt": b"viejohoy"})
+
+    def close_game(self, carpeta):
+        self.ocupada = False
+
+    def detach(self):
+        pass
+
+
+class TestRuta(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.a = Consola()
+
+    def pasada(self):
+        with patch.object(m, "ejecutar", lambda a: a.juego()), patch.object(m, "RUTA", Path("plan")):
+            Path("plan").write_bytes(RUTA)
+            return m.pasada(self.a, "b269", self.a.sha, BASE, "c0", 1, "prueba")
+
+    def test_tanda_completa_sin_consola(self):
+        root = Path.cwd()
+        (root / "medidas").mkdir()
+        for f in ("cerrar-b.jpg", "suspendido-b.jpg", "kit", "referencia"):
+            (root / f).touch()
+        (root / "base").write_bytes(BASE)
+        (root / "plan").write_bytes(RUTA)
+        a = self.a
+        a.ROOT = a.REF = root
+        a.KIT = root / "kit"
+        a.corrida = SimpleNamespace(TITULO="05FC7BA04DE58000", REFERENCIA=root / "referencia")
+        a.local = lambda version: (None, a.sha)
+        def simular(c):
+            c.juego()
+            c.archivos[Path.cwd().parent.name+"-"+Path.cwd().name+"/tirones.txt"] = b"sesion"
+        with (patch.dict(sys.modules, {"abba_swkit": a}),
+              patch.dict(os.environ, {"SWITCH_HOST": "mock"}, clear=True),
+              patch.object(sys, "argv", ["medir_ruta.py", "b269", "c0", "--base", "base", "--consola-libre"]),
+              patch.object(m, "RUTA", root / "plan"), patch.object(m, "ejecutar", simular)):
+            m.main()
+        tanda = Path.cwd().parent
+        salida = json.loads((tanda / "abba.json").read_text())
+        self.assertEqual(salida["tramos"]["sitio"]["A"]["cuadros"], 40)
+        self.assertEqual(salida["tramos"]["sitio"]["variacion_fps_pct"], 0)
+        self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
+        self.assertEqual(a.read("entorno.txt"), BASE)
+
+    def test_sesion_completa(self):
+        self.assertEqual(len(self.pasada()["sitio"]), 20)
+        self.assertEqual(self.a.read("entorno.txt"), BASE)
+        self.assertEqual(Path("perf.txt").read_bytes(), b"hoy")
+        self.assertEqual(self.a.read("prueba/log-anterior.txt"), b"x"*524288)
+        self.assertFalse(m.ORDENES & self.a.listing())
+
+    def test_nro_distinto_aunque_haya_copia(self):
+        Path("readback.nro").write_bytes(b"NRO")
+        self.a.archivos[self.a.B] = b"otro"
+        with self.assertRaisesRegex(ValueError, "NRO"):
+            self.pasada()
+        self.assertNotIn("prueba", self.a.listing())
+
+    def test_corte_no_retira_csv(self):
+        with patch(__name__ + ".LOG", LOG.replace(b"terminada", b"cortada")):
+            with self.assertRaisesRegex(ValueError, "cortada"):
+                self.pasada()
+        self.assertIn("ruta.csv", self.a.listing())
+        self.assertEqual(self.a.read("entorno.txt"), BASE)
+
+    def test_orden_ajena(self):
+        self.a.write("comandos.txt", b"otro")
+        with self.assertRaises(ValueError):
+            self.pasada()
+        self.assertEqual(self.a.read("comandos.txt"), b"otro")
+        self.assertNotIn("prueba", self.a.listing())
+
+    def test_control_aislado(self):
+        for opcion, clave in m.OPCIONES.items():
+            perfiles = [m.perfil(BASE, opcion, i, "aislada") for i in (0, 1)]
+            self.assertEqual([k for k in perfiles[0][1] if perfiles[0][1][k] != perfiles[1][1][k]], [clave])
+            for env, c in perfiles:
+                self.assertEqual(c["NV_SAVE_OUT"], "aislada")
+                self.assertEqual(env.count(b"NV_SAVE_OUT="), 1)
+                self.assertNotIn(b"original", env)
+
+    def test_falla_cierre_ocupada(self):
+        with patch.object(self.a, "close_game", side_effect=RuntimeError("cierre")):
+            with self.assertRaises(RuntimeError):
+                self.pasada()
+        self.assertNotEqual(self.a.read("entorno.txt"), BASE)
+        self.assertFalse(Path("entorno-restaurado").exists())
+        self.assertIn("ruta.csv", self.a.listing())
+
+    def test_falla_cierre_pero_home_libre(self):
+        def fallo(_):
+            self.a.ocupada = False
+            raise RuntimeError("cierre")
+        with patch.object(self.a, "close_game", fallo):
+            with self.assertRaisesRegex(RuntimeError, "cierre"):
+                self.pasada()
+        self.assertEqual(self.a.read("entorno.txt"), BASE)
+        self.assertIn("ruta.csv", self.a.listing())
+
+    def test_no_pisar_cambios(self):
+        self.a.write("entorno.txt", b"otro")
+        with self.assertRaises(ValueError):
+            m.restaurar(self.a, BASE, b"prueba")
+        self.assertEqual(self.a.read("entorno.txt"), b"otro")
+        self.a.write("ruta.txt", RUTA)
+        self.a.write("ruta.csv", b"otro")
+        with self.assertRaises(ValueError):
+            m.retirar(self.a, RUTA, CSV)
+        self.assertTrue({"ruta.txt", "ruta.csv"} <= self.a.listing())
+
+    def test_rechazos(self):
+        for csv, log in [(CSV[:-10], LOG), (CSV, LOG + LOG), (CSV, LOG + b"[ruta207] cortada"),
+                         (CSV.replace(b"50.00", b"NaN"), LOG), (CSV, LOG.replace(b"fps=20", b"fps=25"))]:
+            with self.assertRaises(ValueError):
+                validar(RUTA, csv, log)
+        with self.assertRaises(ValueError):
+            m.sesion(b"antes", b"renovado")
+
+    def test_percentil_y_agrupacion(self):
+        self.assertEqual(resumen([(i, 1) for i in range(1, 634)])["p95"], 601)
+        a = {"s": [(10, 1), (10, 1)]}
+        b = {"s": [(40, 1)]}
+        self.assertEqual(abba([a, b, b, b])["s"]["A"]["fps"], 50)

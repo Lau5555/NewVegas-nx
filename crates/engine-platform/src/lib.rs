@@ -140,6 +140,8 @@ pub mod time;
 pub mod vorbisfile;
 pub mod window;
 pub mod winsock;
+#[cfg(any(test, target_os = "horizon"))]
+mod mando_nx;
 pub mod xinput;
 pub mod zone;
 

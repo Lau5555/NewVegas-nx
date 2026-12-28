@@ -212,6 +212,7 @@ unsafe extern "C" {
     /// libnx: los mandos de un `PadState`, por máscara de identificadores.
     fn padInitializeWithMask(pad: *mut PadState, mask: u64);
     /// libnx: lee los mandos en un `PadState`.
+    fn appletGetFocusState() -> u32;
     fn padUpdate(pad: *mut PadState);
 }
 
@@ -337,6 +338,7 @@ pub fn in_play() -> bool {
 /// El mando leído, con lo que hay que recordar entre lecturas: el cursor de los menús, que es
 /// absoluto (el juego lo recibe como un `WM_MOUSEMOVE`).
 struct PadFeed {
+    perfil: crate::mando_nx::Perfil,
     /// El cursor en la pantalla de la consola, en píxeles del cliente.
     cursor: (f64, f64),
     /// Si el panel de ajustes estaba abierto en la lectura anterior (sus teclas se sueltan al
@@ -359,10 +361,21 @@ struct PadFeed {
 }
 
 impl PadFeed {
+    fn neutralizar(&mut self) {
+        self.hold_btn.fill(0.0);
+        if let Ok(mut estado) = MANDO.lock() {
+            *estado = Some(super::MandoSwitch::default());
+            PULSADOS.store(0, Ordering::Relaxed);
+            SOLTADOS.store(0, Ordering::Relaxed);
+            VISTO.store(0, Ordering::Relaxed);
+        }
+    }
+
     fn new() -> Self {
         let (w, h) = SCREEN;
         Self {
             cursor: (f64::from(w) / 2.0, f64::from(h) / 2.0),
+            perfil: crate::mando_nx::Perfil::entorno(retorno_activo()),
             panel_was: false,
             hold: [0.0; 256],
             click_hold: 0.0,
@@ -384,6 +397,9 @@ impl PadFeed {
         let chord = held(NPAD_L) && held(NPAD_R) && held(NPAD_MINUS);
         let taken = d3d9_wgpu::frame_rate::panel::chord(chord);
         let open = d3d9_wgpu::frame_rate::panel::open();
+        if self.perfil.retorno && (taken || open) {
+            self.neutralizar();
+        }
         if open && !self.panel_was {
             // Se abrió caminando: el juego no puede quedarse con la tecla de antes apretada.
             for &code in PAD_KEYS.iter().chain(PAD_KEYS_EXTRA.iter()) {
@@ -552,7 +568,9 @@ impl PadFeed {
                 latched |= bit;
             }
         }
-        publicar_mando(latched, sticks);
+        let mut sticks = sticks;
+        let botones = self.perfil.juego(latched, &mut sticks);
+        publicar_mando(botones, sticks);
     }
 }
 
@@ -662,6 +680,11 @@ static SOLTADOS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::
 /// Lo que vio la última consulta del juego (bits como en [`bits_de`]).
 static VISTO: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+fn retorno_activo() -> bool {
+    static ACTIVO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIVO.get_or_init(|| std::env::var("NVSW_RETORNO").as_deref() == Ok("1") && !kbm_activo())
+}
+
 pub fn mando_conectado() -> bool {
     MANDO.lock().is_ok_and(|m| m.is_some())
 }
@@ -682,7 +705,9 @@ pub fn mando_actual() -> Option<super::MandoSwitch> {
     let suelto = visto & soltados;
     let de_nuevo = suelto & (ahora | pulsados);
     d3d9_wgpu::pad_timing::leer([mando.sticks[2], mando.sticks[3]], de_nuevo);
-    drop(ultimo);
+    if !retorno_activo() {
+        drop(ultimo);
+    }
     if de_nuevo != 0 {
         PULSADOS.fetch_or(de_nuevo, Ordering::Relaxed);
     }
@@ -800,6 +825,17 @@ fn pad_loop(mut pad: PadState) {
             let [ix, iy, dx, dy] = s.map(i32::from);
             sticks = [[ix, iy], [dx, dy]];
             botones = b;
+        }
+        if feed.perfil.retorno {
+            let origen = if unsafe { appletGetFocusState() } == 1 {
+                u32::from(pad.active_id_mask) | (u32::from(pad.active_handheld) << 8)
+            } else { 0 };
+            let (limpiar, filtrados) = feed.perfil.filtrar(origen, ms > 1000.0, botones);
+            if limpiar {
+                feed.neutralizar();
+                continue;
+            }
+            botones = filtrados;
         }
         feed.step(botones, sticks, ms);
     }

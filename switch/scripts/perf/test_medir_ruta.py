@@ -246,6 +246,19 @@ class TestRuta(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.sesion(b"antes", b"renovado")
 
+    def test_ruido_y_peso_por_pasada(self):
+        def tramo(ms, dibujos, n):
+            return {k: [(ms, dibujos)] * n for k in ("exterior", "pelea", "refugio")}
+        a, b = tramo(20, 100, 1), tramo(10, 103, 2)
+        limpio = abba([a, b, b, a])
+        self.assertEqual(limpio["exterior"]["lectura"], "señal preliminar")
+        for k in ("pelea", "refugio"):
+            self.assertEqual(limpio[k]["lectura"], "no concluyente")
+        r = abba([a, b, b, tramo(10, 104, 10)])["exterior"]
+        self.assertAlmostEqual(r["variacion_fps_pct"], 100 / 3)
+        self.assertEqual(len(r["motivos"]), 2)
+        self.assertEqual(r["pasadas"]["A2"]["cuadros"], 10)
+
     def test_percentil_y_agrupacion(self):
         self.assertEqual(resumen([(i, 1) for i in range(1, 634)])["p95"], 601)
         a = {"s": [(10, 1), (10, 1)]}

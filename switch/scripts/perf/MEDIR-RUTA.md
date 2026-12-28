@@ -38,3 +38,7 @@ Usa la misma ruta de ocho armados que mascara. Cambia sólo TEXKILL vectorial (0
 ### recortes (desde b270 con 5201c364e y d858eee88)
 
 En la ruta de ocho armados, A apaga máscara alfa y TEXKILL vectorial, B activa ambos. Fija NV_D3D9_MUL=rapida y NVSW_CANALES_VISTA=1 en las dos condiciones. Calentar ambas antes de ABBA. Comparar p95, FPS, dibujos y compilaciones. Revisar pelo, rejas, follaje y destellos. Para atribuir un cambio, repetir con mascara y texkill por separado y comprobar que el entorno base use también multiplicación rápida.
+
+### Interpretación de ABBA
+
+A y B conservan el resumen agrupado. variacion_fps_pct compara las medias de FPS de las pasadas con igual peso. pasadas incluye A1, B1, B2 y A2. repeticion_pct compara la segunda con la primera del mismo modo. Si esa variación alcanza el efecto, los dibujos difieren más de 3 % o faltan datos de compilación, el resultado queda sin resolver. En pelea y refugio comparar al menos tres tandas. Una señal preliminar no es un intervalo de confianza.

@@ -68,9 +68,28 @@ def leer(p):
 def abba(pasadas):
     exigir(len(pasadas) == 4, "hacen falta A1 B1 B2 A2")
     exigir(all(list(x) == list(pasadas[0]) for x in pasadas), "rutas diferentes")
-    return {k: {modo: resumen(pasadas[i][k] + pasadas[j][k])
-                for modo, i, j in (("A", 0, 3), ("B", 1, 2))}
-            for k in pasadas[0]}
+    tramos = {}
+    for k in pasadas[0]:
+        individuales = {nombre: resumen(p[k]) for nombre, p in zip(("A1", "B1", "B2", "A2"), pasadas)}
+        # Cada pasada pesa lo mismo en el efecto. Conservar también los resúmenes históricos.
+        a, b, c, d = (r["fps"] for r in individuales.values())
+        efecto = 100 * ((b + c) / (a + d) - 1)
+        ruido = {"A": 100 * (d / a - 1), "B": 100 * (c / b - 1)}
+        dibujos = [r["dibujos"] for r in individuales.values()]
+        motivos = []
+        if max(map(abs, ruido.values())) >= abs(efecto):
+            motivos.append("variación entre repeticiones igual o mayor al efecto")
+        if max(dibujos) > 1.03 * min(dibujos):
+            motivos.append("dibujos por cuadro difieren más de 3 %")
+        if k in ("pelea", "refugio"):
+            motivos.append("comparar al menos tres tandas ABBA")
+        tramos[k] = dict(A=resumen(pasadas[0][k] + pasadas[3][k]),
+                         B=resumen(pasadas[1][k] + pasadas[2][k]),
+                         pasadas=individuales, variacion_fps_pct=efecto,
+                         repeticion_pct=ruido, motivos=motivos,
+                         lectura="no concluyente" if motivos else "señal preliminar")
+    return tramos
+
 
 
 if __name__ == "__main__":

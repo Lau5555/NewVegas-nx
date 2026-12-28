@@ -278,8 +278,11 @@ def main():
                 compilaciones[etiqueta] = json.loads(Path("compilaciones.json").read_text())
         if not args.solo_control:
             salida = abba(resultados)
-            for r in salida.values():
-                r["variacion_fps_pct"] = (r["B"]["fps"] / r["A"]["fps"] - 1) * 100
+            for tramo, r in salida.items():
+                if any(n != 0 for n in compilaciones.values()):
+                    r["motivos"].append("compilaciones o recuento desconocido")
+                    r["lectura"] = "no concluyente"
+                print(tramo, f'{r["variacion_fps_pct"]:+.2f}%', r["lectura"], *r["motivos"])
             informe = {"tramos": salida, "compilaciones_ultimo_informe": compilaciones,
                        "variable": ETIQUETAS[args.opcion], "A": a0, "B": 1-a0}
             if any(n != 0 for n in compilaciones.values()):

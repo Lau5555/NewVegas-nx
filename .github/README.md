@@ -79,3 +79,9 @@ Then `nacptool` + `elf2nro` to make the NRO. With ~7 GB of RAM use `-j 1`; the f
 4. Launch it **as an application** (a forwarder, or hold R on a game), not from the album.
 
 License: as nv-rs. The port's own code follows the same terms.
+
+## Credits
+
+This port includes code and ideas from many projects, among them nv-rs, deko3d, uam, Mesa, libnx,
+renut-nx and bevy-horizon. Full list: [Credits](../switch/README.md#credits). License notices:
+[THIRD-PARTY-NOTICES.txt](../switch/THIRD-PARTY-NOTICES.txt).

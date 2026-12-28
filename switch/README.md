@@ -109,3 +109,36 @@ up and down, A (right) goes back. Lower in the list wins. The choice is saved in
 - Turning off a mod a save was made with can break that save: keep a copy.
 - In `entorno.txt`, `NVSW_MODS=0` starts without any of this and `NV_MODS_MENU=0` hides only the page.
 - Coming in the next build (not tested yet): a “Modo prueba” (test mode) row in the quick menu, nv-rs tab. While on, the game ignores the `[nv-rs ...]` keys without changing your `.ini` files. Takes effect on restart.
+
+## Credits
+
+This port stands on other people's work. Thank you to all of them.
+
+**Code included in the port or used to build it**
+
+- **[nv-rs](https://github.com/slaterain/nv-rs)** by slaterain and its contributors: the game engine this port is based on.
+- **phase-1ne** and the contributors of that nv-rs fork: much of the native game code. The authors are in the git history.
+- **[deko3d](https://github.com/devkitPro/deko3d)** and **[uam](https://github.com/devkitPro/uam)** by fincs and devkitPro: the graphics API and the shader compiler.
+- **[Mesa](https://www.mesa3d.org/)** and its nouveau driver: uam is built from their compiler code.
+- **[renut-nx](https://github.com/ChanseyIsTheBest/renut-nx)** by ChanseyIsTheBest, the Switch port of **[reNut](https://github.com/masterspike52/reNut)** by masterspike52: the version of uam used here, with ChanseyIsTheBest's shader passes, comes from it (the project was formerly called banjo-nx).
+- **[SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)**: shader compiler patches that came with that version.
+- **[libnx](https://github.com/switchbrew/libnx)** by switchbrew, and **[devkitA64](https://devkitpro.org/)** by devkitPro: the system library and the toolchain.
+- **[bevy-horizon](https://github.com/JohnUzoka/bevy-horizon)** by John Uzoka: Rust build setup and Switch support.
+
+**Ideas and references**
+
+These projects helped with ideas, measurements or comparison.
+
+- **[MKDD-NX](https://github.com/digdat0/mkdd-nx)** by digdat0: direct memory reads and code ordering.
+- **[celosia-nx](https://github.com/lemasterxar5/celosia-nx)** by lemasterxar5: the idea of drawing ahead of time; the code here is our own.
+- **[nfsmw-nx](https://github.com/StevensND/nfsmw-nx)** by StevensND: deko3d configuration.
+- **[futari-nx](https://github.com/ChanseyIsTheBest/futari-nx)** by ChanseyIsTheBest: moving SD card writes off the game thread.
+- **[Horizon NX](https://github.com/KoHaku743/horizon-nx)** by KoHaku743, the Switch port of **[Horizon](https://github.com/horizon-rust/horizon)** (Minecraft: Java Edition rewritten in Rust): the CPU boost while loading.
+- **[FNV-NX](https://github.com/CypherNoodle/FNV-NX)** by CypherNoodle: comparison and measurements.
+- **[fnv_decomp](https://github.com/momusdigital/fnv_decomp)** by momusdigital: the community decompilation of the game.
+- **NVTF (New Vegas Tick Fix)** by carxt, lStewieAl and jazzisparis: reference for timing fixes.
+
+**Testing on the console**: Lau5555 and auram.
+
+xNVSE, JIP LN NVSE, UI Organizer and JohnnyGuitar NVSE are credited in the [main README](../README.md#credits).
+License notices: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

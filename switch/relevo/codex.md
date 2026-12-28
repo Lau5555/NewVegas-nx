@@ -994,3 +994,7 @@ Sin nuevos cierres en ambas sesiones. El pánico al arrancar corresponde a
 la prueba interna de desenrollado. Verificados INI, autoguardados, listado
 de partidas y entorno restaurado. La Switch quedó en HOME libre al 68 %.
 Se conserva la carpeta aislada de prueba y menu-language.txt en español.
+
+### Publicación de prueba b269 (28/12)
+
+GitHub switch-b269 apunta a dc3ed0e12. NRO sin PGO idéntico al probado por SHA-256. Notas ES y EN. NVSW_CANALES_VISTA=1 opcional por la comparativa de b268. Falta aislar su efecto en b269 y probar sesiones largas. Sigue b257 como recomendada para jugar.

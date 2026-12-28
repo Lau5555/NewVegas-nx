@@ -998,3 +998,17 @@ Se conserva la carpeta aislada de prueba y menu-language.txt en español.
 ### Publicación de prueba b269 (28/12)
 
 GitHub switch-b269 apunta a dc3ed0e12. NRO sin PGO idéntico al probado por SHA-256. Notas ES y EN. NVSW_CANALES_VISTA=1 opcional por la comparativa de b268. Falta aislar su efecto en b269 y probar sesiones largas. Sigue b257 como recomendada para jugar.
+
+### Próxima actualización después de b269 · Controles y acabado
+
+Pedido para la próxima versión. Investigar e implementar por etapas, sin cambiar los valores actuales por defecto. Revisión de código, sin pruebas de consola.
+
+- [NX Controller Integration Guide](https://github.com/JohnJames29/NX-Controller-Integration-Guide/tree/9b14f5b33f9a5c91933bee775736eecbb2ae0fee/docs). Leer input-mapping, button-prompts, controller-pairing y performance. Son borradores. La guía no acredita pruebas propias en hardware de la reconexión. Adaptar las ideas al lector actual, sin sumar otro sondeo ni distribuir sus gráficos.
+- [ReNUT](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base/blob/5c5e409a9d31c5bc54c9ab34cb32f77b2c1c6a8d/sdk/src/input/switch/switch_input_driver.cpp#L171) sigue en la revisión de RENUT-Y-OVERLAYS.md. Interesan la tolerancia a cortes breves, el selector del sistema y la vibración fuera del hilo principal (líneas 612–623).
+
+**Orden propuesto**
+
+1. Avisos de botones coherentes. En crates/engine-platform/src/d3d9real/horizon_window.rs:586 se traduce por posición. Rastrear primero quién dibuja cada aviso y si ya lo corrige. Usar la misma tabla para acción y botón físico mostrado. Comprobar A/B, X/Y, gatillos, mantener y combinaciones en diálogo, inventario, VATS, mapa y panel ES/EN. Evitar doble inversión y que L+R+− dispare acciones. Evaluar A confirmar y B volver en menús como opción independiente del combate.
+2. Reconexión y regreso de HOME. Revisar padUpdate y feed.step (horizon_window.rs:789–804) y MandoConsola (xinput.rs:266). Distinguir reposo del mando de una desconexión. Soltar entradas al perder foco o mando, esperar antes de avisar y ofrecer el selector de mandos si falta el jugador. Probar Lite, Pro, cambio de mando y suspensión con ZR pulsado. Sin disparos al volver ni ventanas repetidas.
+3. Ajustes opcionales. Seguir qué ruta usa la zona muerta de horizon_window.rs:289 antes de sumar otra. Probar calibración por stick con vista previa y restauración. MandoConsola::set_state (xinput.rs:318) descarta vibración. En mandos compatibles enviar sólo cambios, respetar la opción del juego y detener al desconectar, suspender y salir. Omitir en controles integrados de Lite.
+4. Tirones. Comparar variantes de shaders y pipelines que faltan en dos visitas idénticas. Precargar en pantalla de carga sólo las frecuentes. Medir arranque, memoria pico, peores cuadros, p95 y demora del giro frente a b269. No atribuir mejoras de FPS a controles. Mantener pendientes los ajustes gráficos en vivo de la sección anterior.

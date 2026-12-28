@@ -84,3 +84,9 @@ NVSW_GRUPO_LECTURA=1 clasifica la disposición al crearla. Cuando todas las entr
 ### directo (desde b271)
 
 NVSW_BINDING_DIRECTO=1 usa índices para series consecutivas en la preparación de dibujos. Deja riesgos y lectura apagados. La marca del registro sólo confirma la preparación de una serie. Para evaluar el efecto, comparar tiempo de cola y p95 con igual cantidad de dibujos en exterior y casino. Revisar también materiales, texturas y animación con iluminación cambiante.
+
+### constantes (desde b271)
+
+Perfil independiente de NVSW_CONSTANTES. En B, cada 60 presentaciones con comparaciones aparece una línea [constantes]. Cada pasada deja constantes.json con sumas para vértices y píxeles por separado. La cantidad de bloques comparados excluye el primer bloque, los vacíos y las lecturas que exceden el tamaño anterior. El contador de bytes omitidos incluye el redondeo a 256 B. En A no hay diagnóstico y los ceros significan apagado.
+
+Las cifras son de la sesión completa, incluidas cargas. No atribuirlas a un personaje ni a una zona. Comparar p95, tiempo de dibujo, tirones y número de envíos por tramo. Revisar personajes en movimiento y cambios de cámara, transparencias y luces. Si comparar cuesta más de lo que ahorra, mantener apagado.

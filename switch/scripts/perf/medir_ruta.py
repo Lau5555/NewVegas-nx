@@ -14,7 +14,7 @@ from validar_ruta import abba, exigir, resumen, validar
 RUTA = Path(__file__).with_name("ruta-abba.txt")
 SAVES = "own/game/Documents/My Games/FalloutNV/Saves/"
 OPCIONES = {
-    "directo": "NVSW_BINDING_DIRECTO",
+    "constantes": "NVSW_CONSTANTES", "directo": "NVSW_BINDING_DIRECTO",
     "riesgos": "NVSW_RIESGOS_LOCAL", "lectura": "NVSW_GRUPO_LECTURA",
     "canales": "NVSW_CANALES_VISTA", "alfa": "NVSW_ALFA_GPU",
     "grupos": "NVSW_GRUPO_TEXTURAS", "c0": "NVSW_SELECCION_C0",
@@ -157,6 +157,30 @@ def retirar(a, ruta, csv):
     exigir(not ORDENES & a.listing(), "limpieza incompleta")
 
 
+def resumen_constantes(lineas, activo):
+    patron = re.compile(
+        r"\[constantes\] fin=(\d+) comparados=\[(\d+), (\d+)\] "
+        r"iguales=\[(\d+), (\d+)\] bytes_omitidos=\[(\d+), (\d+)\]$")
+    totales = {k: dict(comparados=0, iguales=0, bytes_omitidos=0) for k in ("vertices", "pixeles")}
+    ventanas = 0
+    for linea in lineas:
+        if "[constantes]" not in linea:
+            continue
+        m = patron.search(linea)
+        exigir(m is not None, "registro de constantes incompleto")
+        fin, cv, cp, iv, ip, bv, bp = map(int, m.groups())
+        exigir(fin % 60 == 0 and cv + cp > 0, "ventana de constantes inválida")
+        for etapa, c, i, b in (("vertices", cv, iv, bv), ("pixeles", cp, ip, bp)):
+            exigir(i <= c and b % 256 == 0 and 256 * i <= b <= 4096 * i,
+                   "cuentas de constantes incompatibles")
+            totales[etapa]["comparados"] += c
+            totales[etapa]["iguales"] += i
+            totales[etapa]["bytes_omitidos"] += b
+        ventanas += 1
+    exigir(bool(ventanas) == bool(activo), "uso de constantes no coincide con el modo")
+    return dict(ventanas=ventanas, **totales)
+
+
 def pasada(a, version, esperado, base, opcion, valor, carpeta):
     libre(a)
     exigir(a.kit("sysinfo")["battery"] >= 24, "batería insuficiente")
@@ -218,6 +242,9 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     if opcion == "lote":
         usado = b"[lote] escrituras compartidas " in actual
         exigir(usado == bool(valor), "uso de lote compartido no coincide con el modo")
+    if opcion == "constantes":
+        conteo = resumen_constantes(lineas, valor)
+        Path("constantes.json").write_text(json.dumps(conteo, indent=2))
     if opcion == "directo":
         exigir((b"[binding] serie consecutiva preparada" in actual) == bool(valor),
                "preparación de binding directo no coincide con el modo")
@@ -250,7 +277,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(args.opcion not in ("riesgos", "lectura", "directo") or numero >= 271, "opción requiere b271")
+    exigir(args.opcion not in ("riesgos", "lectura", "directo", "constantes") or numero >= 271, "opción requiere b271")
     exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "offsets", *ARMADOS) else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")

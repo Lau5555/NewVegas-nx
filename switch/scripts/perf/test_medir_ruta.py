@@ -166,6 +166,24 @@ class TestRuta(unittest.TestCase):
         with patch(__name__ + ".LOG", b"[mips] niveles 1, relleno diferido 248 B, transferidos sin duplicar 8 B\n" + LOG):
             self.assertEqual(len(self.pasada("mips")["sitio"]), 20)
 
+    def test_constantes_por_etapa(self):
+        linea = "[constantes] fin=60 comparados=[7, 10] iguales=[2, 3] bytes_omitidos=[512, 1536]"
+        r = m.resumen_constantes([linea, linea.replace("fin=60", "fin=120")], 1)
+        self.assertEqual(r["vertices"]["bytes_omitidos"], 1024)
+        self.assertEqual(r["pixeles"]["iguales"], 6)
+        with patch(__name__ + ".LOG", linea.encode() + b"\n" + LOG):
+            self.pasada("constantes")
+            self.assertEqual(json.loads(Path("constantes.json").read_text())["ventanas"], 1)
+
+    def test_constantes_incoherentes(self):
+        linea = "[constantes] fin=60 comparados=[1, 0] iguales=[1, 0] bytes_omitidos=[256, 0]"
+        for filas, modo in [([], 1), ([linea], 0), ([linea[:-1]], 1),
+                            ([linea.replace("256", "255")], 1),
+                            ([linea.replace("iguales=[1", "iguales=[2")], 1)]:
+            with self.assertRaises(ValueError):
+                m.resumen_constantes(filas, modo)
+        self.assertEqual(m.resumen_constantes([], 0)["ventanas"], 0)
+
     def test_directo_aislado(self):
         _, cambios = m.perfil(BASE, "directo", 1, "salida")
         self.assertEqual(cambios["NVSW_GRUPO_LECTURA"], "0")

@@ -1143,3 +1143,20 @@ Rama local/codex-b270. NVSW_MIPS_COMPACTOS=1, apagado de fábrica. Device::uploa
 NVSW_TEXKILL_VECTOR=1 usa any con cuatro comparaciones estrictas sólo para máscara completa. Apagado o parcial conserva la expresión anterior. En modelo local de SLS2000 bajaron las ramas UIF de 68 a 65. UAM generó 64 bytes menos en SLS2000, SLS2017, SLS2033 y SKIN2000, sin bajar registros. Ejemplos con fixup, falta medir con canales en vista. No implica más FPS.
 
 203 pruebas de render y 16 de guion OK tras liberar caché temporal propia por cuota. El modelo cubre 2401 combinaciones con NaN, infinitos y ceros de ambos signos. Falta validar hardware, siluetas y tiempos en ABBA texkill sin máscara alfa. Sin CI ni consola.
+
+### 28/12 · local/codex-b270 · iluminación y recortes · 407b67df4
+
+El modelo anterior usaba multiplicación estricta. En sm/wgsl.rs, prelude selecciona fast_prelude por defecto en Horizon. Repetí la comparación con sus sustituciones y canales en vista. En cinco shaders, escribir a.xyz * a.xyz en lugar de dp3(a,a) dentro de nrm cambió el intermedio pero no el tamaño ni los registros. Se conserva nrm.
+
+Modelo local Naga/UAM, bytes de código por shader. Sin medidas de tiempo en Switch.
+
+| Shader | Base | Máscara | TEXKILL | Ambos |
+|---|---:|---:|---:|---:|
+| SLS2000 | 2384 | 1952 | 2240 | 1816 |
+| SLS2002 | 1888 | 1464 | sin cambio | 1464 |
+| SLS2017 | 3120 | 2688 | 2976 | 2552 |
+| SLS2033 | 5144 | 4720 | 5008 | 4576 |
+| SKIN2000 | 3616 | 3192 | 3456 | 3032 |
+| STB1009 | 696 | 272 | sin cambio | 272 |
+
+Perfil recortes en medir_ruta.py. Pasaron 17 pruebas locales, incluida la selección conjunta. Falta ejecutar ABBA en hardware y comprobar transparencias, p95 y recompilaciones. Sin CI ni consola.

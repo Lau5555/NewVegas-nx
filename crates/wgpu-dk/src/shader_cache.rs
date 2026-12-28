@@ -398,9 +398,14 @@ static TRADUCTOR: LazyLock<u128> = LazyLock::new(|| {
 
 static PREVIA: LazyLock<bool> = LazyLock::new(|| std::env::var("NVSW_SHADER_PREVIA").map_or(true, |v| v.trim() != "0"));
 
+// b270: reutilizar la etapa en RAM aun con NVSW_SHADER_PREVIA=0. Sólo evita los
+// registros pre- de la SD. Los programas uam- siguen usando la caché habitual.
+static SOLO_RAM: LazyLock<bool> = LazyLock::new(|| std::env::var("NVSW_ETAPAS_RAM").is_ok_and(|v| v.trim() == "1"));
+const MAX_ETAPAS_RAM: usize = 1024;
+
 /// Si la caché previa está prendida (por omisión sí).
 pub(crate) fn previa_activa() -> bool {
-    *PREVIA
+    *PREVIA || *SOLO_RAM
 }
 
 /// La huella de un texto (el WGSL de un módulo, una vez al crearlo).
@@ -507,6 +512,16 @@ pub(crate) fn previa(
     hacer: impl FnOnce() -> Result<Etapa, String>,
 ) -> Result<Etapa, String> {
     let key = clave_previa(stage, wgsl, entrada, mapa);
+    resolver_etapa(stage, key, des, *SOLO_RAM, hacer)
+}
+
+fn resolver_etapa(
+    stage: i32,
+    key: u128,
+    des: Option<&Desglose>,
+    solo_ram: bool,
+    hacer: impl FnOnce() -> Result<Etapa, String>,
+) -> Result<Etapa, String> {
     if let Some(e) = tomar(&MEMORIA, des).get_or_insert_with(HashMap::new).get(&key) {
         PREVIA_STATS.lock().unwrap().memoria += 1;
         if let Some(des) = des {
@@ -516,8 +531,12 @@ pub(crate) fn previa(
     }
     // En el encabezado: la etapa marcada como previa, y sin largo de fuente.
     let tag = 0x100 | stage;
-    let flags = uam_flags();
-    let path = DIR.as_ref().map(|dir| dir.join(format!("pre-{UAM}-f{flags}-v{PRE_FORMAT}-{key:032x}.dksh")));
+    let path = if solo_ram {
+        None
+    } else {
+        let flags = uam_flags();
+        DIR.as_ref().map(|dir| dir.join(format!("pre-{UAM}-f{flags}-v{PRE_FORMAT}-{key:032x}.dksh")))
+    };
     if let Some(path) = &path {
         let leyendo = Instant::now();
         let leido = load(path, key, tag, 0);
@@ -551,13 +570,54 @@ pub(crate) fn previa(
             Desglose::sumar(&des.sd_escribe, escribiendo.elapsed());
         }
     }
-    tomar(&MEMORIA, des).get_or_insert_with(HashMap::new).insert(key, e.clone());
+    // El DKSH se comparte por Arc con HECHOS. Limitar las claves y sus tablas de
+    // texturas, sin expulsar las anteriores ni alterar la etapa que pide el dibujo.
+    recordar(tomar(&MEMORIA, des).get_or_insert_with(HashMap::new), key, &e, solo_ram);
     Ok(e)
+}
+
+fn recordar(cache: &mut HashMap<u128, Etapa>, key: u128, e: &Etapa, solo_ram: bool) {
+    if !solo_ram || cache.len() < MAX_ETAPAS_RAM {
+        cache.insert(key, e.clone());
+    }
 }
 
 #[cfg(test)]
 mod pruebas_previa {
     use super::*;
+
+    #[test]
+    fn etapas_ram_conservan_las_primeras_al_llenarse() {
+        let mut cache = HashMap::new();
+        let e: Etapa = (Arc::from(&[1u8][..]), Vec::new());
+        for k in 0..=MAX_ETAPAS_RAM {
+            recordar(&mut cache, k as u128, &e, true);
+        }
+        assert_eq!(cache.len(), MAX_ETAPAS_RAM);
+        assert!(cache.contains_key(&0));
+        assert!(!cache.contains_key(&(MAX_ETAPAS_RAM as u128)));
+        recordar(&mut cache, MAX_ETAPAS_RAM as u128, &e, false);
+        assert_eq!(cache.len(), MAX_ETAPAS_RAM + 1);
+    }
+
+    #[test]
+    fn etapas_ram_reutilizan_programa_y_ranuras_sin_guardar_errores() {
+        let mut mapa = naga::back::glsl::BindingMap::default();
+        let textura = naga::ResourceBinding { group: 3, binding: 4 };
+        mapa.insert(textura, 5);
+        let key = clave_previa(4, huella("prueba de etapa RAM"), Some("main"), &mapa);
+        let fallo = resolver_etapa(4, key, None, true, || Err("fallo".into()));
+        assert!(fallo.is_err());
+        let e: Etapa = (Arc::from(&[4u8, 7, 9][..]), vec![Combinada { ranura: 5, textura, muestreador: None }]);
+        let mut primera = resolver_etapa(4, key, None, true, || Ok(e.clone())).unwrap();
+        primera.1.clear();
+        let segunda = resolver_etapa(4, key, None, true, || panic!("traducción repetida")).unwrap();
+        assert!(Arc::ptr_eq(&e.0, &segunda.0));
+        assert_eq!(e.1, segunda.1);
+        mapa.insert(textura, 6);
+        let otra = clave_previa(4, huella("prueba de etapa RAM"), Some("main"), &mapa);
+        assert!(resolver_etapa(4, otra, None, true, || Err("otra ranura".into())).is_err());
+    }
 
     #[test]
     fn ida_y_vuelta_y_clave() {

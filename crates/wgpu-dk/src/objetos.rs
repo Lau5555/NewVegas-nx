@@ -622,16 +622,20 @@ impl BufferDk {
         b
     }
 
+    fn encolar(this: &Arc<Self>, desde: u64, datos: crate::memoria::DatosBuffer) {
+        let e = crate::memoria::Escritura::Buffer { buffer: this.clone(), desde, datos };
+        if crate::memoria::anotar(e) {
+            crate::ejecutar::vaciar();
+        }
+    }
+
     /// `write_buffer`: en la consola queda pendiente para el próximo envío.
     pub(crate) fn escribir(this: &Arc<Self>, desde: u64, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         if this.nativa != 0 {
-            let e = crate::memoria::Escritura::Buffer { buffer: this.clone(), desde, datos: bytes.to_vec() };
-            if crate::memoria::anotar(e) {
-                crate::ejecutar::vaciar();
-            }
+            Self::encolar(this, desde, crate::memoria::DatosBuffer::Copia(bytes.to_vec()));
             return;
         }
         let mut d = this.sombra.lock().unwrap();
@@ -642,6 +646,76 @@ impl BufferDk {
     #[cfg(test)]
     pub(crate) fn leer(&self, rango: Range<usize>) -> Vec<u8> {
         self.sombra.lock().unwrap()[rango].to_vec()
+    }
+}
+
+// Contadores acumulados sólo de la ruta optativa. No son memoria residente.
+static LOTES_BYTES: AtomicU64 = AtomicU64::new(0);
+static LOTES_PENDIENTES: AtomicU64 = AtomicU64::new(0);
+static LOTES_COMPARTIDOS: AtomicU64 = AtomicU64::new(0);
+
+/// Los cuatro vectores del lote de dibujo. No compartir escrituras chicas:
+/// para ellas el contador de referencias puede costar más que la copia.
+#[derive(Default)]
+pub struct LoteCompartido([Option<Arc<Vec<u8>>>; 4]);
+
+impl LoteCompartido {
+    pub fn nuevo() -> Option<Self> {
+        static ACTIVO: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| std::env::var("NVSW_LOTE_COMPARTIDO").is_ok_and(|v| v.trim() == "1"));
+        (*ACTIVO).then(Self::default)
+    }
+
+    fn tomar(&mut self, i: usize, bytes: &mut Vec<u8>) -> Option<crate::memoria::DatosBuffer> {
+        let slot = self.0.get_mut(i)?;
+        if bytes.len() < 64 * 1024 || slot.is_some() {
+            return None;
+        }
+        let datos = Arc::new(std::mem::take(bytes));
+        *slot = Some(datos.clone());
+        Some(crate::memoria::DatosBuffer::Lote(datos))
+    }
+
+    /// Sólo reemplaza write_buffer con offset cero. Si devuelve false, el llamador
+    /// conserva los bytes y debe usar la API normal.
+    pub fn escribir(&mut self, i: usize, cola: &wgpu::Queue, buffer: &wgpu::Buffer, bytes: &mut Vec<u8>) -> bool {
+        if cola.as_custom::<Cola>().is_none() {
+            return false;
+        }
+        let Some(b) = buffer.as_custom::<Buffer>() else { return false };
+        if b.0.nativa == 0 || bytes.len() as u64 > b.0.tam {
+            return false;
+        }
+        let Some(datos) = self.tomar(i, bytes) else { return false };
+        let n = datos.len() as u64;
+        BufferDk::encolar(&b.0, 0, datos);
+        LOTES_BYTES.fetch_add(n, Ordering::Relaxed);
+        let escritos = LOTES_COMPARTIDOS.fetch_add(1, Ordering::Relaxed) + 1;
+        if escritos == 1 || escritos % 1200 == 0 {
+            crate::marca(&format!(
+                "[lote] escrituras compartidas {escritos}, {} KiB sin duplicar, {} pendientes al devolver al pool",
+                LOTES_BYTES.load(Ordering::Relaxed) >> 10,
+                LOTES_PENDIENTES.load(Ordering::Relaxed)
+            ));
+        }
+        true
+    }
+
+    /// Sólo devolver al pool almacenamiento exclusivo. Si sigue pendiente en otra
+    /// entrega, esa escritura conserva el Arc hasta completar la copia.
+    pub fn recuperar(self, bytes: &mut [Vec<u8>; 4]) {
+        for (slot, original) in bytes.iter_mut().zip(self.0) {
+            let Some(arc) = original else { continue };
+            match Arc::try_unwrap(arc) {
+                Ok(mut v) => {
+                    v.clear();
+                    *slot = v;
+                }
+                Err(_) => {
+                    LOTES_PENDIENTES.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
     }
 }
 
@@ -1789,4 +1863,61 @@ impl SurfaceOutputDetailInterface for Salida {
     fn texture_discard(&self) {}
 
     fn texture_release(&self) {}
+}
+
+#[cfg(test)]
+mod pruebas_lote {
+    use super::LoteCompartido;
+
+    #[test]
+    fn lote_no_duplica_y_devuelve_la_misma_reserva() {
+        let mut bytes: [Vec<u8>; 4] = std::array::from_fn(|i| {
+            (0..65536 + i * 1001).map(|n| (n * 37 + i) as u8).collect()
+        });
+        let originales = bytes.clone();
+        let punteros = bytes.each_ref().map(Vec::as_ptr);
+        let mut lote = LoteCompartido::default();
+        for (i, slot) in bytes.iter_mut().enumerate() {
+            let datos = lote.tomar(i, slot).unwrap();
+            assert_eq!(datos.as_ptr(), punteros[i]);
+            assert_eq!(&*datos, &originales[i]);
+            assert!(slot.is_empty());
+        }
+        lote.recuperar(&mut bytes);
+        for (i, slot) in bytes.iter().enumerate() {
+            assert_eq!(slot.as_ptr(), punteros[i]);
+            assert!(slot.is_empty());
+        }
+    }
+
+    #[test]
+    fn lote_pendiente_no_puede_reutilizarse() {
+        let mut lote = LoteCompartido::default();
+        let mut bytes = [vec![17; 1024 * 1024], vec![], vec![], vec![]];
+        let datos = lote.tomar(0, &mut bytes[0]).unwrap();
+        let (fin, esperar) = std::sync::mpsc::channel();
+        let lector = std::thread::spawn(move || {
+            esperar.recv().unwrap();
+            assert!(datos.iter().all(|b| *b == 17));
+        });
+        lote.recuperar(&mut bytes);
+        assert_eq!(bytes[0].capacity(), 0);
+        bytes[0].resize(1024 * 1024, 18);
+        fin.send(()).unwrap();
+        lector.join().unwrap();
+    }
+
+    #[test]
+    fn lote_rechazado_entrega_el_original_al_camino_normal() {
+        let mut lote = LoteCompartido::default();
+        let mut bytes = vec![9; 65535];
+        assert!(lote.tomar(0, &mut bytes).is_none());
+        assert_eq!(bytes, vec![9; 65535]);
+        bytes.push(9);
+        assert!(lote.tomar(4, &mut bytes).is_none());
+        let _primero = lote.tomar(0, &mut bytes).unwrap();
+        let mut otro = vec![4; 65536];
+        assert!(lote.tomar(0, &mut otro).is_none());
+        assert_eq!(otro, vec![4; 65536]);
+    }
 }

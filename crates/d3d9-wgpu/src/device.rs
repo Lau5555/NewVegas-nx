@@ -3514,15 +3514,25 @@ impl Device {
                 panic!("a planted queue thread panic (tests)");
             }
             let mut bytes = bytes;
-            for (buffer, b) in targets.iter().zip(bytes.iter_mut()) {
+            #[cfg(target_os = "horizon")]
+            let mut shared = wgpu_deko3d::LoteCompartido::nuevo();
+            for (_slot, (buffer, b)) in targets.iter().zip(bytes.iter_mut()).enumerate() {
                 if !b.is_empty() {
                     hitch::timed(hitch::Call::WriteBuffer, || {
+                        #[cfg(target_os = "horizon")]
+                        if shared.as_mut().is_some_and(|s| s.escribir(_slot, queue, buffer, b)) {
+                            return;
+                        }
                         queue.write_buffer(buffer, 0, b)
                     });
                     b.clear();
                 }
             }
             submit_in_parts(queue, finish_batch(finishing, encoder), &parts, &submits);
+            #[cfg(target_os = "horizon")]
+            if let Some(s) = shared {
+                s.recuperar(&mut bytes);
+            }
             pool.lock().unwrap_or_else(|e| e.into_inner()).push(bytes);
         }));
     }

@@ -36,6 +36,22 @@ fn una_funcion_que_no_esta_se_rechaza() {
 }
 
 #[test]
+fn lote_sin_buffer_nativo_conserva_el_camino_normal() {
+    let (device, queue) = dispositivo();
+    let b = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 65536,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut lote = crate::LoteCompartido::default();
+    let mut bytes = vec![39u8; 65536];
+    assert!(!lote.escribir(0, &queue, &b, &mut bytes));
+    queue.write_buffer(&b, 0, &bytes);
+    assert_eq!(b.as_custom::<crate::objetos::Buffer>().unwrap().0.leer(0..65536), vec![39u8; 65536]);
+}
+
+#[test]
 fn write_buffer_y_el_mapeo_ven_los_mismos_bytes() {
     let (device, queue) = dispositivo();
     let b = device.create_buffer(&wgpu::BufferDescriptor {

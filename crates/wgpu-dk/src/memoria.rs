@@ -18,11 +18,30 @@ const TOPE: usize = 32 << 20;
 /// Alineación de cada escritura dentro del intermedio (la de filas de copia de wgpu).
 const ALINEACION: usize = 256;
 
+/// Tanto las escrituras prestadas como las del lote tienen datos inmutables hasta
+/// copiarlos al intermedio de la GPU. Compartir el Vec evita copiar su contenido.
+#[derive(Debug)]
+pub(crate) enum DatosBuffer {
+    Copia(Vec<u8>),
+    Lote(Arc<Vec<u8>>),
+}
+
+impl std::ops::Deref for DatosBuffer {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Copia(v) => v,
+            Self::Lote(v) => v,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Escritura {
     /// wgpu promete buffers en cero; los que la CPU no escribe al crearse se limpian en la GPU.
     Cero { buffer: Arc<BufferDk> },
-    Buffer { buffer: Arc<BufferDk>, desde: u64, datos: Vec<u8> },
+    Buffer { buffer: Arc<BufferDk>, desde: u64, datos: DatosBuffer },
     /// `datos` ya viene con filas de `fila` bytes y `filas` filas (de bloques) por capa.
     Textura { destino: CopiaDeTextura, fila: u32, filas: u32, tam: wgpu::Extent3d, datos: Vec<u8> },
 }
@@ -31,7 +50,8 @@ impl Escritura {
     fn bytes(&self) -> usize {
         match self {
             Escritura::Cero { .. } => 0,
-            Escritura::Buffer { datos, .. } | Escritura::Textura { datos, .. } => datos.len(),
+            Escritura::Buffer { datos, .. } => datos.len(),
+            Escritura::Textura { datos, .. } => datos.len(),
         }
     }
 }

@@ -131,6 +131,11 @@ This port exists because of the work of:
 - **[phase-1ne](https://github.com/phase-1ne)**, whose [nv-rs fork](https://github.com/phase-1ne/nv-rs)
   provided nearly all of the native code used here. That work continues in the
   [Mojave Conservation Initiative](https://github.com/phase-1ne/mojave-ci).
+- **The people who worked with phase-1ne on that fork:** [5omeOtherGuy](https://github.com/5omeOtherGuy),
+  [Bipboop-beep](https://github.com/Bipboop-beep), scorpia,
+  [pt3r-dot-dev](https://github.com/pt3r-dot-dev), [rubengarciavilches](https://github.com/rubengarciavilches),
+  [LuMarans30](https://github.com/LuMarans30), [sonicrules1234](https://github.com/sonicrules1234) and
+  [grazelandsnomad](https://github.com/grazelandsnomad).
 
 And personal thanks to:
 

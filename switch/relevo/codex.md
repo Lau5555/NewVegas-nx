@@ -1127,3 +1127,13 @@ Rama local/codex-b270. NVSW_MIPS_COMPACTOS=1, apagado de fábrica. Device::uploa
 **Estimación de tamaño.** Para una cadena completa BC1 cuadrada de 1024 hasta 1 se guardan 699064 bytes útiles frente a 704768 con alineación, diferencia de 5704 bytes. Cuando la cola ya tiene los vectores propios también se evita duplicarlos durante la transferencia. No sumar esas cifras como memoria liberada simultánea. El intermedio de GPU no se achica. No hay mediciones de FPS, fragmentación ni cierres con esta opción.
 
 **Pendiente.** En una build autorizada, modo mips de medir_ruta.py con lote apagado. El guion exige [mips] sólo en B. Comparar tiempos de carga, mínimos de memoria, p95 y peores cuadros, observar superficies a distintas distancias, carteles, pelo y rejas. Si hay regresión, aislar el coste de rellenar filas en memoria mapeada. Evaluar junto con lote sólo tras aislar cada efecto.
+
+### 28/12 · local/codex-b270 · alfa en tiroteos
+
+**Medido en registros b266.** En los seis pares más frecuentes por ventana de tiros (fin 2400 a 2760, 420 cuadros), STB1009 aparece 20 644 veces con SLS1017 y SLS1S001, al menos 49,15 dibujos/cuadro. No figura entre los seis primeros en cuerpo a cuerpo o criaturas. Eso no identifica el efecto ni su costo. Los dibujos con prueba alfa en los tramos completos son 172,2 / 171,0 / 238,1 respectivamente. No explican por cantidad la diferencia entre humanos.
+
+**Cambio 5201c364e.** En sm/wgsl.rs, pixel_entry, NVSW_ALFA_MASCARA=1 sustituye el switch por un bit de rechazo. Mantiene umbrales, redondeo y descarte. Apagado conserva el texto anterior. Comprobados los cuatro pares de booleanos con funciones 0 a 255 y u32::MAX, y validado el WGSL. Pasaron 202 pruebas de render tras liberar temporales por cuota. rustfmt señala dos diferencias previas fuera del cambio.
+
+**Modelo local.** Naga 30.0.1 y UAM sobre seis ejemplos con la sustitución aislada redujeron el código entre 424 y 432 bytes. STB1009 pasó de 696 a 272 bytes y maxGPR de 6 a 4. No mide tiempo GPU. La función siempre verdadera podría perder un atajo.
+
+**Pendiente.** Perfil mascara (500d98653), 15 pruebas simuladas OK. Ruta exterior con ocho armados, distinta del escenario histórico. Verificar uso efectivo del shader, calentamiento, p95, FPS y bordes transparentes en ABBA. Sin build ni consola.

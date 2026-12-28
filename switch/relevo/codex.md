@@ -952,3 +952,45 @@ Push de la rama de prueba autorizado y verificado en `dc3ed0e12`.
 solicitado el 28/12, 07:27 ART con el SHA completo, jobs=1 y uam=renut.
 Trabajo nro en ejecución al consultar. Pendiente confirmar el resultado.
 No se cambió la rama principal ni se instaló el NRO.
+
+## b269 · Instalación y prueba en Switch del 28/12
+
+CI 52275798685 completado sobre dc3ed0e12. ZIP, ELF y NRO verificados.
+Ruta B leída de vuelta y comparada byte por byte, SHA-256 del NRO
+`2cb4ae7d79e29fa30c2b9f2e55dc8acb3b2422192f676ebaa86afadf0b8a5eb4`.
+Respaldo b268 verificado. No se cambió la ruta principal.
+
+**Primera sesión.** Versión 0.269 en el registro. Carga de exterior con
+NV_SAVE_OUT aislado. Español → inglés → español sin reiniciar, cuatro pestañas
+en inglés, lista de mods visible, idioma guardado en es y comprobado al
+reabrir. La lista Debug anterior mostró la acción nueva sin cambiar el
+archivo. El registro confirmó una ejecución de tmm 1 1 0. Se vieron marcadores
+en dos áreas del mapa. No se viajó ni se verificó cada lugar ni se guardó.
+Oclusión OFF → 0.5 → 0.7 → 1.0 → OFF. Registro de ON y OFF en Present,
+la escena nocturna se oscureció por pasos con el panel encima. Repetir de
+día para revisar matices. Se salió desde HOME sin guardar cambios gráficos.
+
+**Segunda sesión.** Selección C0 y canales en vista activos sólo en la
+medición, con tiempos GPU y contadores de física. Aparecen los tres tamaños
+esperados de los VS experimentales. Ruta completa de 3624 cuadros.
+
+| Tramo | FPS | p95 ms | Peor ms | Dibujos/cuadro |
+|---|---:|---:|---:|---:|
+| Lucky 38 | 27,96 | 41,1 | 45,0 | 2310 |
+| Refugio 3 | 23,02 | 55,0 | 112,0 | 1104 |
+| Exterior | 25,78 | 44,3 | 113,6 | 1183 |
+| Pelea, 16 solicitados | 17,57 | 75,4 | 148,9 | 1518 |
+| Caída | 18,35 | 73,6 | 142,8 | 1537 |
+| Tras las bajas | 19,96 | 56,8 | 112,4 | 1529 |
+
+Sin rotura HDR evidente en las capturas del refugio. La GPU se estima en
+52,3 ms por cuadro de pelea. Sin comparación 0/1/1/0 aún. No atribuir a C0
+una mejora. El monitor de PC terminó con 143 durante la ruta y se reanudó
+sobre la misma sesión. Faltan capturas en ese intervalo, el CSV del juego
+está completo. HOME virtual no respondió al primer cierre. Tras abrir el
+panel con el mando virtual funcionó HOME, X y confirmación normal.
+
+Sin nuevos cierres en ambas sesiones. El pánico al arrancar corresponde a
+la prueba interna de desenrollado. Verificados INI, autoguardados, listado
+de partidas y entorno restaurado. La Switch quedó en HOME libre al 68 %.
+Se conserva la carpeta aislada de prueba y menu-language.txt en español.

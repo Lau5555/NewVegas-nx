@@ -752,6 +752,17 @@ pub fn game_shadow_sampler(p: &Program) -> Option<u32> {
         .map(|c| u32::from(c.index))
 }
 
+// One byte per (gt, ge) in binary order. Bit f rejects D3DCMPFUNC f.
+// Keep the original float comparisons and accept unknown functions.
+const ALPHA_REJECT: u32 = 0x1e9a66aa;
+
+fn alpha_mask(s: &mut String) {
+    let _ = write!(
+        s,
+        "    if (f < 8u) {{\n        let bit = (u32(gt) << 4u) | (u32(ge) << 3u) | f;\n        if (((0x{ALPHA_REJECT:08x}u >> bit) & 1u) != 0u) {{ discard; }}\n    }}\n"
+    );
+}
+
 /// Converts a shader to WGSL, linked as `link` says.
 pub fn convert(p: &Program, link: &Link) -> Result<String, Error> {
     static SELECT_C0: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1277,9 +1288,18 @@ impl Gen<'_> {
                 s,
                 "    let x = floor(saturate(oC0.w) * 4096.0);\n    let f = u32({sys}.y);\n    let gt = x > {sys}.x;\n    let ge = x > {sys}.z;\n"
             );
-            s.push_str(
-                "    if (f != 8u) {\n        var ok = true;\n        switch f {\n            case 1u: { ok = false; }\n            case 2u: { ok = !ge; }\n            case 3u: { ok = ge && !gt; }\n            case 4u: { ok = !gt; }\n            case 5u: { ok = gt; }\n            case 6u: { ok = !(ge && !gt); }\n            case 7u: { ok = ge; }\n            default: { ok = true; }\n        }\n        if (!ok) { discard; }\n    }\n",
-            );
+            static MASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if cfg!(target_os = "horizon")
+                && *MASK.get_or_init(|| {
+                    std::env::var("NVSW_ALFA_MASCARA").is_ok_and(|v| v.trim() == "1")
+                })
+            {
+                alpha_mask(&mut s);
+            } else {
+                s.push_str(
+                    "    if (f != 8u) {\n        var ok = true;\n        switch f {\n            case 1u: { ok = false; }\n            case 2u: { ok = !ge; }\n            case 3u: { ok = ge && !gt; }\n            case 4u: { ok = !gt; }\n            case 5u: { ok = gt; }\n            case 6u: { ok = !(ge && !gt); }\n            case 7u: { ok = ge; }\n            default: { ok = true; }\n        }\n        if (!ok) { discard; }\n    }\n",
+                );
+            }
         }
         s.push_str("    var out: Out;\n");
         for k in 0..4 {
@@ -2159,6 +2179,28 @@ mod tests {
     /// b222: the shader for draws without the alpha test is the other one less the test: no
     /// `discard` left in it, and nothing else changed.
     #[test]
+    fn alpha_mask_matches_every_comparison() {
+        for gt in [false, true] {
+            for ge in [false, true] {
+                for f in (0u32..=255).chain([u32::MAX]) {
+                    let keep = match f {
+                        1 => false,
+                        2 => !ge,
+                        3 => ge && !gt,
+                        4 => !gt,
+                        5 => gt,
+                        6 => !(ge && !gt),
+                        7 => ge,
+                        _ => true,
+                    };
+                    let bit = (u32::from(gt) << 4) | (u32::from(ge) << 3) | f;
+                    assert_eq!(keep, f >= 8 || (ALPHA_REJECT >> bit) & 1 == 0);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_opaque_variant_only_loses_the_alpha_test() {
         let ps = [
             0xFFFF_0200,
@@ -2183,6 +2225,10 @@ mod tests {
         assert!(!opaque.contains("discard"), "{opaque}");
         let from = tested.find("    let x = floor(saturate(oC0.w)").unwrap();
         let to = tested.find("    var out: Out;").unwrap();
+        let mut masked = tested[..tested.find("    if (f != 8u)").unwrap()].to_owned();
+        alpha_mask(&mut masked);
+        masked.push_str(&tested[to..]);
+        validate(&masked);
         assert_eq!(format!("{}{}", &tested[..from], &tested[to..]), opaque);
     }
 

@@ -196,9 +196,11 @@ fn el_wgsl_sale_en_glsl_con_sus_ranuras() {
     let e = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
     let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let g0 = DisposicionDk {
+        solo_lectura: false,
         entradas: vec![e(0, vf, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })],
     };
     let g1 = DisposicionDk {
+        solo_lectura: false,
         entradas: vec![
             e(0, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -480,7 +482,7 @@ fn el_rastro_hdr_anota_copias_pasadas_y_lecturas() {
     let pasada = |destino: &Arc<TextureDk>, lee: &Arc<TextureDk>| {
         let grupo = Arc::new(BindGroupDk {
             muestras: 0,
-            disposicion: Arc::new(DisposicionDk { entradas: Vec::new() }),
+            disposicion: Arc::new(DisposicionDk { entradas: Vec::new(), solo_lectura: false }),
             entradas: vec![(0, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(lee, 0, 0))))],
             dinamicos: vec![false],
         });
@@ -608,6 +610,55 @@ fn desplazamientos_conservan_orden_y_propiedad() {
             datos.fill(0);
             assert_eq!(&*orden, esperado.as_slice());
             assert_eq!(matches!(orden, D::Uno(_) | D::Dos(_) | D::Cuatro(_)), local && matches!(n, 1 | 2 | 4));
+        }
+    }
+}
+
+#[test]
+fn grupos_de_lectura_conservan_los_accesos_y_las_escrituras_mixtas() {
+    use crate::grabacion::{Comando, OrdenDeComputo};
+    use crate::objetos::{BindGroupDk, DisposicionDk, Ligado, VistaDk};
+    use crate::riesgos::{Riesgos, de_textura, solo_lectura};
+    use std::sync::Arc;
+    let entrada = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding, ty, visibility: wgpu::ShaderStages::COMPUTE, count: None,
+    };
+    let buffer = |read_only| entrada(17, wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false, min_binding_size: None,
+    });
+    assert!(solo_lectura(&[buffer(true)]));
+    assert!(!solo_lectura(&[buffer(true), buffer(false)]));
+    let textura = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let almacen = wgpu::BindingType::StorageTexture {
+        access: wgpu::StorageTextureAccess::ReadOnly,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        view_dimension: wgpu::TextureViewDimension::D2,
+    };
+    let t = hdr_de_prueba(64, wgpu::TextureUsages::TEXTURE_BINDING);
+    let id = de_textura(&t);
+    for mixta in [false, true] {
+        for activa in [false, true] {
+            let entradas = vec![entrada(9, if mixta { almacen } else { textura }), entrada(1, textura)];
+            assert_eq!(solo_lectura(&entradas), !mixta);
+            let grupo = BindGroupDk {
+                muestras: 0,
+                disposicion: Arc::new(DisposicionDk {
+                    solo_lectura: activa && solo_lectura(&entradas), entradas,
+                }),
+                entradas: [1, 9].map(|b| (b, Ligado::Vista(Arc::new(VistaDk::de_un_nivel(&t, 0, 0))))).into(),
+                dinamicos: vec![false; 2],
+            };
+            let cmd = Comando::Computo(vec![OrdenDeComputo::BindGroup {
+                indice: 0, grupo: Some(Arc::new(grupo)), desplazamientos: vec![],
+            }]);
+            let a = Riesgos::inicio(false).comando(&cmd);
+            assert_eq!(a.lee, [id, id]);
+            assert_eq!(a.escribe, if mixta { vec![(id, false)] } else { vec![] });
         }
     }
 }

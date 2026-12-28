@@ -166,6 +166,16 @@ class TestRuta(unittest.TestCase):
         with patch(__name__ + ".LOG", b"[mips] niveles 1, relleno diferido 248 B, transferidos sin duplicar 8 B\n" + LOG):
             self.assertEqual(len(self.pasada("mips")["sitio"]), 20)
 
+    def test_lectura_aislada(self):
+        _, cambios = m.perfil(BASE, "lectura", 1, "salida")
+        self.assertEqual(cambios["NVSW_RIESGOS_LOCAL"], "0")
+        with patch(__name__ + ".LOG", b"[riesgos] grupo de lectura\n" + LOG):
+            self.assertEqual(len(self.pasada("lectura")["sitio"]), 20)
+
+    def test_lectura_sin_marca(self):
+        with self.assertRaisesRegex(ValueError, "grupo de lectura"):
+            self.pasada("lectura")
+
     def test_riesgos_necesita_evidencia(self):
         with self.assertRaisesRegex(ValueError, "reutilización de tablas"):
             self.pasada("riesgos")

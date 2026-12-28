@@ -281,7 +281,7 @@ impl DeviceInterface for Dispositivo {
     }
 
     fn create_bind_group_layout(&self, desc: &wgpu::BindGroupLayoutDescriptor<'_>) -> DispatchBindGroupLayout {
-        DispatchBindGroupLayout::custom(DisposicionDeGrupo(Arc::new(DisposicionDk { entradas: desc.entries.to_vec() })))
+        DispatchBindGroupLayout::custom(DisposicionDeGrupo(Arc::new(DisposicionDk::nueva(desc.entries.to_vec()))))
     }
 
     fn create_bind_group(&self, desc: &wgpu::BindGroupDescriptor<'_>) -> DispatchBindGroup {
@@ -1166,6 +1166,16 @@ impl ShaderModuleInterface for ModuloShader {
 #[derive(Debug)]
 pub(crate) struct DisposicionDk {
     pub entradas: Vec<wgpu::BindGroupLayoutEntry>,
+    pub solo_lectura: bool,
+}
+
+impl DisposicionDk {
+    fn nueva(entradas: Vec<wgpu::BindGroupLayoutEntry>) -> Self {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let activa = *ON.get_or_init(|| std::env::var("NVSW_GRUPO_LECTURA").is_ok_and(|v| v.trim() == "1"));
+        let solo_lectura = activa && crate::riesgos::solo_lectura(&entradas);
+        Self { entradas, solo_lectura }
+    }
 }
 
 #[derive(Debug)]
@@ -1321,7 +1331,7 @@ impl PipelineDk {
             .unwrap_or_else(|| {
                 // Disposición automática (sin layout): nv-rs siempre pasa la suya.
                 sin_soporte("pipelines con disposición automática");
-                Arc::new(DisposicionDk { entradas: Vec::new() })
+                Arc::new(DisposicionDk::nueva(Vec::new()))
             })
     }
 }

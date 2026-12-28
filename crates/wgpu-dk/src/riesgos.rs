@@ -167,23 +167,36 @@ fn de_la_cola(esc: &[Escritura], mut a: Accesos) -> Accesos {
     a
 }
 
+fn escribe(ty: wgpu::BindingType) -> bool {
+    matches!(
+        ty,
+        wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, .. }
+            | wgpu::BindingType::StorageTexture { .. }
+    )
+}
+
+// La disposición compartida por Arc no cambia después de crearla. Si una sola
+// entrada puede escribir, se conserva la búsqueda por binding para todo el grupo.
+pub(crate) fn solo_lectura(entradas: &[wgpu::BindGroupLayoutEntry]) -> bool {
+    entradas.iter().all(|e| !escribe(e.ty))
+}
+
 /// Los recursos de un grupo: todo se lee; los buffers de almacenamiento que no son de sólo lectura
 /// y las imágenes de almacenamiento también se escriben.
 fn del_grupo(g: &BindGroupDk, a: &mut Accesos) {
+    let lectura = g.disposicion.solo_lectura;
+    if lectura && !g.entradas.is_empty() {
+        static MARCA: std::sync::Once = std::sync::Once::new();
+        MARCA.call_once(|| crate::marca("[riesgos] grupo de lectura"));
+    }
     for (binding, l) in &g.entradas {
-        let ty = g.disposicion.entradas.iter().find(|e| e.binding == *binding).map(|e| e.ty);
         let id = match l {
             Ligado::Buffer { buffer, .. } => de_buffer(buffer),
             Ligado::Vista(v) => de_textura(&v.textura),
             Ligado::Sampler(_) => continue,
         };
         a.lee.push(id);
-        let escribe = matches!(
-            ty,
-            Some(wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, .. })
-                | Some(wgpu::BindingType::StorageTexture { .. })
-        );
-        if escribe {
+        if !lectura && g.disposicion.entradas.iter().find(|e| e.binding == *binding).is_some_and(|e| escribe(e.ty)) {
             a.escribe.push((id, false));
         }
     }

@@ -76,3 +76,7 @@ Comparar nuevos y destruidos por presentación tras calentar. Si son raros, desc
 ### riesgos (desde b271)
 
 NVSW_RIESGOS_LOCAL=1 reutiliza tablas de dependencias vacías por hilo y listas de accesos por comando. El perfil exige evidencia de una segunda utilización en B. Verificar barreras con igual secuencia de comandos y comparar tiempos de cola y p95 en casino y exterior. No activar barreras ligeras para esta comparación.
+
+### lectura (desde b271)
+
+NVSW_GRUPO_LECTURA=1 clasifica la disposición al crearla. Cuando todas las entradas son de lectura, evita buscar su tipo en cada uso. Mantiene el control individual para cualquier grupo mixto. El perfil exige la marca de uso en B y mantiene riesgos apagado. Comparar el tiempo de cola en casino y exterior y verificar barreras con la misma secuencia de comandos.

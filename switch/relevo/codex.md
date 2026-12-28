@@ -944,3 +944,11 @@ programas de vértices en ambos modos. Falta validación en consola.
    Identificar qué recursos necesitan recrearse y qué necesita reinicio.
 3. Evaluar cada opción por separado antes de cambiar el menú o los valores
    por defecto. Mantener las animaciones en tareas apagadas en las pruebas.
+
+### Seguimiento de b269
+
+Push de la rama de prueba autorizado y verificado en `dc3ed0e12`.
+[CI 52275798685](https://github.com/Lau5555/NewVegas-nx/actions/runs/52275798685)
+solicitado el 28/12, 07:27 ART con el SHA completo, jobs=1 y uam=renut.
+Trabajo nro en ejecución al consultar. Pendiente confirmar el resultado.
+No se cambió la rama principal ni se instaló el NRO.

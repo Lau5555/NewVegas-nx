@@ -176,14 +176,14 @@ fn grabar(
         crate::rastro_hdr::escrituras(escrituras);
         let todas = crate::riesgos::todas();
         let ligeras = crate::riesgos::ligeras() && !todas;
-        let mut riesgos = crate::riesgos::Riesgos::default();
-        riesgos.anotar(crate::riesgos::de_la_cola(escrituras));
+        let mut riesgos = crate::riesgos::Riesgos::inicio(crate::riesgos::reutilizar());
+        riesgos.cola(escrituras);
         let mut marcas = crate::tiempos::empezar(cmd, listas.iter().map(Vec::len).sum());
         for lista in listas {
             // b222: hasta qué comando de esta lista llega la última pasada previa de profundidad.
             let mut cubiertas = 0;
             for (i, c) in lista.iter().enumerate() {
-                let accesos = crate::riesgos::de(c);
+                let accesos = riesgos.comando(c);
                 let con_barrera = todas || riesgos.choca(&accesos);
                 crate::rastro_hdr::comando(c, con_barrera);
                 if con_barrera {
@@ -219,6 +219,7 @@ fn grabar(
         if let Some(m) = marcas {
             m.guardar();
         }
+        riesgos.fin();
         Some((cmd, extra))
     }
     #[cfg(not(target_os = "horizon"))]

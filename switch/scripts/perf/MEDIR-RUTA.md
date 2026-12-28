@@ -72,3 +72,7 @@ Diagnóstico aparte, apagado durante ABBA. En exterior, casino, pelea y cambios 
 - Si aparece fallo de lista, sin intermedio o dkp_submit falló, conservar el registro y revisar la imagen. No dar por válida la medición de FPS.
 
 Comparar nuevos y destruidos por presentación tras calentar. Si son raros, descartar la reserva fija para este escenario. Si se repiten, estimar capacidad con los picos y revisar margen y fragmentación antes de implementar trozos.
+
+### riesgos (desde b271)
+
+NVSW_RIESGOS_LOCAL=1 reutiliza tablas de dependencias vacías por hilo y listas de accesos por comando. El perfil exige evidencia de una segunda utilización en B. Verificar barreras con igual secuencia de comandos y comparar tiempos de cola y p95 en casino y exterior. No activar barreras ligeras para esta comparación.

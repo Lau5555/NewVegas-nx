@@ -1023,3 +1023,14 @@ Opciones experimentales de entorno.txt, todas apagadas sin configurar. La b269 p
 - a4874ef2e. NVSW_VIBRACION=1 manda las intensidades de XInput a No1 Pro o Joy-Con dobles desde un hilo con sondeo cada 20 ms. Excluye portátil. Verificar inicialización, parada al perder foco, al desconectar y al salir, además de latencia. No probar junto con otros cambios en la primera pasada.
 
 PC: cinco pruebas aisladas con los módulos reales (paquete, letras y combinaciones, dos sticks, regreso con ZR, amplitudes). Sintaxis del lector revisada con rustfmt. No validan enlaces de libnx, el host completo ni rendimiento. Sin build ni instalación. No se pudo repetir b269 por falta de conexión. Próximo paso: comprobar HOME y repetir control b269 antes de pedir CI. Pendiente rastrear los recursos de avisos del juego y revisar el selector de mandos sin forzar pausa.
+
+### Mientras la Switch esté suspendida · prioridades de PC
+
+Tres consultas de foco sin conexión. No se enviaron botones ni se cambió la instalación. La última versión instalada y verificada sigue siendo b269. No se conoce el estado actual de HOME.
+
+1. Revisar los registros de b268 y b269 para separar tirones por compilación, creación de pipelines y lectura de SD. Si falta información, preparar contadores opcionales de aciertos, bytes reutilizados y tiempo de lectura. La precarga actual conserva las primeras entradas que caben, sin medir su frecuencia de uso.
+2. Simular desconexión, cambio de mando y regreso con botones retenidos. Revisar carreras entre el hilo de vibración y el cierre. Incluir pausas largas con foco para detectar entradas descartadas por error.
+3. Rastrear los avisos de botones en diálogo, Pip-Boy y VATS. Preparar una tabla común para iconos y remapeo, sin distribuir recursos del juego. Después, calibración visual en el panel ES/EN.
+4. Estudiar el pico de memoria al cambiar texturas en vivo y cómo conservar la versión anterior si falla una reserva.
+
+Reservar para hardware la comparación de FPS y tirones, el foco real de HOME y la vibración. No atribuir mejoras a las opciones de b270 hasta medirlas por separado.

@@ -124,6 +124,15 @@ class TestRuta(unittest.TestCase):
         self.assertEqual(len(list(tanda.glob("*/instalado.sha256"))), 6)
         self.assertEqual(a.read("entorno.txt"), BASE)
 
+    def test_mips_sin_marca_no_se_admiten(self):
+        with self.assertRaisesRegex(ValueError, "uso de mips"):
+            self.pasada("mips")
+        self.assertIn("ruta.csv", self.a.listing())
+
+    def test_mips_con_marca_validan_la_pasada(self):
+        with patch(__name__ + ".LOG", b"[mips] niveles 1, relleno diferido 248 B, transferidos sin duplicar 8 B\n" + LOG):
+            self.assertEqual(len(self.pasada("mips")["sitio"]), 20)
+
     def test_lote_necesita_evidencia_de_uso(self):
         with self.assertRaisesRegex(ValueError, "lote compartido"):
             self.pasada("lote")

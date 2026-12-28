@@ -206,6 +206,7 @@ pub fn bone_matrices(
         )
     );
     if current == entry_point && registers == e.mem.u32(skin.wrapping_add(0x20)) {
+        engine_core::personajes::contar(engine_core::personajes::Evento::Acierto);
         return;
     }
     let shader = e.mem.u32(renderer.wrapping_add(0x8bc));
@@ -221,6 +222,7 @@ pub fn bone_matrices(
     e.mem.set_u32(skin.wrapping_add(0x18), entry_point);
     let data = e.mem.u32(skin.wrapping_add(8));
     let bones = e.mem.u32(data.wrapping_add(0x44));
+    engine_core::personajes::contar(engine_core::personajes::Evento::Calculo(skin, bones));
     let mut buffer = e.mem.u32(skin.wrapping_add(0x28));
     let layout = if registers == 3 { 1 } else { layout };
     let size = bones.wrapping_mul(registers) << 4;

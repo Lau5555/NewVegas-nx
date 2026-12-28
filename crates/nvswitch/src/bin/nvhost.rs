@@ -2334,6 +2334,9 @@ fn main() {
     log(&format!("[stick201] modo efectivo {}", if stick_fresco { "On" } else { "Off" }));
     // Los frames de `main`. Sin entrada por ahora: el juego avanza con teclas y mouse en cero.
     let mut frames: u64 = 0;
+    if std::env::var("NVSW_PERSONAJES").is_ok_and(|v| v.trim() == "1") {
+        engine_core::personajes::iniciar();
+    }
     let log_cada: u64 = std::env::var("NVSW_LOG_CADA").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(600); // bloque 131: por defecto cada 600 (A/B del 129: lógica 87 → 70 ms)
     let pausa_us: u64 = std::env::var("NVSW_PAUSA_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     log(&format!("[nvhost] bloque 116: marca de frame cada {log_cada} frames, pausa entre frames {pausa_us} µs"));
@@ -2438,6 +2441,9 @@ fn main() {
         // Lo que mira el latido: un frame que no termina deja este número quieto.
         #[cfg(target_os = "horizon")]
         FRAMES_SEEN.store(frames, std::sync::atomic::Ordering::Relaxed);
+        if let Some(linea) = engine_core::personajes::cuadro(frames) {
+            log(&linea);
+        }
         #[cfg(target_os = "horizon")]
         d3d9_wgpu::nativo::overlay::poll();
         // Bloque 111: rápido en las cargas. Bloque 166: sólo en las cargas y el menú principal; antes

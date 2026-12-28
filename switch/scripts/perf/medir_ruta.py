@@ -40,7 +40,7 @@ def perfil(base, opcion, valor, carpeta):
     cambios = dict.fromkeys(OPCIONES.values(), "0")
     cambios.update(NVSW_HEAP_CADA="1", NVSW_CANALES_VISTA="1", NVSW_RUTA="1",
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
-                   NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
+                   NVSW_PERSONAJES="0", NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
     if opcion in ARMADOS:
         cambios["NVSW_OPACOS"] = "0"

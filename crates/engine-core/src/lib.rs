@@ -113,6 +113,7 @@ pub mod parallel_tasks;
 pub mod pass_check;
 pub mod processor;
 pub mod profile;
+pub mod personajes;
 pub mod ptr;
 pub mod queue_check;
 pub mod race_census;

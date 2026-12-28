@@ -388,6 +388,7 @@ fn array_object(e: &mut Engine, array: u32, index: u32) -> u32 {
 /// The lighting both loops end with: the shadow scene node queues the actor's 3D node for its
 /// lighting update, then the actor's flag is cleared.
 fn update_object_lighting(e: &mut Engine, actor: u32) {
+    engine_core::personajes::contar(engine_core::personajes::Evento::Luz(actor));
     let node = e.vcall(actor, SLOT_GET_NODE, &args![]).u32();
     let shadow_scene = e.call(SHADOW_SCENE, &args![0u32]).u32();
     e.call(OBJECT_LIGHTING, &args![shadow_scene, node, 0u32]);
@@ -485,6 +486,10 @@ fn serial_loop(
         let actor = array_object(e, array, index);
         if actor != 0 && e.vcall(actor, SLOT_IS_ACTOR, &[]).bool() {
             let animation = e.vcall(actor, SLOT_ANIMATION, &[]).u32();
+            engine_core::personajes::contar(engine_core::personajes::Evento::Serial(
+                actor,
+                animation != 0,
+            ));
             if animation != 0 {
                 let mut updated = true;
                 if tasklets {

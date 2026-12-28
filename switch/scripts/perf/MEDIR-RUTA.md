@@ -46,3 +46,17 @@ A y B conservan el resumen agrupado. variacion_fps_pct compara las medias de FPS
 ### offsets (b270 con NVSW_OFFSETS_LOCAL)
 
 Ruta normal con A=0 y B=1. Exige en B la marca del primer grupo de cuatro desplazamientos locales. Priorizar exterior y casino. Comparar tiempo de dibujo y cola además de FPS. La marca confirma uso, no cantidad de reservas evitadas.
+
+### Diagnóstico de personajes en una sesión separada
+
+En una versión con el contador, NVSW_PERSONAJES=1 escribe en log.txt una línea [personajes] cada 60 cuadros completados de main_frame. Las tandas de rendimiento de medir_ruta.py lo fuerzan a 0. Este diagnóstico usa un candado y conjuntos de direcciones, por lo que altera los tiempos.
+
+Para comparar tiros, cuerpo a cuerpo y criaturas, usar sólo ventanas completas dentro de cada pelea, sin cargas ni transiciones. fin es el cuadro final inclusivo de la sesión. El intervalo cubre fin−59 a fin. Al cerrar se descarta la ventana incompleta. Si no se conoce el cuadro inicial del tramo, no atribuir la ventana a esa pelea.
+
+- serial cuenta visitas de actores al bucle serial. con_anim cuenta las que tenían animación, incluso si se encoló. serial_rep cuenta visitas adicionales a la misma dirección en el mismo cuadro. No incluye el recorrido paralelo.
+- luces cuenta llamadas a update_object_lighting, incluso de la vía paralela. luces_rep cuenta llamadas adicionales para el mismo actor en un cuadro.
+- aciertos cuenta retornos por caché de bone_matrices. calculos cuenta entradas que pasan el control de caché. recalculos cuenta las adicionales para una misma instancia de piel en el cuadro. huesos suma el tamaño pedido en esos cálculos, no vértices procesados. Incluye todas las mallas que usan esa función.
+
+Sumar cada columna y dividir por cuadros para comparar carga media. Para la proporción de aciertos usar aciertos / (aciertos + calculos) si hay llamadas. No sumar serial_rep ni recalculos al total. Una repetición puede corresponder a otro shader o a una transformación distinta. Las tareas que crucen el corte se cuentan al registrar el evento.
+
+En esta carpeta, ejecutar `python3 -B personajes.py log.txt 2401 2760` sólo si esos son los cuadros del tramo. Los límites son inclusivos. Usar el registro de una sesión. El resumen devuelve los límites efectivos y rechaza discontinuidades entre ventanas. Una proporción de aciertos nula en JSON indica que no hubo llamadas.

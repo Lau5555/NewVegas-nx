@@ -28,6 +28,7 @@ struct Abierto {
     archivo: File,
     indice: HashMap<Clave, (u64, u32)>,
     fin: u64,
+    precarga: Option<HashMap<Clave, Vec<u8>>>,
 }
 
 pub(crate) struct Paquete {
@@ -46,6 +47,12 @@ fn clave_de(bytes: &[u8]) -> Option<Clave> {
 impl Paquete {
     /// Abre (o crea) el paquete y arma los índices.
     pub(crate) fn abrir(carpeta: &Path, nombre: &str) -> io::Result<Self> {
+        let limite = if std::env::var("NVSW_PRECARGA_PAQUETE").as_deref() == Ok("1") { 2 << 20 } else { 0 };
+        Self::con_limite(carpeta, nombre, limite)
+    }
+
+    fn con_limite(carpeta: &Path, nombre: &str, mut libre: usize) -> io::Result<Self> {
+        let mut precarga = (libre != 0).then(HashMap::new);
         let mut archivo = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(carpeta.join(nombre))?;
         let largo = archivo.metadata()?.len();
         let mut indice = HashMap::new();
@@ -65,6 +72,16 @@ impl Paquete {
                 let Some(clave) = clave_de(&cuerpo) else {
                     break;
                 };
+                // Aprovechar la lectura secuencial. Una clave repetida invalida la copia anterior.
+                if let Some(cache) = precarga.as_mut() {
+                    if let Some(anterior) = cache.remove(&clave) {
+                        libre += Vec::<u8>::len(&anterior);
+                    }
+                    if cuerpo.len() <= libre && cache.len() < 512 {
+                        libre -= cuerpo.len();
+                        cache.insert(clave, cuerpo.clone());
+                    }
+                }
                 indice.insert(clave, (fin + 8, n));
                 fin += 8 + u64::from(n);
             }
@@ -75,13 +92,16 @@ impl Paquete {
         let sueltos = std::fs::read_dir(carpeta)
             .and_then(|d| d.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<io::Result<HashSet<_>>>())
             .ok();
-        Ok(Self { dentro: Mutex::new(Abierto { archivo, indice, fin }), sueltos })
+        Ok(Self { dentro: Mutex::new(Abierto { archivo, indice, fin, precarga }), sueltos })
     }
 
     /// Los bytes guardados de `clave`, sin comprobar su suma (lo hace quien los lee).
     pub(crate) fn leer(&self, clave: Clave) -> Option<Vec<u8>> {
         let mut d = self.dentro.lock().unwrap_or_else(|e| e.into_inner());
         let (desde, n) = *d.indice.get(&clave)?;
+        if let Some(bytes) = d.precarga.as_mut().and_then(|cache| cache.remove(&clave)) {
+            return Some(bytes);
+        }
         let mut bytes = vec![0; n as usize];
         d.archivo.seek(SeekFrom::Start(desde)).ok()?;
         d.archivo.read_exact(&mut bytes).ok()?;
@@ -101,6 +121,9 @@ impl Paquete {
         d.archivo.seek(SeekFrom::Start(fin))?;
         // Si falla a medias, `fin` no se mueve: el próximo escribe encima, y al abrir se corta.
         d.archivo.write_all(&registro)?;
+        if let Some(cache) = d.precarga.as_mut() {
+            cache.remove(&clave);
+        }
         d.indice.insert(clave, (fin + 8, n));
         d.fin = fin + registro.len() as u64;
         Ok(())
@@ -113,7 +136,11 @@ impl Paquete {
 
     /// Olvida un programa que no pasó la comprobación.
     pub(crate) fn olvidar(&self, clave: Clave) {
-        self.dentro.lock().unwrap_or_else(|e| e.into_inner()).indice.remove(&clave);
+        let mut d = self.dentro.lock().unwrap_or_else(|e| e.into_inner());
+        d.indice.remove(&clave);
+        if let Some(cache) = d.precarga.as_mut() {
+            cache.remove(&clave);
+        }
     }
 
     /// Si vale la pena buscar el archivo suelto `nombre`.
@@ -160,6 +187,19 @@ mod pruebas {
             assert_eq!(p.leer((1, 0)).unwrap(), a2);
             assert!(p.puede_estar_suelto("uam-viejo.dksh") && !p.puede_estar_suelto("uam-otro.dksh"));
         }
+        for limite in [0, 114, 4096] {
+            let p = Paquete::con_limite(&dir, "p.bin", limite).unwrap();
+            assert_eq!(p.leer((1, 0)).unwrap(), a2);
+            assert_eq!(p.leer((1, 0)).unwrap(), a2);
+            assert_eq!(p.leer((2, 1)).unwrap(), b);
+        }
+        let p = Paquete::con_limite(&dir, "p.bin", 4096).unwrap();
+        p.agregar(&a).unwrap();
+        assert_eq!(p.leer((1, 0)).unwrap(), a);
+        p.agregar(&a2).unwrap();
+        p.olvidar((2, 1));
+        assert!(p.leer((2, 1)).is_none());
+        drop(p);
         let bueno = std::fs::metadata(&archivo).unwrap().len();
         // Un registro cortado al final, como si el juego se cerrara escribiendo.
         let mut f = OpenOptions::new().append(true).open(&archivo).unwrap();

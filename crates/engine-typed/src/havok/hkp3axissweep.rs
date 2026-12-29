@@ -1170,7 +1170,17 @@ const NODES_NAME: u32 = 0x010c_d5c0;
 
 type EndpointValues = [(u32, u32); 3];
 
+fn fixed_axes() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVSW_EJES_FIJOS").is_ok_and(|v| v.trim() == "1"))
+}
+
+// A = 3 keeps the runtime axis. Otherwise specialize the same movement
+// functions, without caching guest memory across callbacks or axes.
+const DYNAMIC_AXIS: usize = 3;
+
 fn move_object_endpoints(
+    fixed: bool,
     e: &mut Engine,
     this: Ptr<Hkp3AxisSweep>,
     node_id: u32,
@@ -1180,26 +1190,40 @@ fn move_object_endpoints(
 ) {
     let nodes = e.get(this, Hkp3AxisSweep::nodes);
     let markers = e.get(this, Hkp3AxisSweep::markers);
-    for axis in 0..3 {
-        let endpoints = e.mem.u32(this.addr() + AXIS_ARRAYS[axis]);
-        let c = EndpointMove {
-            nodes,
-            endpoints,
-            node_id,
-            node: nodes + node_id * 16,
-            markers,
-            enter_pairs,
-            exit_pairs,
-            axis,
-        };
-        let (minimum, maximum) = values[axis];
-        move_min_endpoint_down(e, &c, minimum);
-        move_max_endpoint(e, &c, maximum);
-        move_min_endpoint_up(e, &c, minimum);
+    macro_rules! run_axis {
+        ($mode:expr, $index:expr) => {{
+            let axis = $index;
+            let endpoints = e.mem.u32(this.addr() + AXIS_ARRAYS[axis]);
+            let c = EndpointMove::<{ $mode }> {
+                nodes,
+                endpoints,
+                node_id,
+                node: nodes + node_id * 16,
+                markers,
+                enter_pairs,
+                exit_pairs,
+                axis,
+            };
+            let (minimum, maximum) = values[axis];
+            move_min_endpoint_down(e, &c, minimum);
+            move_max_endpoint(e, &c, maximum);
+            move_min_endpoint_up(e, &c, minimum);
+        }};
+    }
+    if fixed {
+        run_axis!(0, 0);
+        run_axis!(1, 1);
+        run_axis!(2, 2);
+        static MARK: std::sync::Once = std::sync::Once::new();
+        MARK.call_once(|| engine_core::avisos::dejar("[ejes] tres ejes completados".to_string()));
+    } else {
+        for index in 0..3 {
+            run_axis!(DYNAMIC_AXIS, index);
+        }
     }
 }
 
-struct EndpointMove {
+struct EndpointMove<const A: usize> {
     nodes: u32,
     endpoints: u32,
 
@@ -1213,7 +1237,7 @@ struct EndpointMove {
     axis: usize,
 }
 
-fn move_max_endpoint(e: &mut Engine, c: &EndpointMove, value: u32) {
+fn move_max_endpoint<const A: usize>(e: &mut Engine, c: &EndpointMove<A>, value: u32) {
     let min_field = c.min_field();
     let max_field = c.max_field();
     let mut index = e.mem.u16(c.node + max_field) as u32;
@@ -1225,7 +1249,7 @@ fn move_max_endpoint(e: &mut Engine, c: &EndpointMove, value: u32) {
         index = index.wrapping_add(1);
         if next & 1 == 0 {
             add_u16(e, other + min_field, -1);
-            if overlaps_other_axes(e, c.axis, c.node, other) {
+            if overlaps_other_axes(e, c.axis(), c.node, other) {
                 notify_enter(e, c, other);
             }
         } else {
@@ -1252,7 +1276,7 @@ fn move_max_endpoint(e: &mut Engine, c: &EndpointMove, value: u32) {
         index = index.wrapping_sub(1);
         if previous & 1 == 0 {
             add_u16(e, other + min_field, 1);
-            if overlaps_other_axes(e, c.axis, c.node, other) {
+            if overlaps_other_axes(e, c.axis(), c.node, other) {
                 notify_exit(e, c, other);
             }
         } else {
@@ -1286,7 +1310,7 @@ fn move_max_endpoint(e: &mut Engine, c: &EndpointMove, value: u32) {
     );
 }
 
-fn move_min_endpoint_down(e: &mut Engine, c: &EndpointMove, value: u32) {
+fn move_min_endpoint_down<const A: usize>(e: &mut Engine, c: &EndpointMove<A>, value: u32) {
     let min_field = c.min_field();
     let max_field = c.max_field();
     let mut index = e.mem.u16(c.node + min_field) as u32;
@@ -1305,7 +1329,7 @@ fn move_min_endpoint_down(e: &mut Engine, c: &EndpointMove, value: u32) {
                 other + max_field,
                 u16::from_le_bytes([index.to_le_bytes()[0], index.to_le_bytes()[1]]),
             );
-            if overlaps_other_axes(e, c.axis, c.node, other) {
+            if overlaps_other_axes(e, c.axis(), c.node, other) {
                 notify_enter(e, c, other);
             }
         }
@@ -1341,7 +1365,7 @@ fn move_min_endpoint_down(e: &mut Engine, c: &EndpointMove, value: u32) {
     );
 }
 
-fn move_min_endpoint_up(e: &mut Engine, c: &EndpointMove, value: u32) {
+fn move_min_endpoint_up<const A: usize>(e: &mut Engine, c: &EndpointMove<A>, value: u32) {
     let min_field = c.min_field();
     let max_field = c.max_field();
     let mut index = e.mem.u16(c.node + min_field) as u32;
@@ -1355,7 +1379,7 @@ fn move_min_endpoint_up(e: &mut Engine, c: &EndpointMove, value: u32) {
             add_u16(e, other + min_field, -1);
         } else {
             add_u16(e, other + max_field, -1);
-            if overlaps_other_axes(e, c.axis, c.node, other) {
+            if overlaps_other_axes(e, c.axis(), c.node, other) {
                 notify_exit(e, c, other);
             }
         }
@@ -1398,8 +1422,8 @@ fn add_u16(e: &mut Engine, address: u32, delta: i16) {
     );
 }
 
-fn notify_enter(e: &mut Engine, c: &EndpointMove, other: u32) {
-    if c.axis == 0 {
+fn notify_enter<const A: usize>(e: &mut Engine, c: &EndpointMove<A>, other: u32) {
+    if c.axis() == 0 {
         typed_call!(
             FAMILY,
             0x00d1_1c60,
@@ -1426,8 +1450,8 @@ fn notify_enter(e: &mut Engine, c: &EndpointMove, other: u32) {
     }
 }
 
-fn notify_exit(e: &mut Engine, c: &EndpointMove, other: u32) {
-    if c.axis == 0 {
+fn notify_exit<const A: usize>(e: &mut Engine, c: &EndpointMove<A>, other: u32) {
+    if c.axis() == 0 {
         typed_call!(
             FAMILY,
             0x00d1_1d00,
@@ -2038,6 +2062,7 @@ pub fn update_aabbs(
     enter_pairs: u32,
     exit_pairs: u32,
 ) {
+    let fixed = fixed_axes();
     let me = this.addr();
     let end = handles.wrapping_add((count as u32).wrapping_mul(4));
     let mut handle = handles;
@@ -2060,7 +2085,7 @@ pub fn update_aabbs(
         let values: EndpointValues =
             [0usize, 1, 2].map(|axis| (low_bits[axis] & 0xfffe, (high_bits[axis] & 0xffff) | 1));
         let node_id = e.mem.u32(e.mem.u32(handle));
-        move_object_endpoints(e, this, node_id, &values, enter_pairs, exit_pairs);
+        move_object_endpoints(fixed, e, this, node_id, &values, enter_pairs, exit_pairs);
         aabb += 0x20;
         handle += 4;
     }
@@ -2076,6 +2101,7 @@ pub fn update_aabbs_uint32(
     enter_pairs: u32,
     exit_pairs: u32,
 ) {
+    let fixed = fixed_axes();
     let end = handles.wrapping_add((count as u32).wrapping_mul(4));
     let mut handle = handles;
     let mut aabb = boxes;
@@ -2101,7 +2127,7 @@ pub fn update_aabbs_uint32(
                 e.get(this, Hkp3AxisSweep::node_count) as u32,
             )
         });
-        move_object_endpoints(e, this, node_id, &values, enter_pairs, exit_pairs);
+        move_object_endpoints(fixed, e, this, node_id, &values, enter_pairs, exit_pairs);
         aabb += 0x20;
         handle += 4;
     }
@@ -3386,6 +3412,7 @@ pub fn shift_all_objects(
     applied: u32,
     pairs: u32,
 ) {
+    let fixed = fixed_axes();
     let me = this.addr();
     let mut lanes = load_vec4(e, shift);
     let mut shifts = [0i32; 3];
@@ -3462,7 +3489,7 @@ pub fn shift_all_objects(
                         }
                         let handle = e.mem.u32(endpoint_node + 0xc);
                         let node_id = e.mem.u32(handle);
-                        move_object_endpoints(e, this, node_id, &values, pairs, exits);
+                        move_object_endpoints(fixed, e, this, node_id, &values, pairs, exits);
                     }
                 }
                 index = index.wrapping_add(step);
@@ -4213,13 +4240,22 @@ pub fn remove_object_batch(e: &mut Engine, this: Ptr<Hkp3AxisSweep>, objects: u3
     });
 }
 
-impl EndpointMove {
+impl<const A: usize> EndpointMove<A> {
+    #[inline(always)]
+    fn axis(&self) -> usize {
+        if A == DYNAMIC_AXIS {
+            self.axis
+        } else {
+            A
+        }
+    }
+
     fn min_field(&self) -> u32 {
-        AXIS_NODE_FIELDS[self.axis][0]
+        AXIS_NODE_FIELDS[self.axis()][0]
     }
 
     fn max_field(&self) -> u32 {
-        AXIS_NODE_FIELDS[self.axis][1]
+        AXIS_NODE_FIELDS[self.axis()][1]
     }
 }
 

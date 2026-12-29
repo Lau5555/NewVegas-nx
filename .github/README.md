@@ -54,6 +54,7 @@ Save in a new slot, wait a few seconds before closing the game, and keep a copy 
 | 🔨 | **Optimization** | Now: fewer hitches, faster combat and faster drawing, on the way to a stable 30 FPS. |
 | 🔨 | **Fixes** | Now: occasional crashes, memory use on long sessions and image glitches. |
 | ⬜ | **Mod support** | Planned. |
+| ⬜ | **Tale of Two Wastelands (TTW)** | Planned. |
 | ⬜ | **Immersive mode** | Planned. |
 | ⬜ | **Co-op** | Planned. |
 

@@ -269,6 +269,7 @@ typedef struct {
     Program *programs[program_buckets];
     CodeBlock *code_blocks;
     bool compact_bind_budget;
+    bool batch_chunk_return;
 } Context;
 
 typedef struct {
@@ -719,6 +720,8 @@ void *dkp_open(void) {
         return NULL;
     const char *budget = getenv("NVSW_RESERVA_ETAPA");
     ctx->compact_bind_budget = budget && strcmp(budget, "1") == 0;
+    const char *batch = getenv("NVSW_DEVOLVER_BLOQUES");
+    ctx->batch_chunk_return = batch && strcmp(batch, "1") == 0;
     mutexInit(&ctx->queue_lock);
     mutexInit(&ctx->alloc_lock);
     mutexInit(&ctx->code_lock);
@@ -1545,6 +1548,34 @@ void *dkp_cmd(void *ptr) {
     return cmd;
 }
 
+// Retired command lists only. Publish a bounded prefix under the same
+// lock as take_chunk, preserving the old stack order. Never free under it.
+static void return_command_chunks(Command *cmd) {
+    Context *ctx = cmd->ctx;
+    while (cmd->chunk) {
+        mutexLock(&ctx->alloc_lock);
+        if (ctx->free_count < chunk_pool_limit) {
+            uint32_t left = chunk_pool_limit - ctx->free_count;
+            if (left > 16)
+                left = 16;
+            do {
+                CommandChunk *chunk = cmd->chunk;
+                cmd->chunk = chunk->previous;
+                chunk->previous = ctx->free_chunks;
+                ctx->free_chunks = chunk;
+                ++ctx->free_count;
+            } while (--left && cmd->chunk);
+            mutexUnlock(&ctx->alloc_lock);
+        } else {
+            mutexUnlock(&ctx->alloc_lock);
+            CommandChunk *chunk = cmd->chunk;
+            cmd->chunk = chunk->previous;
+            destroy_memory(chunk->memory, gpu_flags);
+            free(chunk);
+        }
+    }
+}
+
 // Only called once the GPU has finished with the command list, or it was never submitted.
 void dkp_cmd_free(void *ptr) {
     Command *cmd = ptr;
@@ -1559,20 +1590,24 @@ void dkp_cmd_free(void *ptr) {
         ctx->free_slots[1][arena_class] = cmd->arena[i];
         mutexUnlock(&ctx->alloc_lock);
     }
-    while (cmd->chunk) {
-        CommandChunk *chunk = cmd->chunk;
-        cmd->chunk = chunk->previous;
-        mutexLock(&ctx->alloc_lock);
-        bool pooled = ctx->free_count < chunk_pool_limit;
-        if (pooled) {
-            chunk->previous = ctx->free_chunks;
-            ctx->free_chunks = chunk;
-            ++ctx->free_count;
-        }
-        mutexUnlock(&ctx->alloc_lock);
-        if (!pooled) {
-            destroy_memory(chunk->memory, gpu_flags);
-            free(chunk);
+    if (ctx->batch_chunk_return) {
+        return_command_chunks(cmd);
+    } else {
+        while (cmd->chunk) {
+            CommandChunk *chunk = cmd->chunk;
+            cmd->chunk = chunk->previous;
+            mutexLock(&ctx->alloc_lock);
+            bool pooled = ctx->free_count < chunk_pool_limit;
+            if (pooled) {
+                chunk->previous = ctx->free_chunks;
+                ctx->free_chunks = chunk;
+                ++ctx->free_count;
+            }
+            mutexUnlock(&ctx->alloc_lock);
+            if (!pooled) {
+                destroy_memory(chunk->memory, gpu_flags);
+                free(chunk);
+            }
         }
     }
     free(cmd->lists);

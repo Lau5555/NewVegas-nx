@@ -23,6 +23,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=native/bridge.c");
     println!("cargo:rerun-if-changed=native/overlay.h");
+    println!("cargo:rerun-if-changed=native/reserva.h");
     println!("cargo:rerun-if-env-changed=BEVY_HORIZON_UAM_LIB");
     println!("cargo:rerun-if-env-changed=BEVY_HORIZON_DEKO3D_DEBUG");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

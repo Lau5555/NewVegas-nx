@@ -9,6 +9,7 @@
 #include <switch.h>
 #include <stddef.h>
 #include "overlay.h"
+#include "reserva.h"
 
 enum {
     command_chunk_size = 16 * DK_MEMBLOCK_ALIGNMENT,
@@ -267,6 +268,7 @@ typedef struct {
     Mutex code_lock;
     Program *programs[program_buckets];
     CodeBlock *code_blocks;
+    bool compact_bind_budget;
 } Context;
 
 typedef struct {
@@ -715,6 +717,8 @@ void *dkp_open(void) {
     Context *ctx = calloc(1, sizeof(*ctx));
     if (!ctx)
         return NULL;
+    const char *budget = getenv("NVSW_RESERVA_ETAPA");
+    ctx->compact_bind_budget = budget && strcmp(budget, "1") == 0;
     mutexInit(&ctx->queue_lock);
     mutexInit(&ctx->alloc_lock);
     mutexInit(&ctx->code_lock);
@@ -2170,11 +2174,11 @@ void dkp_index_buffer(void *command, uint32_t format, uint64_t address) {
 }
 
 // stages: DkStageFlag bits, graphics stages and compute. deko3d keeps bindings per stage.
-// Reservations cover all six stages.
+// The conservative default reserves for all six stages.
 void dkp_uniform_buffer(void *command, uint32_t stages, uint32_t slot, uint64_t address, uint32_t size) {
     stat_hit(stat_uniform);
     Command *cmd = command;
-    if (!require(cmd, slot < DK_NUM_UNIFORM_BUFS) || !begin(cmd, 6 * 16))
+    if (!require(cmd, slot < DK_NUM_UNIFORM_BUFS) || !begin(cmd, binding_words(cmd->ctx->compact_bind_budget, stages, 0)))
         return;
     for (uint32_t stage = 0; stage <= DkStage_Compute; ++stage)
         if (stages >> stage & 1)
@@ -2183,7 +2187,7 @@ void dkp_uniform_buffer(void *command, uint32_t stages, uint32_t slot, uint64_t 
 
 void dkp_storage_buffer(void *command, uint32_t stages, uint32_t slot, uint64_t address, uint32_t size) {
     Command *cmd = command;
-    if (!require(cmd, slot < DK_NUM_STORAGE_BUFS) || !begin(cmd, 6 * 16))
+    if (!require(cmd, slot < DK_NUM_STORAGE_BUFS) || !begin(cmd, binding_words(cmd->ctx->compact_bind_budget, stages, 0)))
         return;
     for (uint32_t stage = 0; stage <= DkStage_Compute; ++stage)
         if (stages >> stage & 1)
@@ -2194,7 +2198,7 @@ void dkp_textures(void *command, uint32_t stages, uint32_t first, const uint32_t
     stat_hit(stat_textures);
     Command *cmd = command;
     if (!require(cmd, handles && first <= DK_NUM_TEXTURE_BINDINGS && count <= DK_NUM_TEXTURE_BINDINGS - first) ||
-        !begin(cmd, 6 * (count + 16)))
+        !begin(cmd, binding_words(cmd->ctx->compact_bind_budget, stages, count)))
         return;
     for (uint32_t stage = 0; stage <= DkStage_Compute; ++stage)
         if (stages >> stage & 1)
@@ -2205,7 +2209,7 @@ void dkp_textures(void *command, uint32_t stages, uint32_t first, const uint32_t
 void dkp_images(void *command, uint32_t stages, uint32_t first, const uint32_t *handles, uint32_t count) {
     Command *cmd = command;
     if (!require(cmd, handles && first <= DK_NUM_IMAGE_BINDINGS && count <= DK_NUM_IMAGE_BINDINGS - first) ||
-        !begin(cmd, 6 * (count + 16)))
+        !begin(cmd, binding_words(cmd->ctx->compact_bind_budget, stages, count)))
         return;
     for (uint32_t stage = 0; stage <= DkStage_Compute; ++stage)
         if (stages >> stage & 1)

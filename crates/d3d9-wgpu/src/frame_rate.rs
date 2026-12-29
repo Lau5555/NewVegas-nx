@@ -905,6 +905,13 @@ fn text_hash(text: &str) -> u64 {
 /// El panel lee settings.ini, Fallout-switch.ini y FalloutPrefs-switch.ini.
 /// Sólo escribe al editar. nvhost copia los dos últimos al perfil del juego.
 pub mod panel {
+    mod experimentos;
+
+    /// Sólo al arrancar, después de entorno.txt y antes de crear el motor.
+    pub fn experimentos_guardados() -> Vec<&'static str> {
+        experimentos::startup()
+    }
+
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -1191,14 +1198,14 @@ pub mod panel {
     /// La última línea de estado (lo que dijo el disco al guardar).
     static SAID: Mutex<Option<String>> = Mutex::new(None);
     /// La pestaña que se ve: 0 gráficos, 1 nv-rs (la tabla entera del launcher), 2 mods
-    /// (`.esm` / `.esp`), 3 depuración. Se cambia con L y R mientras el panel está abierto.
+    /// (`.esm` / `.esp`), 3 depuración, 4 pruebas. Se cambia con L y R mientras el panel está abierto.
     static TAB: AtomicUsize = AtomicUsize::new(0);
     /// Bloque 27 (port de Switch): las pestañas (gráficos, nv-rs, mods, depuración).
-    const TABS: usize = 4;
+    const TABS: usize = 5;
     fn tab_line() -> &'static str {
         tr(
-            " L/R pestana (Graficos, nv-rs, Mods, Debug)   L+R+- cerrar\n",
-            " L/R tab (Graphics, nv-rs, Mods, Debug)   L+R+- close\n",
+            " L/R pestana (Graficos, nv-rs, Mods, Debug, Pruebas) L+R+- cerrar\n",
+            " L/R tab (Graphics, nv-rs, Mods, Debug, Tests) L+R+- close\n",
         )
     }
 
@@ -1506,8 +1513,8 @@ pub mod panel {
         };
         let mut out = String::new();
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 2/4 nv-rs\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 2/4 nv-rs\n",
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 2/5 nv-rs\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 2/5 nv-rs\n",
         ));
         out.push_str(tab_line());
         out.push_str(tr(
@@ -1805,8 +1812,8 @@ pub mod panel {
         };
         let mut out = String::new();
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 4/4 Debug\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 4/4 Debug\n",
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 4/5 Debug\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 4/5 Debug\n",
         ));
         out.push_str(tab_line());
         out.push_str(tr(
@@ -1894,7 +1901,7 @@ pub mod panel {
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
     }
 
-    /// La pestaña que se ve (0 gráficos, 1 nv-rs, 2 mods, 3 depuración).
+    /// La pestaña que se ve (0 gráficos, 1 nv-rs, 2 mods, 3 depuración, 4 pruebas).
     pub fn tab() -> usize {
         TAB.load(Ordering::Relaxed)
     }
@@ -2512,7 +2519,7 @@ pub mod panel {
         if pressed[6] || pressed[7] {
             save_pending();
         }
-        // L y R cambian de pestaña (bloque 154: tres, la última la de depuración).
+        // L y R cambian de pestaña.
         if pressed[6] {
             TAB.store((TAB.load(Ordering::Relaxed) + TABS - 1) % TABS, Ordering::Relaxed);
         }
@@ -2527,6 +2534,9 @@ pub mod panel {
         }
         if TAB.load(Ordering::Relaxed) == 3 {
             return pad_debug(&pressed);
+        }
+        if TAB.load(Ordering::Relaxed) == 4 {
+            return experimentos::pad(&pressed);
         }
         let mut guard = state_guard();
         let Some(chosen) = guard.as_mut() else {
@@ -2655,14 +2665,17 @@ pub mod panel {
         if TAB.load(Ordering::Relaxed) == 3 {
             return debug_text();
         }
+        if TAB.load(Ordering::Relaxed) == 4 {
+            return experimentos::text();
+        }
         let guard = state_guard();
         let Some(chosen) = guard.as_ref() else {
             return String::new();
         };
         let mut out = String::new();
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 1/4 Graficos\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 1/4 Graphics\n",
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 1/5 Graficos\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 1/5 Graphics\n",
         ));
         out.push_str(tab_line());
         out.push_str(tr(
@@ -2740,8 +2753,8 @@ pub mod panel {
         };
         let mut out = String::new();
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 3/4 Mods\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 3/4 Mods\n",
+            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 3/5 Mods\n",
+            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 3/5 Mods\n",
         ));
         out.push_str(tab_line());
         out.push_str(tr(

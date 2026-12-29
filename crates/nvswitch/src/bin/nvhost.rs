@@ -2114,6 +2114,10 @@ fn main() {
                 }
             }
         }
+        for key in d3d9_wgpu::frame_rate::panel::experimentos_guardados() {
+            std::env::set_var(key, "1");
+            log(&format!("[experimentos] {key}=1"));
+        }
         // La página «Mods» del menú principal ya va encendida en el preset `fixes`; `NV_MODS_MENU=0` en `entorno.txt` la
         // oculta. La variable no puede quedar puesta: es la de un arreglo del host, que con ella toma la partida por
         // una prueba y no lee las claves `[nv-rs ...]` del `Fallout.ini` (b260 y b261).

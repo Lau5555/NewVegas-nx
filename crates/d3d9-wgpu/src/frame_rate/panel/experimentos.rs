@@ -1,0 +1,241 @@
+//! Sólo interruptores conocidos. El panel nunca cambia el entorno en partida.
+use super::{root, tr, write};
+use std::sync::{Mutex, OnceLock};
+
+const OPTIONS: &[(&str, &str, &str)] = &[
+    ("NVSW_OFFSETS_LOCAL", "Offsets locales", "Local offsets"),
+    ("NVSW_LOTE_COMPARTIDO", "Lote compartido", "Shared batch"),
+    ("NVSW_MIPS_COMPACTOS", "Mips compactos", "Compact mips"),
+    ("NVSW_ETAPAS_RAM", "Shaders en RAM", "Shaders in RAM"),
+    (
+        "NVSW_PRECARGA_PAQUETE",
+        "Precarga de shaders",
+        "Preload shaders",
+    ),
+    ("NVSW_ALFA_MASCARA", "Mascara alfa", "Alpha mask"),
+    (
+        "NVSW_TEXKILL_VECTOR",
+        "Descarte vectorial",
+        "Vector discard",
+    ),
+    (
+        "NVSW_RIESGOS_LOCAL",
+        "Reusar tablas GPU",
+        "Reuse GPU tables",
+    ),
+    (
+        "NVSW_GRUPO_LECTURA",
+        "Grupos de lectura",
+        "Read-only groups",
+    ),
+    ("NVSW_BINDING_DIRECTO", "Enlace directo", "Direct binding"),
+    ("NVSW_CONSTANTES", "Reusar constantes", "Reuse constants"),
+    (
+        "NVSW_COMBINADAS",
+        "Texturas combinadas",
+        "Combined textures",
+    ),
+    (
+        "NVSW_RESERVA_ETAPA",
+        "Reserva por etapa",
+        "Per-stage budget",
+    ),
+    (
+        "NVSW_DEVOLVER_BLOQUES",
+        "Devolver en lotes",
+        "Batch returns",
+    ),
+    ("NVSW_SUBIDAS_2M", "Subidas de 2 MiB", "2 MiB uploads"),
+    (
+        "NVSW_INVALIDACION_INICIAL",
+        "Cache inicial",
+        "Startup cache",
+    ),
+    ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
+    ("NVSW_VIBRACION", "Vibracion externa", "External rumble"),
+    ("NVSW_PERSONAJES", "Medir personajes", "Log characters"),
+    ("NVSW_MALLAS", "Medir mallas", "Log meshes"),
+    ("NVSW_SUBIDAS_CUENTA", "Medir subidas", "Log uploads"),
+    ("NVSW_BARRERAS_CUENTA", "Medir barreras", "Log barriers"),
+    (
+        "NVSW_FALTANTES_ALFA",
+        "Medir fallos alfa",
+        "Log alpha misses",
+    ),
+];
+const N: usize = OPTIONS.len();
+const FILE: &str = "experimentos.txt";
+
+#[derive(Default)]
+struct Panel {
+    row: usize,
+    saved: [bool; N],
+    locked: [bool; N],
+    unreadable: bool,
+    failed: bool,
+    route: bool,
+}
+
+fn parse(text: &str) -> Option<[bool; N]> {
+    let mut flags = [false; N];
+    for key in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let i = OPTIONS.iter().position(|o| o.0 == key)?;
+        flags[i] = true;
+    }
+    Some(flags)
+}
+
+fn encode(flags: &[bool; N]) -> String {
+    let mut text = String::new();
+    for (i, opt) in OPTIONS.iter().enumerate() {
+        if flags[i] {
+            text.push_str(opt.0);
+            text.push('\n');
+        }
+    }
+    text
+}
+
+fn state() -> std::sync::MutexGuard<'static, Panel> {
+    static STATE: OnceLock<Mutex<Panel>> = OnceLock::new();
+    STATE
+        .get_or_init(|| {
+            let flags = match std::fs::read_to_string(root().join(FILE)) {
+                Ok(s) => parse(&s),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some([false; N]),
+                Err(_) => None,
+            };
+            Mutex::new(Panel {
+                saved: flags.unwrap_or_default(),
+                unreadable: flags.is_none(),
+                locked: std::array::from_fn(|i| std::env::var_os(OPTIONS[i].0).is_some()),
+                route: std::env::var("NVSW_RUTA").is_ok_and(|v| v.trim() == "1"),
+                ..Panel::default()
+            })
+        })
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+impl Panel {
+    fn enabled(&self) -> Vec<&'static str> {
+        (0..N)
+            .filter(|&i| self.saved[i] && !self.locked[i] && !self.route && !self.unreadable)
+            .map(|i| OPTIONS[i].0)
+            .collect()
+    }
+
+    fn pad(&mut self, pressed: &[bool; 11], save: impl FnOnce(&str) -> bool) {
+        if pressed[0] {
+            self.row = (self.row + N - 1) % N;
+        }
+        if pressed[1] {
+            self.row = (self.row + 1) % N;
+        }
+        if pressed[4] && !self.locked[self.row] && !self.unreadable && !self.route {
+            let mut next = self.saved;
+            next[self.row] ^= true;
+            self.failed = !save(&encode(&next));
+            if !self.failed {
+                self.saved = next;
+            }
+        }
+    }
+}
+
+pub(super) fn startup() -> Vec<&'static str> {
+    state().enabled()
+}
+
+pub(super) fn pad(pressed: &[bool; 11]) -> bool {
+    state().pad(pressed, |s| write(&root().join(FILE), s).is_ok());
+    false
+}
+
+pub(super) fn text() -> String {
+    use std::fmt::Write;
+    let p = state();
+    let mut out = String::from(tr(
+        " 5/5 Pruebas - Opciones experimentales\n",
+        " 5/5 Tests - Experimental settings\n",
+    ));
+    out.push_str(super::tab_line());
+    out.push_str(tr(
+        " A cambia y guarda para el proximo inicio   B cerrar\n",
+        " A toggle and save for next launch   B close\n",
+    ));
+    out.push_str(tr(
+        " ! entorno.txt manda   Probar una por vez\n",
+        " ! environment override   Test one at a time\n",
+    ));
+    let start = p.row.saturating_sub(5).min(N - 11);
+    for i in start..start + 11 {
+        let (_, es, en) = OPTIONS[i];
+        let marker = if i == p.row { '>' } else { ' ' };
+        let value = if p.locked[i] {
+            "!"
+        } else if p.saved[i] {
+            "ON"
+        } else {
+            "OFF"
+        };
+        let _ = writeln!(out, " {marker} {:2}/{N} {:26} {value}", i + 1, tr(es, en));
+    }
+    let _ = writeln!(out, " {}", OPTIONS[p.row].0);
+    if p.unreadable || p.failed {
+        out.push_str(tr(
+            " Error de archivo: experimentos.txt",
+            " File error: experimentos.txt",
+        ));
+    } else if p.route {
+        out.push_str(tr(
+            " Opciones omitidas al medir rutas",
+            " Settings ignored during route tests",
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_roundtrip_and_whitelist() {
+        assert!(Panel::default().enabled().is_empty());
+        assert!(parse("NVSW_GPU=460").is_none());
+        for i in 0..N {
+            let mut p = Panel::default();
+            p.saved[i] = true;
+            assert_eq!(parse(&encode(&p.saved)), Some(p.saved));
+            assert_eq!(p.enabled(), vec![OPTIONS[i].0]);
+            p.locked[i] = true;
+            assert!(p.enabled().is_empty());
+        }
+    }
+
+    #[test]
+    fn wraps_locks_routes_and_write_errors() {
+        let mut p = Panel::default();
+        let mut keys = [false; 11];
+        keys[0] = true;
+        p.pad(&keys, |_| panic!());
+        assert_eq!(p.row, N - 1);
+        keys[0] = false;
+        keys[4] = true;
+        p.pad(&keys, |_| false);
+        assert!(p.failed && p.enabled().is_empty());
+        p.pad(&keys, |s| parse(s).unwrap()[N - 1]);
+        assert!(!p.failed && p.saved[N - 1]);
+        p.route = true;
+        assert!(p.enabled().is_empty());
+        p.pad(&keys, |_| panic!());
+        p.route = false;
+        p.locked[N - 1] = true;
+        p.pad(&keys, |_| panic!());
+        p.locked[N - 1] = false;
+        p.unreadable = true;
+        p.pad(&keys, |_| panic!());
+        assert!(p.enabled().is_empty());
+    }
+}

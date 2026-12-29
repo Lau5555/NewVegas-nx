@@ -90,3 +90,7 @@ NVSW_BINDING_DIRECTO=1 usa índices para series consecutivas en la preparación 
 Perfil independiente de NVSW_CONSTANTES. En B, cada 60 presentaciones con comparaciones aparece una línea [constantes]. Cada pasada deja constantes.json con sumas para vértices y píxeles por separado. La cantidad de bloques comparados excluye el primer bloque, los vacíos y las lecturas que exceden el tamaño anterior. El contador de bytes omitidos incluye el redondeo a 256 B. En A no hay diagnóstico y los ceros significan apagado.
 
 Las cifras son de la sesión completa, incluidas cargas. No atribuirlas a un personaje ni a una zona. Comparar p95, tiempo de dibujo, tirones y número de envíos por tramo. Revisar personajes en movimiento y cambios de cámara, transparencias y luces. Si comparar cuesta más de lo que ahorra, mantener apagado.
+
+### combinadas (desde b271)
+
+NVSW_COMBINADAS=1 evita volver a resolver pares idénticos de textura y muestreador en la misma etapa y pasada si sus grupos no cambiaron. El perfil exige una reutilización efectiva en B. Si falta la marca, no atribuir resultados a esta opción. Comparar tiempos de cola, dibujos y p95 de casino y exterior. Verificar materiales al girar, armas, transparencias y cambios de iluminación. La marca no mide la frecuencia de aciertos.

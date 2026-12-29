@@ -184,6 +184,17 @@ class TestRuta(unittest.TestCase):
                 m.resumen_constantes(filas, modo)
         self.assertEqual(m.resumen_constantes([], 0)["ventanas"], 0)
 
+    def test_combinadas_sin_uso(self):
+        with self.assertRaisesRegex(ValueError, "reutilización de combinadas"):
+            self.pasada("combinadas")
+
+    def test_combinadas_aislado(self):
+        _, cambios = m.perfil(BASE, "combinadas", 1, "salida")
+        for otra in ("directo", "riesgos", "lectura", "constantes", "grupos"):
+            self.assertEqual(cambios[m.OPCIONES[otra]], "0")
+        with patch(__name__ + ".LOG", "[combinadas] resolución reutilizada\n".encode() + LOG):
+            self.assertEqual(len(self.pasada("combinadas")["sitio"]), 20)
+
     def test_directo_aislado(self):
         _, cambios = m.perfil(BASE, "directo", 1, "salida")
         self.assertEqual(cambios["NVSW_GRUPO_LECTURA"], "0")

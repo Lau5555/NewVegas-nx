@@ -16,6 +16,8 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(any(test, target_os = "horizon"))]
+mod combinadas;
 mod conv;
 #[cfg(target_os = "horizon")]
 mod dibujo;

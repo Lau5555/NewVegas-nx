@@ -32,6 +32,7 @@ struct Estado<'a> {
     /// Grupos por atar sus buffers e imágenes (bit por grupo).
     sucios: u8,
     texturas_sucias: bool,
+    resueltas: Option<crate::combinadas::Resueltas<'a>>,
     /// Las texturas atadas por etapa y cuántas ranuras cubren (no se repite lo que no cambió).
     atadas: [([u32; 32], usize); 3],
     inmediatos: [u8; 256],
@@ -49,6 +50,7 @@ impl<'a> Estado<'a> {
             grupos: [None; GRUPOS],
             sucios: 0,
             texturas_sucias: false,
+            resueltas: crate::combinadas::Resueltas::nueva(),
             atadas: [([0; 32], 0); 3],
             inmediatos: [0; 256],
             inmediatos_sucios: false,
@@ -92,6 +94,9 @@ impl<'a> Estado<'a> {
         if i < GRUPOS {
             self.grupos[i] = grupo.as_deref().map(|g| (g, desplazamientos));
             self.sucios |= 1 << i;
+            if let Some(r) = &mut self.resueltas {
+                r.grupo(i);
+            }
         }
     }
 
@@ -190,7 +195,12 @@ impl<'a> Estado<'a> {
         }
     }
 
-    fn texturas(&mut self, etapa: usize, combinadas: &[Combinada]) {
+    fn texturas(&mut self, etapa: usize, combinadas: &'a [Combinada]) {
+        if self.resueltas.as_mut().is_some_and(|r| r.repetida(etapa, combinadas)) {
+            static MARCA: std::sync::Once = std::sync::Once::new();
+            MARCA.call_once(|| crate::marca("[combinadas] resolución reutilizada"));
+            return;
+        }
         let mut asas = [0u32; 32];
         let mut n = 0;
         for c in combinadas {

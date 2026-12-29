@@ -14,6 +14,7 @@ from validar_ruta import abba, exigir, resumen, validar
 RUTA = Path(__file__).with_name("ruta-abba.txt")
 SAVES = "own/game/Documents/My Games/FalloutNV/Saves/"
 OPCIONES = {
+    "combinadas": "NVSW_COMBINADAS",
     "constantes": "NVSW_CONSTANTES", "directo": "NVSW_BINDING_DIRECTO",
     "riesgos": "NVSW_RIESGOS_LOCAL", "lectura": "NVSW_GRUPO_LECTURA",
     "canales": "NVSW_CANALES_VISTA", "alfa": "NVSW_ALFA_GPU",
@@ -242,6 +243,9 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     if opcion == "lote":
         usado = b"[lote] escrituras compartidas " in actual
         exigir(usado == bool(valor), "uso de lote compartido no coincide con el modo")
+    if opcion == "combinadas":
+        exigir(("[combinadas] resolución reutilizada".encode() in actual) == bool(valor),
+               "reutilización de combinadas no coincide con el modo")
     if opcion == "constantes":
         conteo = resumen_constantes(lineas, valor)
         Path("constantes.json").write_text(json.dumps(conteo, indent=2))
@@ -277,7 +281,7 @@ def main():
     args = parser.parse_args()
     exigir(re.fullmatch(r"b[1-9]\d{2,3}", args.version), "versión inválida")
     numero = int(args.version[1:])
-    exigir(args.opcion not in ("riesgos", "lectura", "directo", "constantes") or numero >= 271, "opción requiere b271")
+    exigir(args.opcion not in ("riesgos", "lectura", "directo", "constantes", "combinadas") or numero >= 271, "opción requiere b271")
     exigir(numero >= (270 if args.opcion in ("heap", "ram", "precarga", "lote", "mips", "offsets", *ARMADOS) else 269), "opción no disponible")
     base = args.base.read_bytes()
     exigir(base.strip(), "referencia vacía")

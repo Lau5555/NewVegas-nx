@@ -129,16 +129,21 @@ pub(in crate::havok) fn velocity(
     hsum(add(angular, mul(dv, ld(e, lin))))
 }
 
+// Read once for the whole solve, including all iterations and pair types.
+pub(super) fn pair_velocities() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        cfg!(target_os = "horizon")
+            && std::env::var("NVSW_VELOCIDADES_PAR").is_ok_and(|v| v.trim() == "1")
+    })
+}
+
 // No hay escrituras entre ambas filas. No conservar nada después de aplicar
 // el impulso: la fila siguiente ya puede ver otras velocidades.
 #[inline]
-fn pair_errors(e: &Engine, a: u32, b: u32, row: u32) -> (f32, f32) {
-    use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| {
-        cfg!(target_os = "horizon")
-            && std::env::var("NVSW_VELOCIDADES_PAR").is_ok_and(|v| v.trim() == "1")
-    }) {
+fn pair_errors(e: &Engine, a: u32, b: u32, row: u32, reuse: bool) -> (f32, f32) {
+    if !reuse {
         let s1 = fl(e, row + 0xc) - velocity(e, a, b, row, row + 0x10, row + 0x20);
         let s2 = fl(e, row + 0x3c) - velocity(e, a, b, row + 0x30, row + 0x40, row + 0x50);
         return (s1, s2);
@@ -247,6 +252,7 @@ pub(in crate::havok) fn accumulate(e: &mut Engine, at: u32, value: f32) {
 /// (`solver_info + 0x10`, read at the start), and the eight-byte block the chain solvers get (the
 /// iteration number, then `1.0` in an iteration's first sub-step and `0.0` after).
 pub(super) struct Solve {
+    pub(super) reuse_velocities: bool,
     pub(super) info: u32,
     pub(super) elements: u32,
     pub(super) gravity: Vec4,
@@ -293,6 +299,7 @@ pub fn solve_constraints(
     const SOLVER_STACK_SIZE: u32 = 0x800;
     e.with_stack(SOLVER_STACK_SIZE, |e, stack| {
         let solve = Solve {
+            reuse_velocities: pair_velocities(),
             info,
             elements,
             gravity,
@@ -453,15 +460,15 @@ fn sub_step<R: Real>(e: &mut Engine, solve: &Solve, schema: u32, accumulators: u
                 (0x30, table(e, row))
             }
             20 | 21 => {
-                contact_pair::<R>(e, a, b, row, acc);
+                contact_pair::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x70, 8)
             }
             22 => {
-                friction_2d::<R>(e, a, b, row, acc);
+                friction_2d::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x70, 0xc)
             }
             23 => {
-                friction_3d::<R>(e, a, b, row, acc);
+                friction_3d::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x90, 0x10)
             }
             24 => {
@@ -902,8 +909,15 @@ pub(in crate::havok) fn angular_motor<R: Real>(
 /// `+0x5c`, the shared `+0x60`): both impulses when both keep their accumulated impulses above
 /// zero; else the second alone with its own mass (`+0x4c`) when that keeps its sum above zero;
 /// else the first alone with its own mass (`+0x1c`), kept at or above zero.
-pub(in crate::havok) fn contact_pair<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let (s1, s2) = pair_errors(e, a, b, row);
+pub(in crate::havok) fn contact_pair<R: Real>(
+    e: &mut Engine,
+    a: u32,
+    b: u32,
+    row: u32,
+    acc: u32,
+    reuse: bool,
+) {
+    let (s1, s2) = pair_errors(e, a, b, row, reuse);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let shared = x::<R>(fl(e, row + 0x60));
     let first = f(r2 * shared + r1 * x::<R>(fl(e, row + 0x2c)));
@@ -965,8 +979,15 @@ pub(in crate::havok) fn root<R: Real>(e: &mut Engine, value: f32) -> f32 {
 /// Type 22: two friction directions solved through their 2x2 inverse mass (`+0x2c`, `+0x5c`, the
 /// shared `+0x60`), kept within the circle of the radius at `+0x64` (the factor to the third
 /// accumulator).
-pub(in crate::havok) fn friction_2d<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let (s1, s2) = pair_errors(e, a, b, row);
+pub(in crate::havok) fn friction_2d<R: Real>(
+    e: &mut Engine,
+    a: u32,
+    b: u32,
+    row: u32,
+    acc: u32,
+    reuse: bool,
+) {
+    let (s1, s2) = pair_errors(e, a, b, row, reuse);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let radius = x::<R>(fl(e, row + 0x64));
     let limit_squared = f(radius * radius);
@@ -1016,8 +1037,15 @@ pub(in crate::havok) fn angular_friction_2d<R: Real>(
 /// `+0x6c`) solved through the 2x2 inverse mass (`+0x2c`, `+0x5c`, the shared `+0x80`), the three
 /// kept within the sphere of the radius at `+0x84` (one over the root of the sum, times the
 /// radius; the factor to the fourth accumulator); the twist then times `+0x88`.
-pub(in crate::havok) fn friction_3d<R: Real>(e: &mut Engine, a: u32, b: u32, row: u32, acc: u32) {
-    let (s1, s2) = pair_errors(e, a, b, row);
+pub(in crate::havok) fn friction_3d<R: Real>(
+    e: &mut Engine,
+    a: u32,
+    b: u32,
+    row: u32,
+    acc: u32,
+    reuse: bool,
+) {
+    let (s1, s2) = pair_errors(e, a, b, row, reuse);
     let s3 = fl(e, row + 0x7c) - angular_velocity(e, a, b, row + 0x60, row + 0x70);
     let (r1, r2) = (x::<R>(s1), x::<R>(s2));
     let mut twist = f(x::<R>(s3) * x::<R>(fl(e, row + 0x6c)));

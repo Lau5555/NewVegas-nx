@@ -116,15 +116,15 @@ fn sub_step<R: Real>(e: &mut Engine, solve: &Solve, schema: u32, accumulators: u
                 (0x30, table(e, row))
             }
             20 | 21 => {
-                contact_pair::<R>(e, a, b, row, acc);
+                contact_pair::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x70, 8)
             }
             22 => {
-                friction_2d::<R>(e, a, b, row, acc);
+                friction_2d::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x70, 0xc)
             }
             23 => {
-                friction_3d::<R>(e, a, b, row, acc);
+                friction_3d::<R>(e, a, b, row, acc, solve.reuse_velocities);
                 (0x90, 0x10)
             }
             24 => {
@@ -179,6 +179,7 @@ fn single_pass(
         e.mem.set_u32(block, step);
         e.mem.set_f32(block + 4, factor);
         let solve = Solve {
+            reuse_velocities: crate::havok::solver::pair_velocities(),
             info,
             elements,
             gravity: [0.0; 4],

@@ -197,6 +197,23 @@ class TestRuta(unittest.TestCase):
                 m.resumen_constantes(filas, modo)
         self.assertEqual(m.resumen_constantes([], 0)["ventanas"], 0)
 
+    def test_aabb_aislado(self):
+        base = BASE + b"NVSW_BARRIDO_32=1\nNVSW_AABB_NEON=1\n"
+        _, a = m.perfil(base, "aabb", 0, "salida")
+        _, b = m.perfil(base, "aabb", 1, "salida")
+        self.assertEqual([k for k in a if a[k] != b[k]], ["NVSW_AABB_NEON"])
+        self.assertEqual(b["NVSW_BARRIDO_32"], "0")
+        self.assertEqual(b["NVSW_FISICA_CUENTA"], "0")
+        self.assertEqual(b["NVSW_FISICA_PASOS"], "3")
+
+    def test_aabb_sin_uso(self):
+        with self.assertRaisesRegex(ValueError, "NEON en Havok"):
+            self.pasada("aabb")
+
+    def test_aabb_con_uso(self):
+        with patch(__name__ + ".LOG", b"[aabb] NEON lote completado\n" + LOG):
+            self.assertEqual(len(self.pasada("aabb")["sitio"]), 20)
+
     def test_combinadas_sin_uso(self):
         with self.assertRaisesRegex(ValueError, "reutilización de combinadas"):
             self.pasada("combinadas")

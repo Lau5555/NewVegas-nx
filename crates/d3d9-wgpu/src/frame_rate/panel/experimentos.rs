@@ -53,6 +53,8 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ),
     ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
     ("NVSW_VIBRACION", "Vibracion externa", "External rumble"),
+    ("NVSW_AABB_NEON", "Havok: cajas NEON", "Havok: NEON bounds"),
+    ("NVSW_FISICA_CUENTA", "Medir fisica", "Log physics"),
     ("NVSW_PERSONAJES", "Medir personajes", "Log characters"),
     ("NVSW_MALLAS", "Medir mallas", "Log meshes"),
     ("NVSW_SUBIDAS_CUENTA", "Medir subidas", "Log uploads"),

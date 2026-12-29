@@ -14,6 +14,7 @@ from validar_ruta import abba, exigir, resumen, validar
 RUTA = Path(__file__).with_name("ruta-abba.txt")
 SAVES = "own/game/Documents/My Games/FalloutNV/Saves/"
 OPCIONES = {
+    "aabb": "NVSW_AABB_NEON",
     "combinadas": "NVSW_COMBINADAS",
     "constantes": "NVSW_CONSTANTES", "directo": "NVSW_BINDING_DIRECTO",
     "riesgos": "NVSW_RIESGOS_LOCAL", "lectura": "NVSW_GRUPO_LECTURA",
@@ -45,6 +46,13 @@ def perfil(base, opcion, valor, carpeta):
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
                    NVSW_SUBIDAS_CUENTA="0", NVSW_PERSONAJES="0", NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
+    if opcion == "aabb":
+        cambios["NVSW_FISICA_PASOS"] = "3"
+        for nombre in ("BARRIDO_32", "INTEGRA_LOCAL", "CUERPOS_FILA", "PRODUCTO_TRI",
+                       "MOPP_BLOQUES", "VELOCIDADES_PAR", "CAJA_TERRENO", "FISICA_HILOS",
+                       "BARRERAS_CUENTA", "MALLAS", "SUBIDAS_2M", "DEVOLVER_BLOQUES",
+                       "RESERVA_ETAPA", "INVALIDACION_INICIAL"):
+            cambios["NVSW_" + nombre] = "0"
     if opcion in ARMADOS:
         cambios["NVSW_OPACOS"] = "0"
     if opcion in ("recortes", "c0armados"):
@@ -244,6 +252,9 @@ def pasada(a, version, esperado, base, opcion, valor, carpeta):
     if opcion == "lote":
         usado = b"[lote] escrituras compartidas " in actual
         exigir(usado == bool(valor), "uso de lote compartido no coincide con el modo")
+    if opcion == "aabb":
+        exigir((b"[aabb] NEON lote completado" in actual) == bool(valor),
+               "uso de NEON en Havok no coincide con el modo")
     if opcion == "combinadas":
         exigir(("[combinadas] resolución reutilizada".encode() in actual) == bool(valor),
                "reutilización de combinadas no coincide con el modo")

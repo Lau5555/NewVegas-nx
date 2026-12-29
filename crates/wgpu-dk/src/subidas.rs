@@ -7,6 +7,13 @@ pub fn activo() -> bool {
     *ON.get_or_init(|| std::env::var("NVSW_SUBIDAS_CUENTA").is_ok_and(|s| s.trim() == "1"))
 }
 
+#[cfg(target_os = "horizon")]
+pub(crate) fn reciclar(bytes: u64) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    bytes > (1 << 20) && bytes <= (2 << 20)
+        && *ON.get_or_init(|| std::env::var("NVSW_SUBIDAS_2M").is_ok_and(|s| s.trim() == "1"))
+}
+
 #[derive(Default)]
 struct Cuenta {
     hist: [u64; 6],
@@ -63,18 +70,20 @@ fn cuenta() -> std::sync::MutexGuard<'static, Cuenta> {
 }
 
 #[cfg(target_os = "horizon")]
-pub(crate) fn reservar(bytes: u64) -> Option<(usize, u64, usize)> {
+pub(crate) fn reservar(bytes: u64, reciclar: bool, medir: bool) -> Option<(usize, u64, usize)> {
     use crate::{ffi, nativo};
     let ctx = nativo::ctx()?;
     let mut origen = 0;
     // SAFETY: mismo contexto y vida que nativo::buffer. El puente escribe el origen antes de volver.
-    let b = unsafe { ffi::dkp_upload_buffer(nativo::ptr(ctx), bytes, &mut origen) };
-    cuenta().pedir(bytes, origen);
+    let b = unsafe { ffi::dkp_upload_buffer(nativo::ptr(ctx), bytes, reciclar, &mut origen) };
+    if medir {
+        cuenta().pedir(bytes, origen);
+    }
     if b.is_null() {
         crate::marca(&format!("[subidas] fallo de reserva {bytes} B"));
         return None;
     }
-    // SAFETY: el búfer mapeable sigue vivo hasta liberar Basura::Subida.
+    // SAFETY: el búfer sigue vivo hasta retirar Basura::Subida o Basura::Buffer.
     unsafe {
         Some((
             b as usize,

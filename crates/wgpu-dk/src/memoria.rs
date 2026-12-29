@@ -186,8 +186,9 @@ pub(crate) fn grabar(cmd: crate::nativo::Nat, esc: &[Escritura], cuenta: &mut cr
         return None;
     }
     let medir = crate::subidas::activo();
-    let reserva = if medir {
-        crate::subidas::reservar(total as u64)
+    let reciclar = crate::subidas::reciclar(total as u64);
+    let reserva = if medir || reciclar {
+        crate::subidas::reservar(total as u64, reciclar, medir)
     } else {
         nativo::buffer(total as u64, true)
     };

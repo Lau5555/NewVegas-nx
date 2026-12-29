@@ -285,7 +285,13 @@ typedef struct {
     uint64_t size;
     Slot *slot;   // NULL: the buffer owns `memory`
     int pool, size_class;
+    bool upload_2m;
 } Buffer;
+
+// Under pool_lock. Reserved includes construction, GPU use and idle blocks.
+enum { upload_capacity = 2 << 20, upload_limit = 2 };
+static Buffer *idle_uploads[upload_limit];
+static uint32_t idle_count, upload_reserved;
 
 typedef struct {
     uint32_t type, format, flags, width, height, depth, mips, samples;
@@ -500,6 +506,27 @@ void dkp_compression_stats(uint64_t *out) {
     out[1] = __atomic_load_n(&compressible_maps[1], __ATOMIC_RELAXED);
 }
 
+// Called with pool_lock held. Destruction happens after unlocking.
+static uint32_t detach_uploads(Buffer **out) {
+    uint32_t n = idle_count;
+    while (idle_count) {
+        --idle_count;
+        out[idle_count] = idle_uploads[idle_count];
+        idle_uploads[idle_count] = NULL;
+    }
+    upload_reserved -= n;
+    return n;
+}
+
+static void discard_uploads(Buffer **blocks, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+        dkMemBlockDestroy(blocks[i]->memory);
+        __atomic_fetch_sub(&live_blocks, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_sub(&live_bytes, upload_capacity, __ATOMIC_RELAXED);
+        free(blocks[i]);
+    }
+}
+
 // The parked blocks given back, the pool left open ([`make_memory`] after a refusal).
 static void shed_pool(void);
 
@@ -648,13 +675,16 @@ static bool destroy_memory(DkMemBlock block, uint32_t flags) {
 // again with them, and the pool fills up again as the world frees blocks.
 static void shed_pool(void) {
     ParkedBlock taken[block_pool_limit];
+    Buffer *idle[upload_limit];
     mutexLock(&pool_lock);
+    const uint32_t retired = detach_uploads(idle);
     const uint32_t count = pool_count;
     for (uint32_t i = 0; i < count; ++i)
         taken[i] = block_pool[i];
     pool_count = 0;
     pool_bytes = 0;
     mutexUnlock(&pool_lock);
+    discard_uploads(idle, retired);
     for (uint32_t i = 0; i < count; ++i) {
         dkMemBlockDestroy(taken[i].memory);
         __atomic_fetch_sub(&live_blocks, 1, __ATOMIC_RELAXED);
@@ -664,7 +694,9 @@ static void shed_pool(void) {
 
 // Every parked block given back, before the device goes: the pool's memory is the backend's too.
 static void flush_pool(void) {
+    Buffer *idle[upload_limit];
     mutexLock(&pool_lock);
+    const uint32_t retired = detach_uploads(idle);
     pool_closed = true;
     while (pool_count) {
         DkMemBlock block = block_pool[--pool_count].memory;
@@ -677,6 +709,7 @@ static void flush_pool(void) {
         mutexLock(&pool_lock);
     }
     mutexUnlock(&pool_lock);
+    discard_uploads(idle, retired);
 }
 
 static void write_sampler(Context *ctx, uint32_t slot, const DkpSamplerDesc *desc) {
@@ -911,10 +944,47 @@ void *dkp_buffer(void *ptr, uint64_t size, bool mappable) {
     return buffer_from(ptr, size, mappable, NULL);
 }
 
-// Diagnostic only. Report the allocator's decision, not a guess from the size.
-void *dkp_upload_buffer(void *ptr, uint64_t size, uint32_t *source) {
+// Only queue staging. No allocation or destruction under pool_lock.
+// A third concurrent upload or failed rounding uses the ordinary allocator.
+static Buffer *upload_block(Context *ctx, uint64_t size, bool *reused) {
+    mutexLock(&pool_lock);
+    if (pool_closed) {
+        mutexUnlock(&pool_lock);
+        return NULL;
+    }
+    if (idle_count) {
+        Buffer *b = idle_uploads[--idle_count];
+        idle_uploads[idle_count] = NULL;
+        mutexUnlock(&pool_lock);
+        b->size = size;
+        *reused = true;
+        return b;
+    }
+    if (upload_reserved >= upload_limit) {
+        mutexUnlock(&pool_lock);
+        return NULL;
+    }
+    ++upload_reserved;
+    mutexUnlock(&pool_lock);
+    Buffer *b = buffer_from(ctx, upload_capacity, true, reused);
+    if (b) {
+        b->upload_2m = true;
+        b->size = size;
+    } else {
+        mutexLock(&pool_lock);
+        --upload_reserved;
+        mutexUnlock(&pool_lock);
+    }
+    return b;
+}
+
+void *dkp_upload_buffer(void *ptr, uint64_t size, bool recycle, uint32_t *source) {
     bool reused = false;
-    Buffer *b = buffer_from(ptr, size, true, &reused);
+    Buffer *b = NULL;
+    if (ptr && recycle && size > (1u << 20) && size <= upload_capacity)
+        b = upload_block(ptr, size, &reused);
+    if (!b)
+        b = buffer_from(ptr, size, true, &reused);
     *source = !b ? 0 : b->slot ? 1 : reused ? 2 : 3;
     return b;
 }
@@ -924,6 +994,16 @@ static bool release_buffer(void *ptr) {
     Buffer *buffer = ptr;
     if (!buffer)
         return false;
+    if (buffer->upload_2m) {
+        mutexLock(&pool_lock);
+        if (!pool_closed) {
+            idle_uploads[idle_count++] = buffer;
+            mutexUnlock(&pool_lock);
+            return false;
+        }
+        --upload_reserved;
+        mutexUnlock(&pool_lock);
+    }
     bool destroyed = false;
     if (buffer->slot) {
         Context *ctx = buffer->ctx;

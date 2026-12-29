@@ -2334,6 +2334,9 @@ fn main() {
     log(&format!("[stick201] modo efectivo {}", if stick_fresco { "On" } else { "Off" }));
     // Los frames de `main`. Sin entrada por ahora: el juego avanza con teclas y mouse en cero.
     let mut frames: u64 = 0;
+    if std::env::var("NVSW_MALLAS").is_ok_and(|v| v.trim() == "1") {
+        engine_core::mallas::iniciar();
+    }
     if std::env::var("NVSW_PERSONAJES").is_ok_and(|v| v.trim() == "1") {
         engine_core::personajes::iniciar();
     }
@@ -2441,6 +2444,9 @@ fn main() {
         // Lo que mira el latido: un frame que no termina deja este número quieto.
         #[cfg(target_os = "horizon")]
         FRAMES_SEEN.store(frames, std::sync::atomic::Ordering::Relaxed);
+        if let Some(linea) = engine_core::mallas::cuadro(frames) {
+            log(&linea);
+        }
         if let Some(linea) = engine_core::personajes::cuadro(frames) {
             log(&linea);
         }

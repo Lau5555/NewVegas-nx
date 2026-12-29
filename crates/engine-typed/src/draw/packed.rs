@@ -143,6 +143,7 @@ pub fn draw_shape(e: &mut Engine, this: Ptr, geometry: Ptr) {
                     let vertices = u32::from(e.mem.u16(at));
                     let base = e.mem.u32(part_data.wrapping_add(0x38));
                     draw_indexed(e, t, [kind, base, 0, vertices, start, count]);
+                    engine_core::mallas::entrega(g, true);
                     strip += 1;
                     start = start.wrapping_add(count).wrapping_add(2);
                 }

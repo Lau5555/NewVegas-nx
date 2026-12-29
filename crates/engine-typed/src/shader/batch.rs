@@ -1163,6 +1163,7 @@ pub fn render_skinned(e: &mut Engine, pass: Ptr<RenderPass>, first: u32, second:
             }
             let drawn = shader_draw(e, shader, geometry, partition, word, state);
             partition_drawn(e, holder, drawn, partition, data.addr());
+            engine_core::mallas::entrega(geometry.addr(), false);
             if flags != 0 {
                 let mut next = index + 1;
                 while next < count {
@@ -1179,6 +1180,7 @@ pub fn render_skinned(e: &mut Engine, pass: Ptr<RenderPass>, first: u32, second:
                             return;
                         }
                         partition_drawn(e, holder, drawn, partition, data.addr());
+                        engine_core::mallas::entrega(geometry.addr(), false);
                     }
                 }
             }

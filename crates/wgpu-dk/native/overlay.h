@@ -32,14 +32,22 @@ static volatile OverlayFPS *overlay_fps;
 static volatile OverlayMode *overlay_mode;
 static u64 overlay_last, overlay_epoch, overlay_count;
 static u32 overlay_samples, overlay_pos;
-static bool overlay_seed;
+static bool overlay_seed, overlay_fps_ours;
 
 static void *overlay_slot(Service *session, u32 magic, u64 bytes, Result *error) {
     for (size_t i = 0; i <= OverlayPage - bytes; i += 4) {
         u32 tag;
         memcpy(&tag, overlay_page + i, sizeof(tag));
-        if (tag == magic)
+        if (tag == magic) {
+            // SaltySD never injects into this process, so the page can keep an earlier boot's FPS block with its old
+            // flags and ticks. It is emptied once per boot (idea: renut_nx_ultimate_base, port 159). The ReverseNX
+            // block keeps the mode the player chose.
+            if (magic == FpsMagic && !overlay_fps_ours) {
+                memset(overlay_page + i + sizeof(tag), 0, bytes - sizeof(tag));
+                overlay_fps_ours = true;
+            }
             return overlay_page + i;
+        }
     }
     u64 offset = 0;
     Result rc = serviceDispatchInOut(session, 6, bytes, offset, .in_send_pid = true);
@@ -49,10 +57,45 @@ static void *overlay_slot(Service *session, u32 magic, u64 bytes, Result *error)
     }
     u8 *slot = overlay_page + offset;
     memset(slot, 0, bytes);
+    if (magic == FpsMagic)
+        overlay_fps_ours = true;
     if (magic == ModeMagic)
         ((OverlayMode *)slot)->system = 1;
     memcpy(slot, &magic, sizeof(magic));
     return slot;
+}
+
+// The process may have a single port session, which libnx keeps for "sm:", so SaltySD is refused with 0x10801.
+// Its own cap goes up by one, once per boot, and "sm:" is never let go (idea: FNV-NX, sdk/src/ui/switch_saltynx.cpp).
+enum { RoomRaised = 16, RoomRefused = 32, RoomForbidden = 64 };
+static u32 overlay_room;
+
+static bool overlay_make_room(void) {
+    if (overlay_room)
+        return false;
+    // An SVC the loader does not allow ends the process: ask first.
+    if (!envIsSyscallHinted(0x30) || !envIsSyscallHinted(0x31) || !envIsSyscallHinted(0x7E)) {
+        overlay_room = RoomForbidden;
+        return false;
+    }
+    u64 raw = 0;
+    if (R_FAILED(svcGetInfo(&raw, InfoType_ResourceLimit, INVALID_HANDLE, 0)) || !raw) {
+        overlay_room = RoomRefused;
+        return false;
+    }
+    Handle limit = (Handle)raw;
+    s64 used = 0, cap = 0;
+    bool known = R_SUCCEEDED(svcGetResourceLimitCurrentValue(&used, limit, LimitableResource_Sessions)) &&
+                 R_SUCCEEDED(svcGetResourceLimitLimitValue(&cap, limit, LimitableResource_Sessions));
+    // With room of our own the refusal comes from SaltySD: nothing to raise, and a later poll may look again.
+    bool full = known && used >= cap;
+    bool raised = full && R_SUCCEEDED(svcSetResourceLimitLimitValue(limit, LimitableResource_Sessions, (u64)used + 1));
+    svcCloseHandle(limit);
+    if (raised)
+        overlay_room = RoomRaised;
+    else if (full || !known)
+        overlay_room = RoomRefused;
+    return raised;
 }
 
 // Called at startup and on the host thread for recovery. Never open IPC on present.
@@ -67,6 +110,8 @@ static u32 overlay_poll(u32 *status) {
         for (unsigned i = 0; i < 2; ++i) {
             Handle handle = INVALID_HANDLE;
             rc = svcConnectToNamedPort(&handle, ports[i]);
+            if (rc == 0x10801 && overlay_make_room())
+                rc = svcConnectToNamedPort(&handle, ports[i]);
             if (R_FAILED(rc))
                 continue;
             Service session = {.session = handle};
@@ -103,7 +148,7 @@ static u32 overlay_poll(u32 *status) {
         overlay_fps = NULL;
     if (overlay_mode && overlay_mode->magic != ModeMagic)
         overlay_mode = NULL;
-    *status = overlay_fps ? 1u : 0u;
+    *status = overlay_room | (overlay_fps ? 1u : 0u);
     if (overlay_mode) {
         bool real = appletGetOperationMode() == AppletOperationMode_Console;
         bool system = overlay_mode->system != 0;
@@ -135,6 +180,9 @@ void dkp_overlay_frame(u32 render, u32 output) {
         overlay_seed = true;
         p->fps = 0;
         p->mean = 0;
+        // The overlay averages ticks[], and an empty entry shows as "inf" until the second present.
+        for (unsigned i = 0; i < 10; ++i)
+            p->ticks[i] = (u32)armGetSystemTickFreq();
     } else {
         u64 elapsed = now - overlay_last;
         u32 ticks = elapsed > UINT32_MAX ? UINT32_MAX : (u32)elapsed;

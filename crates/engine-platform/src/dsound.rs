@@ -2516,9 +2516,15 @@ fn with_voice(e: &mut Engine, at: u32, f: impl FnOnce(&mut Voices, u32)) {
 pub fn kept_bytes(e: &Engine) -> (usize, u64) {
     let _kernel = engine_core::real_threads::kernel_guard(e);
     let samples = &state_ref!(e).sound.samples;
+    // With `NVSW_PCM_COMPARTIDO` several buffers hold the same bytes: those count once.
+    let mut seen = std::collections::HashSet::new();
     (
         samples.len(),
-        samples.values().map(|kept| kept.len() as u64).sum(),
+        samples
+            .values()
+            .filter(|kept| seen.insert(std::sync::Arc::as_ptr(kept)))
+            .map(|kept| kept.len() as u64)
+            .sum(),
     )
 }
 

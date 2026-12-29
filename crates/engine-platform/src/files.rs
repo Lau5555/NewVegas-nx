@@ -12,6 +12,13 @@
 //! in place); deleted, they are only gone for the game. An open of a file that exists nowhere
 //! with a disposition that needs one fails as Windows answers it (measured).
 
+mod bsa;
+
+/// Ventanas simuladas de lectura BSA desde el último latido.
+pub fn resumen_bsa() -> Vec<String> {
+    bsa::sacar()
+}
+
 use super::{KernelObject, Opaque};
 use crate::{Engine, Ptr};
 use std::collections::BTreeMap;
@@ -235,7 +242,13 @@ fn read_range(
     engine_core::real_threads::without_kernel_lock_if_outermost(e, || {
         #[cfg(test)]
         handle_order_tests::while_reading(k);
+        let marca = bsa::iniciar(k);
         let read = read_at(&file, start, count);
+        if let (Some(marca), Ok(datos)) = (marca, &read) {
+            if count != 0 && datos.len() == count as usize {
+                bsa::terminar(io, marca, start, count);
+            }
+        }
         // Over: the handle's new position handed to a waiter that may hold the kernel lock now.
         let moved = read.as_ref().map_or(0, |b| b.len() as u64);
         io.hand_over(number, start + moved);
@@ -1284,6 +1297,7 @@ pub struct OpenFile {
 /// that holds the lock can apply it), `read` a number each read takes so a late reader never ends another's.
 #[derive(Debug, Default)]
 struct IoState {
+    bsa: Option<Box<bsa::Ventanas>>,
     busy: bool,
     done: Option<u64>,
     read: u64,

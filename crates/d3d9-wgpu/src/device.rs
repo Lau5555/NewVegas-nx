@@ -10,6 +10,7 @@
 //! A draw goes through the executor's packet ([`packet`]): the Direct3D 9 side builds it from the
 //! state ([`Device::draw_packet`]) and the executor draws it ([`Device::execute_draw`]).
 
+mod cabeceras;
 mod constantes;
 mod fondo;
 mod native;
@@ -1562,6 +1563,7 @@ pub struct Device {
     blocks: [u32; 4],
     /// The float constants each stage's last written block carries.
     block_fregs: [u32; 2],
+    cabeceras: Option<cabeceras::Recientes>,
     constantes: Option<constantes::Cuenta>,
     /// A pair's sampler layouts by its samplers' key ([`Device::sampler_layout`]): the pixel
     /// shader's group and the vertex shader's, and the pipeline layout of the two.
@@ -2532,6 +2534,7 @@ impl Device {
             stage_buffer,
             blocks: [0; 4],
             block_fregs: [0; 2],
+            cabeceras: cabeceras::Recientes::nueva(),
             constantes: constantes::Cuenta::nueva(),
             sampler_layouts: Map::default(),
             pipelines: Map::default(),
@@ -5966,7 +5969,13 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 self.header_centre = centre;
             }
             if fresh || vs_head {
-                self.blocks[0] = write_block(&mut self.ring, &self.headers[0], &[]);
+                self.blocks[0] = cabeceras::escribir(
+                    self.cabeceras.as_mut(),
+                    0,
+                    fresh,
+                    &mut self.ring,
+                    &self.headers[0],
+                );
             }
             // A fixed-function shader's constants are its own ([`Device::ffp_constants`]).
             let f = match &self.ffp_f[0] {
@@ -6011,7 +6020,13 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 self.header_atoc = atoc;
             }
             if fresh || ps_head {
-                self.blocks[1] = write_block(&mut self.ring, &self.headers[1], &[]);
+                self.blocks[1] = cabeceras::escribir(
+                    self.cabeceras.as_mut(),
+                    1,
+                    fresh,
+                    &mut self.ring,
+                    &self.headers[1],
+                );
             }
             let f = match &self.ffp_f[1] {
                 Some(f) => &f[..16 * fregs[1] as usize],
@@ -7226,6 +7241,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         decir_draw(kind, indexed, base_vertex, start, n);
         if let Some(c) = &mut self.tipos {
             c.sumar(
+                pasada,
                 (vs.stable, ps.stable),
                 decl.elements.iter().any(|e| e.usage == 2), // D3DDECLUSAGE_BLENDINDICES
                 p.header.alpha_test,
@@ -12926,6 +12942,11 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             frame_texture = Some(t);
         }
         self.flush();
+        if let Some(c) = &mut self.cabeceras {
+            if self.presents % 60 == 0 {
+                c.informar(self.presents);
+            }
+        }
         if let Some(cuenta) = &mut self.constantes {
             if self.presents % 60 == 0 {
                 cuenta.informar(self.presents);

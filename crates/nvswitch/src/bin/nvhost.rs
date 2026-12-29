@@ -334,6 +334,11 @@ mod ruta;
 #[path = "../sin_memoria.rs"]
 mod sin_memoria;
 
+/// Una carga que no avanza con la pantalla de carga viva.
+#[cfg(any(target_os = "horizon", test))]
+#[path = "../carga_trabada.rs"]
+mod carga_trabada;
+
 /// b230: la cola de `log.txt`.
 #[cfg(target_os = "horizon")]
 #[path = "../registro.rs"]
@@ -1734,6 +1739,7 @@ fn latido() {
     // b240: latidos seguidos sin un cuadro nuevo. Latidos y no segundos: con el juego suspendido en HOME el reloj sigue.
     let mut quietos = 0u32;
     let mut recorrido_dicho = (0u8, 0u64);
+    let mut carga = carga_trabada::Carga::default();
     loop {
         std::thread::sleep(std::time::Duration::from_secs(5));
         vueltas += 1;
@@ -1746,6 +1752,9 @@ fn latido() {
         }
         if perdidos != 0 {
             avisar(&format!("[avisos] {perdidos} avisos perdidos: no entraban"));
+        }
+        for linea in engine_platform::files::resumen_bsa() {
+            avisar(&linea);
         }
         if let Some(texto) = engine_core::rastro_suelo::sacar() {
             avisar(&texto);
@@ -1842,6 +1851,25 @@ fn latido() {
         let presentados = d3d9_wgpu::latido::presentados();
         let frames = FRAMES_SEEN.load(Relaxed);
         let fps = d3d9_wgpu::latido::fps();
+        match carga.latido(frames, presentados) {
+            carga_trabada::Aviso::Nada => {}
+            carga_trabada::Aviso::Foto(s) => {
+                avisar(&format!(
+                    "[carga272] main lleva {s} s en el cuadro {frames} y la pantalla sigue (presentado {presentados}); qué hace cada hilo:"
+                ));
+                #[cfg(target_os = "horizon")]
+                {
+                    // `log.txt` puede estar en su tope: esto va también a `cuelgue.txt`, que no lo tiene.
+                    let escribir = engine_core::real_threads::aviso_espera;
+                    escribir(&format!("[carga272] main quieto {s} s en el cuadro {frames}, presentado {presentados}"));
+                    engine_core::real_threads::volcar_estados();
+                    perfil_host::volcar_pilas(escribir);
+                }
+            }
+            carga_trabada::Aviso::Sigue(s) => {
+                avisar(&format!("[carga272] main volvió a avanzar tras {s} s (cuadro {frames})"));
+            }
+        }
         if presentados != last.0 {
             let parado = now.duration_since(last.1).as_secs();
             if avisos > 0 {

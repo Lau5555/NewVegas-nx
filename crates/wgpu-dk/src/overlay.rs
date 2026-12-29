@@ -75,11 +75,18 @@ pub fn poll() {
         .is_none_or(|&(_, old, code)| (old, code) != (status, rc))
     {
         crate::marca(&format!(
-            "[overlay196] FPS={} NXRT={} dock={} sistema={} rc={rc:#x}",
+            "[overlay196] FPS={} NXRT={} dock={} sistema={} cupo={} rc={rc:#x}",
             status & 1,
             (status >> 1) & 1,
             (status >> 2) & 1,
-            (status >> 3) & 1
+            (status >> 3) & 1,
+            // The process's own session cap: raised, refused by the kernel, or not allowed by the loader.
+            match status & 0x70 {
+                0 => "igual",
+                0x10 => "subido",
+                0x20 => "negado",
+                _ => "no-permitido",
+            }
         ));
     }
     *last = Some((Instant::now(), status, rc));

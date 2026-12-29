@@ -625,11 +625,16 @@ fn add_to_geometry_group(
     holder.addr()
 }
 
+mod b1;
 mod reuse;
 
 pub(crate) fn begin_setup_frame() {
     if setup_time::on() {
         reuse::begin();
+    } else if b1::enabled() {
+        if let Some(line) = b1::begin() {
+            setup_time::out_line(&line);
+        }
     }
 }
 
@@ -682,6 +687,35 @@ pub fn render_standard(e: &mut Engine, pass: Ptr<RenderPass>, first: u32, second
         let took = started.elapsed();
         reuse::note([geometry.addr(), shader, buffer, pass_type], took);
         setup_time::note(keepable, took);
+    } else if b1::enabled() {
+        // Read the inputs before the draw, outside its timer. No replay or state changes.
+        let sort = e.get(pass, RenderPass::ucSortFlag);
+        let key = (after_begin != 0
+            && sort == 0
+            && buffer != 0
+            && !crate::draw::lists::is_shadow_pass(e, pass_type)
+            && keepable(e, pass_type, geometry.addr(), shader)
+            && e.global::<u32>(state) == 0)
+            .then(|| b1::Key {
+                geometry: geometry.addr(),
+                data: data.addr(),
+                buffer,
+                shader,
+                material: e.get(geometry, NiGeometry::pShaderProperty).addr(),
+                pass: pass_type,
+                order: keep_order(
+                    (first, second, third),
+                    sort,
+                    e.global::<u8>(RESTORE_OWED),
+                    after_begin,
+                ),
+                world: std::array::from_fn(|i| {
+                    e.global::<u32>(elem_addr(geometry, NiGeometry::m_kWorld, i as u32, 4))
+                }),
+            });
+        let started = std::time::Instant::now();
+        rest(e);
+        b1::note(key, started.elapsed());
     } else {
         rest(e);
     }
@@ -697,7 +731,7 @@ pub(crate) mod setup_time {
 
     /// Switch (bloque 68): stderr deja de llegar a la SD a los pocos segundos; con `NVSW_SETUP_LOG` las líneas
     /// también van a ese archivo (como `NVSW_ITEMS_LOG` en `draw::keep`).
-    fn out_line(line: &str) {
+    pub(super) fn out_line(line: &str) {
         eprintln!("{line}");
         static PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
         if let Some(path) = PATH.get_or_init(|| std::env::var_os("NVSW_SETUP_LOG")) {

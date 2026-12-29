@@ -33,6 +33,17 @@ fn encendida() -> bool {
     *ON.get_or_init(|| std::env::var("NVSW_FISICA_CUENTA").is_ok_and(|v| v.trim() == "1"))
 }
 
+// Count endpoints at the two root calls only, not recursive partitions.
+// Each bucket is drained independently, so compare totals over several windows.
+static BARRIDO: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+pub(super) fn barrido(lote: bool, hi: i32, apto: impl FnOnce() -> bool) {
+    if encendida() && hi > 0 {
+        let bucket = 2 * usize::from(lote) + usize::from(apto());
+        BARRIDO[bucket].fetch_add(hi as u32 + 1, Relaxed);
+    }
+}
+
 // Sólo con NVSW_FISICA_CUENTA y NVSW_SUENO. Eventos por isla, no por hueso.
 // No retenemos punteros entre pasos (Havok puede mover o destruir la isla).
 fn detalle() -> bool {
@@ -208,6 +219,11 @@ pub fn tras_paso(e: &Engine, world: u32) {
         held += u32::from(quiet != 0 && quiet != size);
     }
     let asleep = e.mem.u32(world + WORLD_INACTIVE_COUNT);
+    let [cache, cache_ok, lote, lote_ok] =
+        std::array::from_fn(|i| BARRIDO[i].swap(0, Relaxed));
+    engine_core::avisos::dejar(format!(
+        "[barrido] cache_base={cache} cache_aptos={cache_ok} lote_base={lote} lote_aptos={lote_ok}"
+    ));
     let (searches, reuses) = super::caja::sacar_cuenta();
     engine_core::avisos::dejar(format!(
         "[fisica258] pasos={steps} islas={count} dormidas={asleep} cuerpos={bodies} animados={keyframed} quietos={still} mayor={largest} mezcladas={held} busquedas={searches} ahorradas={reuses} pares={} inertes={} inertes_vivos={} cadaver_fijo={}",

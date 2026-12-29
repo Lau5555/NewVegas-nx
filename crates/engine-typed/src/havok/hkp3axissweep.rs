@@ -951,54 +951,126 @@ pub fn index_of_the_smallest_of_three_floats(e: &mut Engine, values: u32, out: u
     index
 }
 
+// The cache is caller-provided and batch endpoints come from a virtual
+// allocator. Neither establishes exclusive access in a shared Mem. An
+// aligned word stays on the same guest page as its low half (mem::PAGE).
+fn packed_range(e: &Engine, base: u32, lo: i32, hi: i32) -> bool {
+    lo >= 0
+        && lo < hi
+        && hi <= i32::MAX / 2
+        && base != 0
+        && base & 3 == 0
+        && base.checked_add((hi as u32) * 4 + 3).is_some()
+        && !e.mem.is_shared()
+        && !e.mem.diagnostics_on()
+        && e.mem.track().is_none()
+}
+
+// 00d19fa0 compares the low u16 first, then the high u16. Rotate only
+// the comparison key. Keep both original words until the swap; there is
+// no call into the guest between those loads and the two stores.
+fn packed_partition(e: &mut Engine, base: u32, lo: i32, hi: i32, pivot: u32) -> (i32, i32) {
+    let at = |index: i32| base.wrapping_add((index as u32).wrapping_mul(4));
+    let key = pivot.rotate_left(16);
+    let mut i = lo;
+    let mut j = hi;
+    loop {
+        let left = loop {
+            let word = e.mem.u32(at(i));
+            if word.rotate_left(16) >= key {
+                break word;
+            }
+            i = i.wrapping_add(1);
+        };
+        let right = loop {
+            let word = e.mem.u32(at(j));
+            if word.rotate_left(16) <= key {
+                break word;
+            }
+            j = j.wrapping_sub(1);
+        };
+        if j < i {
+            break;
+        }
+        if j != i {
+            e.mem.set_u32(at(j), left);
+            e.mem.set_u32(at(i), right);
+        }
+        j = j.wrapping_sub(1);
+        i = i.wrapping_add(1);
+        if i > j {
+            break;
+        }
+    }
+    (i, j)
+}
+
 // Typed from 00d19fa0
 pub fn quick_sort_recursive(e: &mut Engine, base: u32, lo: i32, hi: i32, comparator: u32) {
-    visit_quick_sort_recursive(e, base, lo, hi, comparator)
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("NVSW_BARRIDO_32").is_ok_and(|s| s.trim() == "1"))
+        && packed_range(e, base, lo, hi)
+    {
+        visit_quick_sort_recursive::<true>(e, base, lo, hi, comparator)
+    } else {
+        visit_quick_sort_recursive::<false>(e, base, lo, hi, comparator)
+    }
 }
 
 #[allow(clippy::only_used_in_recursion)] // Forward the original argument to child nodes.
-fn visit_quick_sort_recursive(e: &mut Engine, base: u32, lo: i32, hi: i32, comparator: u32) {
+fn visit_quick_sort_recursive<const PACKED: bool>(
+    e: &mut Engine,
+    base: u32,
+    lo: i32,
+    hi: i32,
+    comparator: u32,
+) {
     let at = |index: i32| base.wrapping_add((index as u32).wrapping_mul(4));
     let mut lo = lo;
     loop {
         let pivot = e.mem.u32(at(lo.wrapping_add(hi) >> 1));
-        let pivot_value = u16::from_le_bytes([pivot.to_le_bytes()[0], pivot.to_le_bytes()[1]]);
-        let pivot_id = (pivot >> 16) as u16;
-        let mut i = lo;
-        let mut j = hi;
-        loop {
+        let (i, j) = if PACKED {
+            packed_partition(e, base, lo, hi, pivot)
+        } else {
+            let pivot_value = u16::from_le_bytes([pivot.to_le_bytes()[0], pivot.to_le_bytes()[1]]);
+            let pivot_id = (pivot >> 16) as u16;
+            let mut i = lo;
+            let mut j = hi;
             loop {
-                let value = e.mem.u16(at(i));
-                if value > pivot_value || (value == pivot_value && e.mem.u16(at(i) + 2) >= pivot_id)
-                {
+                loop {
+                    let value = e.mem.u16(at(i));
+                    if value > pivot_value || (value == pivot_value && e.mem.u16(at(i) + 2) >= pivot_id)
+                    {
+                        break;
+                    }
+                    i = i.wrapping_add(1);
+                }
+                loop {
+                    let value = e.mem.u16(at(j));
+                    if !(pivot_value < value
+                        || (pivot_value == value && pivot_id < e.mem.u16(at(j) + 2)))
+                    {
+                        break;
+                    }
+                    j = j.wrapping_sub(1);
+                }
+                if j < i {
                     break;
                 }
-                i = i.wrapping_add(1);
-            }
-            loop {
-                let value = e.mem.u16(at(j));
-                if !(pivot_value < value
-                    || (pivot_value == value && pivot_id < e.mem.u16(at(j) + 2)))
-                {
-                    break;
+                if j != i {
+                    let left = e.mem.u32(at(i));
+                    let right = e.mem.u32(at(j));
+                    e.mem.set_u32(at(j), left);
+                    e.mem.set_u32(at(i), right);
                 }
                 j = j.wrapping_sub(1);
+                i = i.wrapping_add(1);
+                if i > j {
+                    break;
+                }
             }
-            if j < i {
-                break;
-            }
-            if j != i {
-                let left = e.mem.u32(at(i));
-                let right = e.mem.u32(at(j));
-                e.mem.set_u32(at(j), left);
-                e.mem.set_u32(at(i), right);
-            }
-            j = j.wrapping_sub(1);
-            i = i.wrapping_add(1);
-            if i > j {
-                break;
-            }
-        }
+            (i, j)
+        };
         if lo < j {
             typed_call!(
                 FAMILY,
@@ -2140,6 +2212,9 @@ pub fn calc_aabb_cache_internal(e: &mut Engine, this: Ptr<Hkp3AxisSweep>, nodes:
         let size = e.mem.i32(array + 4);
         if size.wrapping_sub(1) > 1 {
             let base = e.mem.u32(array).wrapping_add(4);
+            super::cuenta::barrido(false, size.wrapping_sub(2), || {
+                packed_range(e, base, 0, size.wrapping_sub(2))
+            });
             typed_call!(
                 FAMILY,
                 0x00d1_9fa0,
@@ -3566,6 +3641,9 @@ pub fn add_object_batch(
         let nodes = e.get(this, Hkp3AxisSweep::nodes);
         for new in new_arrays {
             if doubled > 1 {
+                super::cuenta::barrido(true, doubled.wrapping_sub(1), || {
+                    packed_range(e, new, 0, doubled.wrapping_sub(1))
+                });
                 typed_call!(
                     FAMILY,
                     0x00d1_9fa0,

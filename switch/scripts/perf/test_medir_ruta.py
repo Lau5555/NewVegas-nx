@@ -197,15 +197,18 @@ class TestRuta(unittest.TestCase):
                 m.resumen_constantes(filas, modo)
         self.assertEqual(m.resumen_constantes([], 0)["ventanas"], 0)
 
-    def test_contactos_aislados(self):
-        base = BASE + b"NVSW_CUERPOS_FILA=1\nNVSW_VELOCIDADES_PAR=1\nNVSW_RAYOS_PRFM=1\n"
-        for modo, clave in (("filas", "NVSW_CUERPOS_FILA"), ("velocidades", "NVSW_VELOCIDADES_PAR")):
+    def test_fisica_aislada(self):
+        modos = {"filas": "NVSW_CUERPOS_FILA", "velocidades": "NVSW_VELOCIDADES_PAR",
+                 "mopp": "NVSW_MOPP_BLOQUES", "triangulos": "NVSW_PRODUCTO_TRI"}
+        claves = (*modos.values(), "NVSW_RAYOS_PRFM", "NVSW_CAJA_TERRENO")
+        base = BASE + "".join(f"{k}=1\n" for k in claves).encode()
+        for modo, clave in modos.items():
             with self.subTest(modo=modo):
                 _, a = m.perfil(base, modo, 0, "salida")
                 texto, b = m.perfil(base, modo, 1, "salida")
                 self.assertEqual([k for k in a if a[k] != b[k]], [clave])
                 self.assertEqual(b[clave], "1")
-                for k in ("NVSW_CUERPOS_FILA", "NVSW_VELOCIDADES_PAR", "NVSW_RAYOS_PRFM"):
+                for k in claves:
                     self.assertEqual(a[k], "0")
                     self.assertEqual(texto.count((k + "=").encode()), 1)
                 self.assertEqual(b["NVSW_FISICA_PASOS"], "3")
@@ -216,8 +219,8 @@ class TestRuta(unittest.TestCase):
                 self.assertEqual(len(self.pasada(modo)["sitio"]), 20)
                 os.chdir("..")
         _, otros = m.perfil(base, "c0", 0, "salida")
-        self.assertNotIn("NVSW_CUERPOS_FILA", otros)
-        self.assertNotIn("NVSW_VELOCIDADES_PAR", otros)
+        for clave in modos.values():
+            self.assertNotIn(clave, otros)
 
     def test_rayos_aislado(self):
         base = BASE + b"NVSW_EJES_FIJOS=1\nNVSW_RAYOS_PRFM=1\n"

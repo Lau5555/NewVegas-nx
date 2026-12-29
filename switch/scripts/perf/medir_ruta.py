@@ -27,8 +27,11 @@ OPCIONES = {
     "mips": "NVSW_MIPS_COMPACTOS", "mascara": "NVSW_ALFA_MASCARA",
 }
 ARMADOS = ("mascara", "texkill", "recortes", "c0armados")
-CONTACTOS = {"filas": "NVSW_CUERPOS_FILA", "velocidades": "NVSW_VELOCIDADES_PAR"}
-ETIQUETAS = {**OPCIONES, **CONTACTOS, "c0armados": OPCIONES["c0"], "recortes": OPCIONES["mascara"] + "+" + OPCIONES["texkill"]}
+FISICA = {
+    "filas": "NVSW_CUERPOS_FILA", "velocidades": "NVSW_VELOCIDADES_PAR",
+    "mopp": "NVSW_MOPP_BLOQUES", "triangulos": "NVSW_PRODUCTO_TRI",
+}
+ETIQUETAS = {**OPCIONES, **FISICA, "c0armados": OPCIONES["c0"], "recortes": OPCIONES["mascara"] + "+" + OPCIONES["texkill"]}
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
 
 
@@ -48,10 +51,10 @@ def perfil(base, opcion, valor, carpeta):
                    NVSW_SHADER_PREVIA="0", NV_B_GPU_TIEMPOS="0", NVSW_MEZCLA="0",
                    NVSW_SUBIDAS_CUENTA="0", NVSW_PERSONAJES="0", NVSW_FISICA_CUENTA="0", NVSW_SUENO="0", NVSW_FALTANTES_ALFA="0",
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
-    if opcion in CONTACTOS or opcion in ("aabb", "ejes", "rayos"):
+    if opcion in FISICA or opcion in ("aabb", "ejes", "rayos"):
         cambios["NVSW_FISICA_PASOS"] = "3"
-        for nombre in ("BARRIDO_32", "INTEGRA_LOCAL", "CUERPOS_FILA", "PRODUCTO_TRI",
-                       "MOPP_BLOQUES", "VELOCIDADES_PAR", "CAJA_TERRENO", "FISICA_HILOS",
+        cambios.update(dict.fromkeys(FISICA.values(), "0"))
+        for nombre in ("BARRIDO_32", "INTEGRA_LOCAL", "CAJA_TERRENO", "FISICA_HILOS",
                        "BARRERAS_CUENTA", "MALLAS", "SUBIDAS_2M", "DEVOLVER_BLOQUES",
                        "RESERVA_ETAPA", "INVALIDACION_INICIAL"):
             cambios["NVSW_" + nombre] = "0"

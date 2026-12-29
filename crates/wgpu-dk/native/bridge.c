@@ -270,6 +270,7 @@ typedef struct {
     CodeBlock *code_blocks;
     bool compact_bind_budget;
     bool batch_chunk_return;
+    bool single_start_invalidate;
 } Context;
 
 typedef struct {
@@ -755,6 +756,8 @@ void *dkp_open(void) {
     ctx->compact_bind_budget = budget && strcmp(budget, "1") == 0;
     const char *batch = getenv("NVSW_DEVOLVER_BLOQUES");
     ctx->batch_chunk_return = batch && strcmp(batch, "1") == 0;
+    const char *single = getenv("NVSW_INVALIDACION_INICIAL");
+    ctx->single_start_invalidate = single && strcmp(single, "1") == 0;
     mutexInit(&ctx->queue_lock);
     mutexInit(&ctx->alloc_lock);
     mutexInit(&ctx->code_lock);
@@ -1588,7 +1591,13 @@ static bool begin(Command *cmd, uint32_t words) {
         dkCmdBufBindSamplerDescriptorSet(cmd->buffer, heap + image_descriptor_count * sizeof(DkImageDescriptor),
                                          sampler_descriptor_count);
         // Also drop constant-cache lines: arena and buffer slots are reused across lists.
-        dkCmdBufBarrier(cmd->buffer, DkBarrier_None, DkInvalidateFlags_Descriptors | DkInvalidateFlags_Shader);
+        // Only the first begin. The pending Full below invalidates shader
+        // caches after the wait, before any draw, dispatch or copy.
+        const uint32_t both = DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache;
+        uint32_t initial = DkInvalidateFlags_Descriptors | DkInvalidateFlags_Shader;
+        if (ctx->single_start_invalidate && cmd->barrier_pending && (cmd->barrier_invalidate & both) == both)
+            initial = DkInvalidateFlags_Descriptors;
+        dkCmdBufBarrier(cmd->buffer, DkBarrier_None, initial);
         cmd->started = true;
     }
     if (cmd->barrier_pending) {

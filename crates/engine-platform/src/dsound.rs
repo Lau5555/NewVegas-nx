@@ -1014,6 +1014,9 @@ pub struct Sound {
     /// The samples of each secondary buffer kept outside engine memory, by buffer (empty while
     /// every byte is 0, as a new buffer's are).
     samples: BTreeMap<u32, std::sync::Arc<Vec<u8>>>,
+    // An address is only a hint. Never keep an extra sample block alive between unlocks.
+    share_pcm: Option<bool>,
+    last_read_buffer: Option<u32>,
     /// `same-layout`: the buffers found written through an old lock's address after their
     /// unlock (each named once).
     written_after_unlock: BTreeSet<u32>,
@@ -4517,6 +4520,20 @@ fn unlock(e: &mut Engine, this: Ptr, _p1: u32, _n1: u32, _p2: u32, _n2: u32) -> 
     if state!(e).sound.mix.is_some() {
         tick(e);
     }
+    // GameSound::copy_buffer unlocks the read-only source immediately before the
+    // destination. No new lifetime for the source, no shared cursor or effect state.
+    let mut candidate = None;
+    if last && window != 0 && !ahead && samples_in(e) == Samples::Host {
+        let sound = &mut state!(e).sound;
+        if *sound.share_pcm.get_or_insert_with(|| {
+            std::env::var("NVSW_PCM_COMPARTIDO").is_ok_and(|v| v.trim() == "1")
+        }) {
+            candidate = sound.last_read_buffer.take();
+            if unchanged {
+                sound.last_read_buffer = Some(this.addr());
+            }
+        }
+    }
     let mut fresh = None;
     let heard = state!(e).sound.mix.is_some() && !unchanged;
     if heard {
@@ -4524,7 +4541,18 @@ fn unlock(e: &mut Engine, this: Ptr, _p1: u32, _n1: u32, _p2: u32, _n2: u32) -> 
         // it (the old copy let go after): the output's thread holds that lock for each period's mix, so neither waits
         // for the other's whole-buffer work.
         // (b249: read once: the buffer keeps the same bytes below.)
-        fresh = fresh_samples(e, data, bytes);
+        // Even if another buffer reused the address, require a full byte match.
+        // A partial copy, different padding or a failed read takes the old path.
+        fresh = candidate
+            .and_then(|at| state_ref!(e).sound.samples.get(&at))
+            .filter(|pcm| !pcm.is_empty() && pcm.len() == bytes as usize && e.mem.same(data, pcm))
+            .cloned();
+        if fresh.is_none() {
+            fresh = fresh_samples(e, data, bytes);
+        } else {
+            static MARK: std::sync::Once = std::sync::Once::new();
+            MARK.call_once(|| engine_core::avisos::dejar("[pcm] muestras compartidas".to_string()));
+        }
         let played: super::mixer::Pcm = fresh.clone().map(Into::into).unwrap_or_default();
         let old = state!(e).sound.mix.as_ref().and_then(|m| {
             let mut voices = m.voices_locked();
@@ -5913,6 +5941,50 @@ mod tests {
 
     /// A voice made after the samples were written (the output started later) has them, from
     /// where the buffer keeps them (every store).
+    #[test]
+    fn pcm_sharing_requires_all_bytes_and_keeps_voices_independent() {
+        for enabled in [false, true] {
+            let mut e = engine();
+            set_samples_in(&mut e, Samples::Host);
+            state!(e).sound.share_pcm = Some(enabled);
+            let ds = start_up(&mut e);
+            let voices = hear(&mut e);
+            let (_, a) = create(&mut e, ds, 0x2e0, false, 1, 44100);
+            let (_, b) = create(&mut e, ds, 0x2e0, false, 1, 44100);
+            let mut pcm = vec![8i16; 22050];
+            fill(&mut e, a, 44100, &pcm);
+            let lock = |e: &mut Engine, at| {
+                e.vcall(
+                    at,
+                    0x2c,
+                    &[0, 0, 0x1a00, 0x1a04, 0, 0, DSBLOCK_ENTIREBUFFER],
+                );
+                e.mem.u32(0x1a00)
+            };
+            let dst = lock(&mut e, b);
+            let src = lock(&mut e, a);
+            let bytes = e.mem.bytes(src, 44100);
+            e.mem.write(dst, &bytes);
+            e.vcall(a, 0x4c, &[src, 44100, 0, 0]);
+            e.vcall(b, 0x4c, &[dst, 44100, 0, 0]);
+            let shared = |e: &Engine| {
+                let samples = &state_ref!(e).sound.samples;
+                std::sync::Arc::ptr_eq(&samples[&a], &samples[&b])
+            };
+            assert_eq!(shared(&e), enabled);
+            // Prime the hint again, then differ only at the last byte.
+            let src = lock(&mut e, a);
+            e.vcall(a, 0x4c, &[src, 44100, 0, 0]);
+            pcm[22049] = 0x108;
+            fill(&mut e, b, 44100, &pcm);
+            assert!(!shared(&e));
+            let v = voices.lock().unwrap();
+            assert_eq!(v.all[&a].data[..], bytes[..]);
+            assert_eq!(v.all[&b].data[..44099], bytes[..44099]);
+            assert_eq!(v.all[&b].data[44099], 1);
+        }
+    }
+
     #[test]
     fn a_later_voice_has_the_kept_samples() {
         for store in [Samples::Host, Samples::SameLayout, Samples::Guest] {

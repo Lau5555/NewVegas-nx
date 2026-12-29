@@ -94,3 +94,7 @@ Las cifras son de la sesión completa, incluidas cargas. No atribuirlas a un per
 ### combinadas (desde b271)
 
 NVSW_COMBINADAS=1 evita volver a resolver pares idénticos de textura y muestreador en la misma etapa y pasada si sus grupos no cambiaron. El perfil exige una reutilización efectiva en B. Si falta la marca, no atribuir resultados a esta opción. Comparar tiempos de cola, dibujos y p95 de casino y exterior. Verificar materiales al girar, armas, transparencias y cambios de iluminación. La marca no mide la frecuencia de aciertos.
+
+### c0armados (guion de b271, compatible desde b270)
+
+Ocho humanos armados como en mascara. Mantiene multiplicación rápida y canales en vista. Sólo alterna NVSW_SELECCION_C0. No comparar con c0, que conserva la ruta habitual. Se verifica el entorno y falta comprobar que el shader se use en la pelea. Revisar al menos tres ABBA con caché caliente, dibujos, compilaciones, p95 y FPS. Vigilar articulaciones, armas y vértices estirados al cambiar de animación. No atribuir el resultado al shader SLS1S001 en exclusiva.

@@ -146,6 +146,19 @@ class TestRuta(unittest.TestCase):
             self.assertEqual(cambios[m.OPCIONES[modo]], "1")
             self.assertEqual(cambios[m.OPCIONES[otro]], "0")
 
+    def test_c0armados_solo_cambia_el_lector(self):
+        self.assertEqual(m.ruta_para("c0armados"), m.ruta_para("mascara"))
+        self.assertEqual(m.ruta_para("c0"), m.RUTA.read_bytes())
+        base = BASE + b"NVSW_SELECCION_C0=1\nNV_D3D9_MUL=d3d9\n"
+        a, b = [m.perfil(base, "c0armados", v, "salida") for v in (0, 1)]
+        self.assertEqual({k for k in a[1] if a[1][k] != b[1][k]}, {"NVSW_SELECCION_C0"})
+        for v, (env, cambios) in enumerate((a, b)):
+            self.assertEqual(env.count(b"NVSW_SELECCION_C0="), 1)
+            self.assertEqual(cambios["NVSW_SELECCION_C0"], str(v))
+            self.assertEqual(cambios["NV_D3D9_MUL"], "rapida")
+            self.assertEqual(cambios["NVSW_ALFA_MASCARA"], "0")
+            self.assertEqual(cambios["NVSW_TEXKILL_VECTOR"], "0")
+
     def test_mascara_armados(self):
         ruta = m.ruta_para("mascara")
         self.assertEqual(ruta.count(b"placeatme"), 2)

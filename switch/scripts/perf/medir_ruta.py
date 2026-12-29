@@ -24,8 +24,8 @@ OPCIONES = {
     "texkill": "NVSW_TEXKILL_VECTOR", "offsets": "NVSW_OFFSETS_LOCAL",
     "mips": "NVSW_MIPS_COMPACTOS", "mascara": "NVSW_ALFA_MASCARA",
 }
-ARMADOS = ("mascara", "texkill", "recortes")
-ETIQUETAS = {**OPCIONES, "recortes": OPCIONES["mascara"] + "+" + OPCIONES["texkill"]}
+ARMADOS = ("mascara", "texkill", "recortes", "c0armados")
+ETIQUETAS = {**OPCIONES, "c0armados": OPCIONES["c0"], "recortes": OPCIONES["mascara"] + "+" + OPCIONES["texkill"]}
 ORDENES = {"comandos.txt", "ruta.txt", "ruta.csv"}
 
 
@@ -47,11 +47,12 @@ def perfil(base, opcion, valor, carpeta):
                    NV_SAVE_OUT=carpeta, NVSW_TIRONES=carpeta + "/tirones.txt")
     if opcion in ARMADOS:
         cambios["NVSW_OPACOS"] = "0"
-    if opcion == "recortes":
+    if opcion in ("recortes", "c0armados"):
         cambios["NV_D3D9_MUL"] = "rapida"
+    if opcion == "recortes":
         cambios[OPCIONES["mascara"]] = cambios[OPCIONES["texkill"]] = str(valor)
     else:
-        cambios[OPCIONES[opcion]] = str(valor)
+        cambios[ETIQUETAS[opcion]] = str(valor)
     # Nunca agregar la misma clave dos veces. Conservar lo ajeno como está.
     lineas = [s for s in base.decode().splitlines() if s.partition("=")[0].strip() not in cambios]
     lineas.extend(f"{k}={v}" for k, v in cambios.items())

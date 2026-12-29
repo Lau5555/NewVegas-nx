@@ -2736,6 +2736,9 @@ pub fn cast_ray(
     } else {
         me + 0xac
     };
+    static HINTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let hints = engine_core::mem::CONTIGUOUS
+        && *HINTS.get_or_init(|| std::env::var("NVSW_RAYOS_PRFM").is_ok_and(|v| v.trim() == "1"));
     let mut start_cursor = [0u32; 3];
     let mut mask = 0x11u8;
     for axis in 0..3usize {
@@ -2780,23 +2783,41 @@ pub fn cast_ray(
                 .wrapping_add((size as u32).wrapping_mul(4))
                 .wrapping_sub(8);
             if at >= first {
-                loop {
-                    if value_at(e, at, 0u32.wrapping_sub(0xc)) <= coordinate {
-                        break;
+                macro_rules! backwards {
+                    ($hint:expr) => {{
+                        let mut issued = false;
+                        loop {
+                            let probe = at.wrapping_sub(0xc);
+                            if u32::from(e.mem.u16(probe)) <= coordinate {
+                                break;
+                            }
+                            if $hint {
+                                issued |= e.mem.hint_backwards(data, probe);
+                            }
+                            for offset in [
+                                2u32,
+                                0u32.wrapping_sub(2),
+                                0u32.wrapping_sub(6),
+                                0u32.wrapping_sub(0xa),
+                            ] {
+                                let id = value_at(e, at, offset);
+                                xor_byte(e, bytes.data, id, mask);
+                            }
+                            at = at.wrapping_sub(0x10);
+                            if at < first {
+                                break;
+                            }
+                        }
+                        issued
+                    }};
+                }
+                if hints {
+                    if backwards!(true) {
+                        static MARK: std::sync::Once = std::sync::Once::new();
+                        MARK.call_once(|| engine_core::avisos::dejar("[rayos] PRFM emitido".to_string()));
                     }
-                    for offset in [
-                        2u32,
-                        0u32.wrapping_sub(2),
-                        0u32.wrapping_sub(6),
-                        0u32.wrapping_sub(0xa),
-                    ] {
-                        let id = value_at(e, at, offset);
-                        xor_byte(e, bytes.data, id, mask);
-                    }
-                    at = at.wrapping_sub(0x10);
-                    if at < first {
-                        break;
-                    }
+                } else {
+                    backwards!(false);
                 }
             }
             while value_at(e, at, 0) > coordinate {

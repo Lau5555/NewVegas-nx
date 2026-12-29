@@ -3238,6 +3238,27 @@ impl Mem {
         self.space.host_of(a as usize)
     }
 
+    /// Hint for a backwards walk of 16-byte groups. Only the contiguous
+    /// Switch window is eligible. The caller just read the halfword at probe.
+    #[inline(always)]
+    pub fn hint_backwards(&self, data: u32, probe: u32) -> bool {
+        #[cfg(all(target_arch = "aarch64", target_os = "horizon"))]
+        if CONTIGUOUS {
+            if let Some(target) = backwards_target(data, probe) {
+                let address = self.space.window().0.wrapping_add(target as usize);
+                // SAFETY: PRFM is a cache hint, not a guest load. No registers
+                // or flags are clobbered. Stay on the page already accessed.
+                unsafe {
+                    core::arch::asm!("prfm pldl1keep, [{addr}]", addr = in(reg) address,
+                        options(nostack, preserves_flags, readonly));
+                }
+                return true;
+            }
+        }
+        let _ = (data, probe);
+        false
+    }
+
     /// Reads `buf.len()` bytes; faults on the first unmapped byte.
     pub fn try_read(&self, addr: u32, buf: &mut [u8]) -> Result<(), Fault> {
         self.read_pages(addr, buf, true)
@@ -4304,9 +4325,36 @@ impl Peek {
     }
 }
 
+// One candidate per 64-byte line, two lines ahead in descending order.
+// Keep the element at data (sentinel) out of the candidate range.
+#[cfg(any(test, all(target_arch = "aarch64", target_os = "horizon")))]
+#[inline(always)]
+fn backwards_target(data: u32, probe: u32) -> Option<u32> {
+    if probe & 0x30 != 0x30 || probe as usize & (PAGE - 1) < 128 {
+        return None;
+    }
+    let target = probe - 128;
+    (target > data).then_some(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backwards_hints_stay_in_range() {
+        for page in [0u32, 0x12345000, 0xfffff000] {
+            for off in 0..4096u32 {
+                let probe = page + off;
+                for data in [page, page + 48, page + 160, probe, u32::MAX] {
+                    let want = probe.checked_sub(128).filter(|&p|
+                        p > data && p / 4096 == probe / 4096 && probe % 64 >= 48);
+                    assert_eq!(backwards_target(data, probe), want);
+                }
+            }
+        }
+    }
+
 
     /// Four lanes at once are the four words one at a time: aligned, off by one, across a page and across the
     /// eight-byte halves, the sign of a zero and a NaN's bits kept.

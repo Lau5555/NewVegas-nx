@@ -77,6 +77,18 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
     cuenta.envios += 1;
     let n = cuenta.envios;
     if n == 1 || n % 600 == 0 {
+        #[cfg(target_os = "horizon")]
+        {
+            let mut counts = [0u64; 6];
+            // SAFETY: dkp_barrier_stats writes exactly six counters.
+            unsafe { crate::ffi::dkp_barrier_stats(counts.as_mut_ptr()) };
+            if counts != [0; 6] {
+                let [inicio, copia, otras, cierre, cierre_copia, ligeras] = counts;
+                crate::marca(&format!(
+                    "[barreras] envio={n} inicio={inicio} copia={copia} otras={otras} cierre={cierre} cierre_copia={cierre_copia} ligeras={ligeras}"
+                ));
+            }
+        }
         let (hechos, fallidos) = crate::pipelines::resumen();
         let (leidos, compilados, seg) = crate::shader_cache::resumen();
         #[allow(unused_mut)]

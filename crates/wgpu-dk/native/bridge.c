@@ -271,6 +271,7 @@ typedef struct {
     bool compact_bind_budget;
     bool batch_chunk_return;
     bool single_start_invalidate;
+    bool count_barriers;
 } Context;
 
 typedef struct {
@@ -421,6 +422,7 @@ typedef struct {
     uint32_t barrier_invalidate;
     // Bloque 132: una copia (motor de copia) desde la última barrera Full: la próxima es Full.
     bool copied;
+    uint8_t closing_barrier; // 1: forced, 2: also follows a copy
     Pipeline *pipeline;
     // nv-rs switch (plan 6b, E4b): the pipeline whose states are on the GPU now, so dkp_bind writes
     // only the states that differ (renut's exact-key memos). Forgotten at every pass and segment: a
@@ -756,6 +758,8 @@ void *dkp_open(void) {
     ctx->compact_bind_budget = budget && strcmp(budget, "1") == 0;
     const char *batch = getenv("NVSW_DEVOLVER_BLOQUES");
     ctx->batch_chunk_return = batch && strcmp(batch, "1") == 0;
+    const char *counts = getenv("NVSW_BARRERAS_CUENTA");
+    ctx->count_barriers = counts && strcmp(counts, "1") == 0;
     const char *single = getenv("NVSW_INVALIDACION_INICIAL");
     ctx->single_start_invalidate = single && strcmp(single, "1") == 0;
     mutexInit(&ctx->queue_lock);
@@ -1577,12 +1581,21 @@ static bool end_segment(Command *cmd) {
 // heaps and invalidates the descriptor cache: descriptors may have been rewritten since the
 // last list ran (only for slots no submitted work still uses). The GPU runs a recording's
 // segments back to back, so its state carries across them.
+// Recorded commands, not execution time. Closing takes precedence, even
+// for an empty list whose opening and closing barriers were merged.
+static uint64_t recorded_barriers[6];
+void dkp_barrier_stats(uint64_t *out) {
+    for (unsigned i = 0; i < 6; ++i)
+        out[i] = __atomic_load_n(&recorded_barriers[i], __ATOMIC_RELAXED);
+}
+
 static bool begin(Command *cmd, uint32_t words) {
     if (!require(cmd, true))
         return false;
     if (cmd->entries >= segment_entries && !end_segment(cmd))
         return false;
-    if (!cmd->started) {
+    const bool opening = !cmd->started;
+    if (opening) {
         if (!reserve(cmd, 32))
             return false;
         Context *ctx = cmd->ctx;
@@ -1604,11 +1617,18 @@ static bool begin(Command *cmd, uint32_t words) {
         if (!reserve(cmd, 16))
             return false;
         if (barrier_always_full || cmd->copied || (cmd->barrier_invalidate & DkInvalidateFlags_L2Cache)) {
+            if (cmd->ctx->count_barriers) {
+                const unsigned bucket = cmd->closing_barrier ? 2u + cmd->closing_barrier
+                    : opening ? 0u : cmd->copied ? 1u : 2u;
+                __atomic_fetch_add(&recorded_barriers[bucket], 1, __ATOMIC_RELAXED);
+            }
             stat_hit(stat_barrier_full);
             dkCmdBufBarrier(cmd->buffer, DkBarrier_Full, cmd->barrier_invalidate);
             cmd->entries += 2; // a Full barrier ends two entries (maxwell/gpu_base.cpp)
             cmd->copied = false;
         } else {
+            if (cmd->ctx->count_barriers)
+                __atomic_fetch_add(&recorded_barriers[5], 1, __ATOMIC_RELAXED);
             dkCmdBufBarrier(cmd->buffer, DkBarrier_Primitives, cmd->barrier_invalidate);
         }
         cmd->barrier_pending = false;
@@ -1712,6 +1732,8 @@ static bool finish(Command *cmd) {
         // Complete copy-engine operations before the graphics queue's fence: begin records the
         // Full barrier, merged with one the recording ended on.
         cmd->barrier_pending = true;
+        if (cmd->ctx->count_barriers)
+            cmd->closing_barrier = cmd->copied ? 2 : 1;
         cmd->copied = true; // bloque 132: la última siempre Full
 
         if (!begin(cmd, 0) || !end_segment(cmd))

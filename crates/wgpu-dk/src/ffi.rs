@@ -222,6 +222,7 @@ unsafe extern "C" {
     pub fn dkp_submit_unlocked() -> bool;
     pub fn dkp_stats(out: *mut u64);
     /// Plan 6b, E4b: atados, el mismo pipeline otra vez, pipeline nuevo con los mismos shaders.
+    pub fn dkp_barrier_stats(out: *mut u64);
     pub fn dkp_bind_stats(out: *mut u64);
     pub fn dkp_program_stats(out: *mut u64);
     pub fn dkp_compression_stats(out: *mut u64);

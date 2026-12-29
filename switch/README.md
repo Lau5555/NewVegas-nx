@@ -110,6 +110,14 @@ up and down, A (right) goes back. Lower in the list wins. The choice is saved in
 - In `entorno.txt`, `NVSW_MODS=0` starts without any of this and `NV_MODS_MENU=0` hides only the page.
 - Coming in the next build (not tested yet): a “Modo prueba” (test mode) row in the quick menu, nv-rs tab. While on, the game ignores the `[nv-rs ...]` keys without changing your `.ini` files. Takes effect on restart.
 
+### Planned: Tale of Two Wastelands (TTW)
+
+**Not started and not tested on Switch.** The idea is to play Fallout 3 and New Vegas with the same character, by loading a TTW install through `mods/`.
+
+- You would build TTW on a PC from your own copies of both games. This project will not include or distribute game or TTW files.
+- Still to solve: some JohnnyGuitar (and maybe ShowOff) script commands, memory use on the console, and about 17–18 GB of extra space.
+- First step, once performance and stability allow it: check a TTW install with nv-rs on a PC, then try it on the console.
+
 ## Credits
 
 This port stands on other people's work. Thank you to all of them.

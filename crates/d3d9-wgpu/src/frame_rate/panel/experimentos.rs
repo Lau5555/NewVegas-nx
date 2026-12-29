@@ -210,8 +210,11 @@ pub(super) fn pad(pressed: &[bool; 11]) -> bool {
 }
 
 pub(super) fn text() -> String {
+    page(&state())
+}
+
+fn page(p: &Panel) -> String {
     use std::fmt::Write;
-    let p = state();
     let mut out = super::header(4);
     out.push_str(tr(
         "\u{3}A cambiar y guardar (vale al reiniciar)   B cerrar\n",
@@ -234,7 +237,10 @@ pub(super) fn text() -> String {
         };
         let _ = writeln!(out, "{marker} {:2}/{N}  {:<44}{value:>4}", i + 1, tr(es, en));
     }
-    let _ = writeln!(out, " {}", OPTIONS[p.row].0);
+    let key = OPTIONS[p.row].0;
+    let (about, known) = super::ayuda::test(key);
+    let _ = write!(out, "\n{}", super::ayuda::two_lines(about));
+    let _ = writeln!(out, "\u{3}{known}\n\u{3}{key}");
     if p.unreadable || p.failed {
         out.push_str(tr(
             " Error de archivo: experimentos.txt",
@@ -247,6 +253,17 @@ pub(super) fn text() -> String {
         ));
     }
     out
+}
+
+/// La pestaña con cada fila elegida, con el aviso más largo.
+#[cfg(test)]
+pub(super) fn every_page() -> Vec<String> {
+    (0..N)
+        .map(|row| {
+            assert!(!super::ayuda::test(OPTIONS[row].0).0.is_empty(), "{}", OPTIONS[row].0);
+            page(&Panel { row, failed: true, ..Panel::default() })
+        })
+        .collect()
 }
 
 #[cfg(test)]

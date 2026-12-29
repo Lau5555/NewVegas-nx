@@ -12,6 +12,7 @@
 
 mod cabeceras;
 mod constantes;
+mod cuenta_escena;
 mod fondo;
 mod native;
 mod native_scene;

@@ -9,6 +9,6 @@ rust-version.workspace = true
 [dependencies]
 
 [features]
-# Truncating arithmetic in software on x86-64 too (it is what other targets use); for checking
+# Truncating arithmetic in software on x86-64 and AArch64 too (it is what other targets use); for checking
 # that path against the DLL's answers where the processor's would otherwise be taken.
 software-truncation = []

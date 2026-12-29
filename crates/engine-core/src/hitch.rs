@@ -674,6 +674,12 @@ pub fn take_largest_read() -> (u64, String) {
     (bytes, name)
 }
 
+/// Count `c` now.
+#[inline]
+pub fn read(c: Count) -> u64 {
+    counter(c as usize).load(Relaxed)
+}
+
 /// Every count now (the host subtracts the one before).
 pub fn snapshot() -> [u64; COUNTS] {
     std::array::from_fn(|i| counter(i).load(Relaxed))

@@ -2496,6 +2496,12 @@ fn main() {
         host::ogg_timing::enable();
         log("[nvhost] bloque 170: registro de tirones encendido (NVSW_TIRONES)");
     }
+    let mut reloj = engine_core::reloj::Reloj::from_env();
+    if reloj.is_some() {
+        engine_core::hitch::set_on(true);
+        engine_platform::stream_hitch::set_on(true);
+        log("[nvhost] reloj del hilo principal encendido (NVSW_RELOJ)");
+    }
     loop {
         game.set_keys_down(&[]);
         game.mouse([0; 3], [false; 8]);
@@ -2509,6 +2515,12 @@ fn main() {
             t.record(&mut game.engine, None);
             #[cfg(target_os = "horizon")]
             d3d9_wgpu::pad_timing::frame(frames);
+        }
+        if let Some(linea) = reloj
+            .as_mut()
+            .and_then(|r| r.cuadro(frames, engine_platform::stream_hitch::thread_cpu()))
+        {
+            log(&linea);
         }
         // Lo que mira el latido: un frame que no termina deja este número quieto.
         #[cfg(target_os = "horizon")]

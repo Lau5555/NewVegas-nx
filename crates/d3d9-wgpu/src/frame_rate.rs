@@ -955,6 +955,7 @@ fn text_hash(text: &str) -> u64 {
 /// El panel lee settings.ini, Fallout-switch.ini y FalloutPrefs-switch.ini.
 /// Sólo escribe al editar. nvhost copia los dos últimos al perfil del juego.
 pub mod panel {
+    mod ayuda;
     mod experimentos;
 
     /// Sólo al arrancar, después de entorno.txt y antes de crear el motor.
@@ -1649,6 +1650,8 @@ pub mod panel {
         "bNotBackground",
         "bShaderWarm",
     ];
+    /// Renglones de la lista de nv-rs, títulos incluidos: abajo van la descripción y el aviso.
+    const NVRS_ROWS: usize = 14;
     const MENU_LIMITS: [&str; 4] = ["0", "30", "60", "120"];
 
     /// Una opción de la pestaña nv-rs y lo que vale ahora (el `Fallout-switch.ini`, o la de
@@ -1662,9 +1665,9 @@ pub mod panel {
     }
 
     struct NvRs {
+        /// Ordenada por grupo (`ayuda`). Los títulos sólo se dibujan: el cursor nunca cae en uno.
         list: Vec<NvKey>,
         cursor: usize,
-        top: usize,
     }
 
     static NVRS: Mutex<Option<NvRs>> = Mutex::new(None);
@@ -1731,12 +1734,9 @@ pub mod panel {
                 }.unwrap_or_else(|| default.to_string()),
                 changed: false,
             });
-        let list = std::iter::once(test_mode).chain(keys).collect();
-        NvRs {
-            list,
-            cursor: 0,
-            top: 0,
-        }
+        let mut list: Vec<NvKey> = std::iter::once(test_mode).chain(keys).collect();
+        list.sort_by_key(|k| ayuda::order(&k.key));
+        NvRs { list, cursor: 0 }
     }
 
     /// Los valores por los que pasa una opción con Izquierda/Derecha: las `b` son sí/no, el límite
@@ -1803,12 +1803,6 @@ pub mod panel {
         }
         if pressed[4] {
             save_nvrs(nv);
-        }
-        if nv.cursor < nv.top {
-            nv.top = nv.cursor;
-        }
-        if nv.cursor >= nv.top + MOD_ROWS {
-            nv.top = nv.cursor + 1 - MOD_ROWS;
         }
         false
     }
@@ -1903,7 +1897,6 @@ pub mod panel {
 
     /// Una fila de la pestaña nv-rs.
     fn nvrs_line(k: &NvKey, cursor: char, by_script: bool) -> String {
-        let section = k.section.trim_start_matches("nv-rs ");
         let is_test = k.section == TEST_MODE;
         let value = match (k.key.starts_with('b'), k.value.trim()) {
             _ if is_test && by_script && !k.changed => tr("SI (por guion)", "YES (script)"),
@@ -1916,7 +1909,7 @@ pub mod panel {
         let name: String = if is_test {
             tr(TEST_MODE_NAME, "Test mode (ignore settings below)").to_string()
         } else {
-            format!("{section}: {}", k.key).chars().take(44).collect()
+            k.key.chars().take(44).collect()
         };
         format!("{cursor} {name:<44}{value:>6}{mark}{env}\n")
     }
@@ -1940,21 +1933,34 @@ pub mod panel {
             "\u{3}Al reiniciar   + sin guardar   ! fijado en entorno.txt\n",
             "\u{3}On restart   + unsaved   ! set by entorno.txt\n",
         ));
-        let end = (nv.top + MOD_ROWS).min(nv.list.len());
-        for i in nv.top..end {
-            let k = &nv.list[i];
-            let cursor = if i == nv.cursor { '>' } else { ' ' };
-            out.push_str(&nvrs_line(
-                k,
-                cursor,
-                TEST_BY_SCRIPT.load(Ordering::Relaxed),
-            ));
+        let by_script = TEST_BY_SCRIPT.load(Ordering::Relaxed);
+        let mut lines = Vec::with_capacity(nv.list.len() + ayuda::GROUPS.len());
+        let (mut at, mut group) = (0, usize::MAX);
+        for (i, k) in nv.list.iter().enumerate() {
+            let own = ayuda::group(&k.key);
+            if own != group {
+                group = own;
+                let (es, en) = ayuda::GROUPS[own];
+                lines.push(format!("{SECTION}{}\n", tr(es, en)));
+            }
+            if i == nv.cursor {
+                at = lines.len();
+            }
+            lines.push(nvrs_line(k, if i == nv.cursor { '>' } else { ' ' }, by_script));
         }
-        if nv.list.len() > MOD_ROWS {
+        let first = at.saturating_sub(NVRS_ROWS / 2).min(lines.len().saturating_sub(NVRS_ROWS));
+        out.extend(lines.iter().skip(first).take(NVRS_ROWS).map(String::as_str));
+        if let Some(k) = nv.list.get(nv.cursor) {
+            out.push('\n');
+            out.push_str(&ayuda::two_lines(ayuda::nvrs(&k.key)));
+            let fixed = if nvrs_values(&k.key).is_none() {
+                tr("   se cambia en el .ini", "   edit in the .ini file")
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                " {}-{} {} {}\n",
-                nv.top + 1,
-                end,
+                "{DIM}{} {} {}{fixed}\n",
+                nv.cursor + 1,
                 tr("de", "of"),
                 nv.list.len()
             ));
@@ -2588,11 +2594,15 @@ pub mod panel {
             assert_eq!(extra_value(trees, ini).1.as_deref(), Some("INI 33000.0000"));
         }
 
+        /// El idioma es uno para todo el programa: las pruebas que lo cambian o lo leen van de a una.
+        static LANGUAGE_TEST: Mutex<()> = Mutex::new(());
+
         /// Todas las filas en los dos idiomas entran en el recuadro, y el recuadro en la ventana.
         /// Con `NV_PANEL_PREVIEW` deja las imágenes (PPM) en esa carpeta.
         #[test]
         fn the_panel_fits() {
             use crate::frame_rate::{panel_layout, panel_scale};
+            let _language = LANGUAGE_TEST.lock().unwrap_or_else(|e| e.into_inner());
             let before = english();
             let mut c = chosen(&[(Row::FrameLimit, 0)]);
             for en in [false, true] {
@@ -2612,15 +2622,20 @@ pub mod panel {
                     }
                     c.values[row] = 0;
                 }
-                for l in experimentos::text().lines() {
-                    assert!(l.chars().count() <= COLUMNS, "{l}");
+                for raw in experimentos::every_page() {
+                    assert!(raw.lines().count() < LINES, "sin lugar para el aviso");
+                    assert_eq!(raw.lines().filter(|l| l.starts_with('>')).count(), 1);
+                    for l in raw.lines() {
+                        assert!(l.chars().count() <= COLUMNS && l.is_ascii(), "{l}");
+                    }
                 }
             }
             language().store(false, Ordering::Relaxed);
             c.row = Row::ShadowDistance as usize;
             c.custom[Row::TreeDistance as usize] = Some("INI 33000.0000".into());
-            let pages = [("graficos", framed(&graphics_text(&c))), ("pruebas", framed(&experimentos::text()))];
+            let mut pages = vec![("graficos", framed(&graphics_text(&c))), ("pruebas", framed(&experimentos::text()))];
             language().store(before, Ordering::Relaxed);
+            pages.extend(the_nvrs_tab_is_grouped_and_fits());
             for (w, h) in [(1280u32, 720u32), (960, 544), (640, 480), (1600, 900), (1920, 1080)] {
                 let (r, k) = panel_scale((COLUMNS as u32, LINES as u32), (w, h));
                 let size = ((COLUMNS as u32 * 6 * r) as f32 * k, (LINES as u32 * 8 * r) as f32 * k);
@@ -2687,9 +2702,51 @@ pub mod panel {
             assert_eq!(old.list[1].command, MAP_COMMAND);
         }
 
+        /// Cada opción de nv-rs tiene grupo y descripción, y cada página entra en el recuadro.
+        /// Devuelve dos páginas para las imágenes. Quien llama tiene `LANGUAGE_TEST`.
+        fn the_nvrs_tab_is_grouped_and_fits() -> Vec<(&'static str, String)> {
+            let mut pages = Vec::new();
+            let before = english();
+            let nv = load_nvrs();
+            let (total, last) = (nv.list.len(), ayuda::GROUPS.len() - 1);
+            for k in &nv.list {
+                assert_ne!(ayuda::group(&k.key), last, "sin descripcion: {}", k.key);
+            }
+            *NVRS.lock().unwrap() = Some(nv);
+            let mut down = [false; 11];
+            down[1] = true;
+            for en in [false, true] {
+                language().store(en, Ordering::Relaxed);
+                let mut titles = std::collections::BTreeSet::new();
+                for i in 0..total {
+                    let raw = nvrs_text();
+                    assert!(raw.lines().count() < LINES, "sin lugar para el aviso");
+                    for l in raw.lines() {
+                        assert!(l.chars().count() <= COLUMNS && l.is_ascii(), "{l}");
+                    }
+                    let key = NVRS.lock().unwrap().as_ref().unwrap().list[i].key.clone();
+                    let chosen: Vec<&str> = raw.lines().filter(|l| l.starts_with('>')).collect();
+                    assert_eq!(chosen.len(), 1);
+                    assert!(i == 0 || chosen[0].contains(&key), "{key}");
+                    titles.extend(raw.lines().filter(|l| l.starts_with(SECTION)).map(str::to_string));
+                    if !en && (i == 0 || key == "bCrashFixes") {
+                        pages.push((if i == 0 { "nvrs" } else { "nvrs-cierres" }, framed(&raw)));
+                    }
+                    pad_nvrs(&down);
+                }
+                assert_eq!(titles.len(), last, "cada grupo con titulo, menos el de respaldo");
+                assert_eq!(NVRS.lock().unwrap().as_ref().unwrap().cursor, 0);
+            }
+            assert!(NVRS.lock().unwrap().as_ref().unwrap().list.iter().all(|k| !k.changed));
+            *NVRS.lock().unwrap() = None;
+            language().store(before, Ordering::Relaxed);
+            pages
+        }
+
         /// La única prueba que pone `NV_SETTINGS_DIR`.
         #[test]
         fn test_mode_is_kept_in_its_own_file() {
+            let _language = LANGUAGE_TEST.lock().unwrap_or_else(|e| e.into_inner());
             let dir = std::env::temp_dir().join(format!("nv-modo-prueba-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::env::set_var("NV_SETTINGS_DIR", &dir);

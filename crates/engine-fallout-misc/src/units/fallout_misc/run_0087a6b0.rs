@@ -122,6 +122,7 @@ fn drain(
     this: Ptr<BSPackedTaskQueue>,
     timed: Option<stage_time::DrainQueue>,
 ) -> u8 {
+    let mut vacio = engine_core::reloj::Vacio::new(timed.is_some());
     let mut timed = timed.map(stage_time::drain).filter(stage_time::Drain::on);
     e.set(this, BSPackedTaskQueue::bProcessing, true);
     let mut popped = 1;
@@ -138,12 +139,14 @@ fn drain(
         {
             if popped == 0 {
                 // The queue was empty and another thread's input is still open: the loop goes round again.
+                vacio.vuelta();
                 if let Some(d) = &mut timed {
                     d.waited();
                 }
             }
             popped = e.vcall(this.addr(), TRY_POP_SLOT, &args![task]).u8();
             if popped != 0 {
+                vacio.tarea();
                 let unpack = e.get(this, BSPackedTaskQueue::pUnpackFunc);
                 match &mut timed {
                     Some(d) => {

@@ -128,6 +128,7 @@ pub fn reloj_de_arranque() -> f64 {
 }
 pub mod save_picture;
 pub mod sse;
+pub mod reloj;
 pub mod stage_time;
 pub mod static_exit;
 pub mod static_init;

@@ -40,7 +40,11 @@ pub fn fistp(x: f32) -> i32 {
 /// infinity or a NaN, whose errors are zero or NaN). Round-to-nearest is within half a unit, so
 /// truncation is `s` or its neighbour towards zero, one step down in magnitude: its bits minus 1.
 #[inline(always)]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 fn chop(s: f32, below: bool) -> f32 {
     f32::from_bits(s.to_bits().wrapping_sub(u32::from(below)))
 }
@@ -48,7 +52,11 @@ fn chop(s: f32, below: bool) -> f32 {
 /// `a + b` rounded towards zero: the nearest sum and its exact error (TwoSum, exact in `f32`);
 /// an error pointing towards zero moves the sum one step that way.
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn add_z(a: f32, b: f32) -> f32 {
     let s = a + b;
     let bb = s - a;
@@ -58,7 +66,11 @@ pub(crate) fn add_z(a: f32, b: f32) -> f32 {
 
 /// `a * b` rounded towards zero (the product of two `f32`s is exact in `f64`).
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn mul_z(a: f32, b: f32) -> f32 {
     let p = f64::from(a) * f64::from(b);
     let s = p as f32;
@@ -68,7 +80,11 @@ pub(crate) fn mul_z(a: f32, b: f32) -> f32 {
 /// `a / b` rounded towards zero: the nearest quotient `q` is too far out when `|q b| > |a|`
 /// (`q b` is exact in `f64`).
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn div_z(a: f32, b: f32) -> f32 {
     let q = a / b;
     chop(q, (f64::from(q) * f64::from(b)).abs() > f64::from(a).abs())
@@ -76,14 +92,22 @@ pub(crate) fn div_z(a: f32, b: f32) -> f32 {
 
 /// [`chop`] for `f64`.
 #[inline(always)]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 fn chop64(s: f64, below: bool) -> f64 {
     f64::from_bits(s.to_bits().wrapping_sub(u64::from(below)))
 }
 
 /// [`add_z`] in double precision (TwoSum is exact in `f64` too).
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn add_z64(a: f64, b: f64) -> f64 {
     let s = a + b;
     let bb = s - a;
@@ -94,7 +118,11 @@ pub(crate) fn add_z64(a: f64, b: f64) -> f64 {
 /// `a * b` rounded towards zero in double precision: the nearest product's error is exact
 /// (`a * b - p` by one fused multiply-add).
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn mul_z64(a: f64, b: f64) -> f64 {
     let p = a * b;
     let e = a.mul_add(b, -p);
@@ -105,7 +133,11 @@ pub(crate) fn mul_z64(a: f64, b: f64) -> f64 {
 /// quotient `q` is exact (one fused multiply-add); `q` is too far out when the remainder over
 /// `b` points the other way.
 #[inline]
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) fn div_z64(a: f64, b: f64) -> f64 {
     let q = a / b;
     let r = (-q).mul_add(b, a);
@@ -209,17 +241,111 @@ mod hw {
     }
 }
 
-/// Truncating arithmetic in force for the guard's life: on x86-64 the processor's rounding
-/// control (restored when dropped); elsewhere nothing, [`Z`] truncating in software. Every
+/// The same on AArch64: FPCR's rounding mode set to "towards zero" by [`Rz`], one scalar
+/// instruction per operation. The mode belongs to the thread, as MXCSR's does.
+#[cfg(all(target_arch = "aarch64", not(feature = "software-truncation")))]
+mod hw {
+    use std::arch::asm;
+
+    /// FPCR.RMode (bits 22 and 23): both set is "round towards zero".
+    const RMODE_ZERO: u64 = 0b11 << 22;
+
+    /// FPCR's rounding mode set to truncate until dropped.
+    /// Not `Send`: the guard restores the rounding mode of the thread that set it.
+    pub struct Rz(u64, std::marker::PhantomData<*const ()>);
+
+    impl Rz {
+        #[inline(always)]
+        pub fn new() -> Rz {
+            let old: u64;
+            // SAFETY: reads and writes this thread's FPCR; only the rounding mode bits change.
+            unsafe {
+                asm!("mrs {o}, fpcr", o = out(reg) old, options(nostack));
+                asm!("msr fpcr, {n}", n = in(reg) old | RMODE_ZERO, options(nostack));
+            }
+            Rz(old, std::marker::PhantomData)
+        }
+    }
+
+    impl Drop for Rz {
+        #[inline(always)]
+        fn drop(&mut self) {
+            // SAFETY: restores the FPCR read in `new`.
+            unsafe { asm!("msr fpcr, {o}", o = in(reg) self.0, options(nostack)) }
+        }
+    }
+
+    /// Whether the rounding mode truncates now (debug builds check every operation).
+    #[cfg(debug_assertions)]
+    fn truncating() -> bool {
+        let m: u64;
+        // SAFETY: reads this thread's FPCR.
+        unsafe { asm!("mrs {m}, fpcr", m = out(reg) m, options(nostack)) };
+        m & RMODE_ZERO == RMODE_ZERO
+    }
+
+    macro_rules! op {
+        ($name:ident, $t:ty, $ins:literal, $r:literal) => {
+            #[inline(always)]
+            pub fn $name(a: $t, b: $t) -> $t {
+                #[cfg(debug_assertions)]
+                debug_assert!(truncating(), "a truncating operation outside an Rz region");
+                let x: $t;
+                // SAFETY: one scalar floating point instruction on registers.
+                unsafe {
+                    asm!(
+                        concat!($ins, " {x:", $r, "}, {a:", $r, "}, {b:", $r, "}"),
+                        x = lateout(vreg) x, a = in(vreg) a, b = in(vreg) b,
+                        options(nomem, nostack)
+                    )
+                };
+                x
+            }
+        };
+    }
+    op!(add, f32, "fadd", "s");
+    op!(sub, f32, "fsub", "s");
+    op!(mul, f32, "fmul", "s");
+    op!(div, f32, "fdiv", "s");
+    op!(add64, f64, "fadd", "d");
+    op!(sub64, f64, "fsub", "d");
+    op!(mul64, f64, "fmul", "d");
+    op!(div64, f64, "fdiv", "d");
+
+    /// `FCVT` under the guard: the double rounded to a float by the rounding mode, truncating.
+    #[inline(always)]
+    pub fn st64(v: f64) -> f32 {
+        #[cfg(debug_assertions)]
+        debug_assert!(truncating(), "a truncating store outside an Rz region");
+        let x: f32;
+        // SAFETY: one scalar conversion instruction on registers.
+        unsafe {
+            asm!("fcvt {x:s}, {v:d}", x = lateout(vreg) x, v = in(vreg) v, options(nomem, nostack))
+        };
+        x
+    }
+}
+
+/// Truncating arithmetic in force for the guard's life: on x86-64 and AArch64 the processor's
+/// rounding control (restored when dropped); elsewhere nothing, [`Z`] truncating in software. Every
 /// [`Z`] operation runs inside one.
-#[cfg(all(target_arch = "x86_64", not(feature = "software-truncation")))]
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(feature = "software-truncation")
+))]
 pub(crate) use hw::Rz;
 
 /// Truncating arithmetic in force for the guard's life (software here: nothing to set).
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 pub(crate) struct Rz(std::marker::PhantomData<*const ()>);
 
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 impl Rz {
     #[inline(always)]
     pub fn new() -> Rz {
@@ -238,25 +364,40 @@ impl Default for Rz {
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub(crate) struct Z(pub(crate) f32);
 
-#[cfg(all(target_arch = "x86_64", not(feature = "software-truncation")))]
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(feature = "software-truncation")
+))]
 use hw::{add as zadd, div as zdiv, mul as zmul, sub as zsub};
 
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zadd(a: f32, b: f32) -> f32 {
     add_z(a, b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zsub(a: f32, b: f32) -> f32 {
     add_z(a, -b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zmul(a: f32, b: f32) -> f32 {
     mul_z(a, b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zdiv(a: f32, b: f32) -> f32 {
     div_z(a, b)
@@ -308,31 +449,49 @@ impl Neg for Z {
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub(crate) struct Z53(pub(crate) f64);
 
-#[cfg(all(target_arch = "x86_64", not(feature = "software-truncation")))]
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(feature = "software-truncation")
+))]
 use hw::{add64 as zadd64, div64 as zdiv64, mul64 as zmul64, st64 as zst64, sub64 as zsub64};
 
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zst64(v: f64) -> f32 {
     st_chop(v)
 }
 
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zadd64(a: f64, b: f64) -> f64 {
     add_z64(a, b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zsub64(a: f64, b: f64) -> f64 {
     add_z64(a, -b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zmul64(a: f64, b: f64) -> f64 {
     mul_z64(a, b)
 }
-#[cfg(any(not(target_arch = "x86_64"), feature = "software-truncation"))]
+#[cfg(any(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    feature = "software-truncation"
+))]
 #[inline(always)]
 fn zdiv64(a: f64, b: f64) -> f64 {
     div_z64(a, b)
@@ -381,7 +540,11 @@ impl Neg for Z53 {
 /// `FSTP` of a double-precision register to a float with the rounding control truncating: the
 /// nearest `f32`, or its neighbour towards zero when that is further out than `v` (a value past
 /// the largest float gives the largest float).
-#[cfg(any(test, feature = "software-truncation", not(target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "software-truncation",
+    not(any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 #[inline(always)]
 pub(crate) fn st_chop(v: f64) -> f32 {
     let s = v as f32;

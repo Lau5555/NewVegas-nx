@@ -423,6 +423,7 @@ impl Device {
         // Stage 2 (Prepare) + Stage 4 (Render): preserve Gamebryo front-to-back submission order
         // (faster than re-sorting on 1080p and 4K 8x MSAA), materialize dynamic constants into
         // self.regs, and submit each resolved template DrawPacket directly to execute_draw.
+        let mut cuenta = super::cuenta_escena::Cuenta::nueva();
         let mut last_tpl_id = u32::MAX;
         let mut constants = scene.pixel_constants.iter().peekable();
         let mut current_tpl: Option<Arc<NativeTemplate>> = None;
@@ -500,7 +501,16 @@ impl Device {
             }
             let pasada = self.tipos.as_ref().and_then(|c| c.mezcla.as_ref())
                 .and_then(|_| scene.pass_types.get(idx).copied());
+            if let Some(c) = &mut cuenta {
+                c.preparado();
+            }
             self.execute_draw(&tpl.packet, None, pasada);
+            if let Some(c) = &mut cuenta {
+                c.dibujado(idx, tpl_id);
+            }
+        }
+        if let Some(c) = cuenta {
+            c.terminar();
         }
 
         // Restore Device::regs cleanly so Device::st and subsequent reference draws stay exact.

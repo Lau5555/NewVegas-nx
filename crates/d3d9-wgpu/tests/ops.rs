@@ -907,3 +907,43 @@ fn a_draw_that_samples_its_own_target_reads_it_as_it_was_before_the_draw() {
     assert!(close(&after[1], &second), "{:02x?}", &after[1][..4]);
     assert_eq!(b.device().unwrap().wgpu_errors(), 0);
 }
+
+/// A scene's draws, from a template captured of a plain draw, draw what that one drew. With `NVSW_CUENTA_ESCENA`
+/// set the scene is timed on the way, and draws the same.
+#[test]
+fn a_scene_draws_its_captured_template() {
+    use d3d9_stream::scene::{DynamicBindings, ExtractedScene, SceneOp};
+    let Some(mut r) = Rig::new() else { return };
+    let scene = |r: &mut Rig, op: SceneOp| {
+        let mut rec = d3d9_stream::native::Recorder::new();
+        rec.scene(&op.encode());
+        r.b.execute(Cmd::Packets {
+            device: DEVICE,
+            packets: Data::Bytes(rec.packets()),
+        });
+    };
+    // `mov r0, c0`.
+    let body = ins(1, &[r0(0xF), c(0)]);
+    let (one, other) = ([1.0f32, 2.0, 3.0, 4.0], [9.0f32, 8.0, 7.0, 6.0]);
+    scene(
+        &mut r,
+        SceneOp::CaptureNext {
+            template_id: 7,
+            dynamic: DynamicBindings::default(),
+            base_sun_diffuse: [0.0; 3],
+            base_sun_ambient: [0.0; 3],
+        },
+    );
+    assert_eq!(r.run(&body, [one; 3]), one);
+    assert_eq!(r.run(&body, [other; 3]), other);
+    let mut batch = ExtractedScene::default();
+    for _ in 0..3 {
+        batch.push_draw(7, 1, 0x230, 0, [0.0; 9], [0.0; 4], [0.0; 4]);
+    }
+    scene(&mut r, SceneOp::DrawBatch(Box::new(batch)));
+    let d = r.b.device().expect("the device");
+    let (_, _, px) = d.read_surface_pixels(RT).expect("the target's pixels");
+    let got: [f32; 4] =
+        std::array::from_fn(|i| f32::from_le_bytes(px[4 * i..4 * i + 4].try_into().unwrap()));
+    assert_eq!(got, one);
+}

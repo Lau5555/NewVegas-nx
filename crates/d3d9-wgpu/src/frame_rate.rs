@@ -371,13 +371,80 @@ pub(crate) struct Overlay {
     /// El panel de ajustes ([`panel`]): sus quads y la imagen de su texto, con el hash que la hizo
     /// (el texto solo se rasteriza cuando cambia: elegir o cambiar un valor).
     panel_quads: wgpu::Buffer,
+    /// Para el panel achicado (ventanas chicas): la letra se promedia en vez de perder trazos.
+    panel_smooth: wgpu::Sampler,
     panel_image: Option<(u64, (u32, u32), wgpu::BindGroup)>,
     /// The notes, made ahead ([`Overlay::prepare_notes`]).
     notes: Option<Notes>,
 }
 
-/// Los quads del panel ([`panel`]): el velo de toda la ventana, su recuadro y su texto.
-const PANEL_QUADS: usize = 3;
+/// Los quads del panel ([`panel`]) como mucho: velo, borde, recuadro, cabecera, barra de la fila
+/// elegida y uno por línea de texto (cada una con su color).
+const PANEL_QUADS: usize = 5 + panel::LINES;
+
+/// A qué tamaño va un texto de `cols` por `lines` celdas en una ventana: cuántas veces la celda se
+/// dibuja su imagen y por cuánto se estira. El mayor entero que entra (letra nítida); si ni el
+/// doble entra (640x480), el doble achicado hasta que entre.
+fn panel_scale((cols, lines): (u32, u32), (width, height): (u32, u32)) -> (u32, f32) {
+    let (w, h) = ((cols * 6).max(1) as f32, (lines * 8).max(1) as f32);
+    let fits = (width as f32 * 0.96 / w).min(height as f32 * 0.94 / h);
+    if fits >= 2.0 {
+        // El GDI de Windows dibuja al tamaño final; el mapa de bits se estira entero.
+        let s = fits.floor();
+        if cfg!(windows) { (s as u32, 1.0) } else { (1, s) }
+    } else {
+        (2, fits / 2.0)
+    }
+}
+
+/// Los quads del panel: `styles` es la marca de cada línea ([`panel::style`]), `text` el tamaño en
+/// píxeles que ocupa el texto entero en la ventana.
+fn panel_layout(
+    styles: &[char],
+    (tw, th): (f32, f32),
+    (width, height): (u32, u32),
+) -> Vec<[f32; QUAD_FLOATS]> {
+    let (fw, fh) = (width.max(1) as f32, height.max(1) as f32);
+    let n = styles.len().max(1) as f32;
+    let line = th / n;
+    let pad = (line * 0.6).min((fw - tw) / 2.0).min((fh - th) / 2.0).max(0.0);
+    let x = ((fw - tw) / 2.0).max(0.0).floor();
+    let y = ((fh - th) / 2.0).max(0.0).floor();
+    let mut out = Vec::with_capacity(PANEL_QUADS);
+    let mut quad = |[x, y, w, h]: [f32; 4], uv: [f32; 4], colour: [f32; 4]| {
+        let mut q = [0.0; QUAD_FLOATS];
+        q[..4].copy_from_slice(&[
+            x / fw * 2.0 - 1.0,
+            1.0 - (y + h) / fh * 2.0,
+            w / fw * 2.0,
+            h / fh * 2.0,
+        ]);
+        q[4..8].copy_from_slice(&uv);
+        q[8..].copy_from_slice(&colour);
+        out.push(q);
+    };
+    const FLAT: [f32; 4] = [-1.0, 0.0, 0.0, 0.0];
+    let (bx, bw) = (x - pad, tw + 2.0 * pad);
+    quad([0.0, 0.0, fw, fh], FLAT, [0.0, 0.0, 0.0, 0.72]);
+    quad([bx - 2.0, y - pad - 2.0, bw + 4.0, th + 2.0 * pad + 4.0], FLAT, [0.85, 0.60, 0.20, 1.0]);
+    quad([bx, y - pad, bw, th + 2.0 * pad], FLAT, [0.03, 0.04, 0.06, 1.0]);
+    quad([bx, y - pad, bw, pad + line * 2.2], FLAT, [0.13, 0.11, 0.07, 1.0]);
+    if let Some(i) = styles.iter().position(|&c| c == '>') {
+        // La letra ocupa 7 de los 8 píxeles de la celda: la barra sube medio para quedar centrada.
+        quad([bx, y + (i as f32 - 0.06) * line, bw, line], FLAT, [0.42, 0.28, 0.06, 1.0]);
+    }
+    for (i, &style) in styles.iter().enumerate().take(panel::LINES) {
+        let colour = match style {
+            panel::TITLE => [1.0, 0.76, 0.30, 1.0],
+            panel::SECTION => [1.0, 0.70, 0.22, 1.0],
+            panel::DIM => [0.66, 0.70, 0.74, 1.0],
+            '>' => [1.0, 1.0, 1.0, 1.0],
+            _ => [0.88, 0.90, 0.88, 1.0],
+        };
+        quad([x, y + i as f32 * line, tw, line], [0.0, i as f32 / n, 1.0, 1.0 / n], colour);
+    }
+    out
+}
 
 /// How long a note shows after it is given ([`Overlay::draw_note`]: the new lighting's switch).
 pub const NOTE_TIME: Duration = Duration::from_secs(3);
@@ -556,6 +623,12 @@ impl Overlay {
             count: 0,
             drawn: 0,
             panel_quads,
+            panel_smooth: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("settings panel"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
             panel_image: None,
             notes: None,
         }
@@ -564,7 +637,7 @@ impl Overlay {
     /// El panel de ajustes ([`panel`]) sobre el frame que ya tiene el juego (y el contador, si se
     /// ve): un velo oscuro en toda la ventana, su recuadro y su texto, centrados. La imagen del
     /// texto se hace de nuevo sólo cuando el texto cambia (el jugador elige o cambia un valor), no
-    /// por frame: un panel abierto cuesta tres quads.
+    /// por frame.
     pub(crate) fn draw_panel(
         &mut self,
         device: &wgpu::Device,
@@ -577,12 +650,13 @@ impl Overlay {
         if text.is_empty() {
             return;
         }
-        /// La altura de una línea del panel, en píxeles (el mapa de bits la redondea a dos
-        /// cellas de 8: 16 píxeles, 12 por carácter).
-        const GLYPH: u32 = 18;
-        let hash = text_hash(text);
+        let styles: Vec<char> = text.split('\n').map(panel::style).collect();
+        let plain = panel::plain(text);
+        let cols = plain.lines().map(|l| l.chars().count()).max().unwrap_or(0) as u32;
+        let (raster, stretch) = panel_scale((cols, styles.len() as u32), (width, height));
+        let hash = text_hash(text) ^ u64::from(raster);
         if !matches!(&self.panel_image, Some((h, _, _)) if *h == hash) {
-            if let Some((w, h, px)) = crate::loading::text_image(text, GLYPH, ("Consolas", 700)) {
+            if let Some((w, h, px)) = crate::loading::text_image(&plain, raster * 8, ("Consolas", 700)) {
                 crate::made_here::texture();
                 let view = crate::loading::texture(device, queue, (w, h, &px));
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -595,7 +669,11 @@ impl Overlay {
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            resource: wgpu::BindingResource::Sampler(if stretch < 1.0 {
+                                &self.panel_smooth
+                            } else {
+                                &self.sampler
+                            }),
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
@@ -609,39 +687,11 @@ impl Overlay {
         let Some((_, (tw, th), group)) = self.panel_image.as_ref() else {
             return;
         };
-        let (tw, th) = (*tw, *th);
-        let (fw, fh) = (width.max(1) as f32, height.max(1) as f32);
-        let pad = 18.0f32.min(fh / 24.0);
-        let x = ((fw - tw as f32) / 2.0).max(0.0);
-        let y = ((fh - th as f32) / 2.0).max(0.0);
-        let clip = |[x, y, w, h]: [f32; 4]| {
-            [
-                x / fw * 2.0 - 1.0,
-                1.0 - (y + h) / fh * 2.0,
-                w / fw * 2.0,
-                h / fh * 2.0,
-            ]
-        };
-        // El velo de toda la ventana, el recuadro del panel y su texto.
-        let quads: [[[f32; 4]; 3]; PANEL_QUADS] = [
-            [clip([0.0, 0.0, fw, fh]), [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.72]],
-            [
-                clip([x - pad, y - pad, tw as f32 + 2.0 * pad, th as f32 + 2.0 * pad]),
-                [-1.0, 0.0, 0.0, 0.0],
-                [0.03, 0.04, 0.06, 0.96],
-            ],
-            [
-                clip([x, y, tw as f32, th as f32]),
-                [0.0, 0.0, 1.0, 1.0],
-                [1.0, 1.0, 0.92, 1.0],
-            ],
-        ];
+        let size = (*tw as f32 * stretch, *th as f32 * stretch);
+        let quads = panel_layout(&styles, size, (width, height));
         let mut bytes = [0u8; PANEL_QUADS * QUAD_BYTES];
-        for (chunk, quad) in bytes.chunks_exact_mut(QUAD_BYTES).zip(quads.iter()) {
-            let (rect, uv, colour) = (&quad[0], &quad[1], &quad[2]);
-            for (at, value) in chunk.chunks_exact_mut(4).zip(rect.iter().chain(uv).chain(colour)) {
-                at.copy_from_slice(&value.to_le_bytes());
-            }
+        for (at, value) in bytes.chunks_exact_mut(4).zip(quads.iter().flatten()) {
+            at.copy_from_slice(&value.to_le_bytes());
         }
         d3d9_stream::hitch::timed(d3d9_stream::hitch::Call::WriteBuffer, || {
             queue.write_buffer(&self.panel_quads, 0, &bytes)
@@ -664,7 +714,7 @@ impl Overlay {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
-        pass.draw(0..4, 0..PANEL_QUADS as u32);
+        pass.draw(0..4, 0..quads.len() as u32);
         self.drawn += 1;
     }
 
@@ -908,7 +958,7 @@ pub mod panel {
     mod experimentos;
 
     /// Sólo al arrancar, después de entorno.txt y antes de crear el motor.
-    pub fn experimentos_guardados() -> Vec<&'static str> {
+    pub fn experimentos_guardados() -> Vec<(&'static str, &'static str)> {
         experimentos::startup()
     }
 
@@ -984,13 +1034,29 @@ pub mod panel {
         TransparencyMultisample,
         /// b231: las opciones de INI medidas para el hilo principal.
         AnimationTasks,
+        /// Las que faltaban del launcher original ([`EXTRAS`]).
+        ActorShadows,
+        ShadowResolution,
+        ShadowFilter,
+        ShadowDistance,
+        LightDistance,
+        SpecularDistance,
+        TerrainNear,
+        TerrainDetail,
+        TreeDistance,
+        WaterDepth,
+        WaterReflectionSize,
+        WaterReflectionDetail,
+        WaterSilhouettes,
+        WaterBlur,
+        WaterMultisample,
         Language,
     }
 
     /// Cuántas filas tiene la pestaña de gráficos.
-    const ROW_COUNT: usize = 23;
-    /// Cuántas filas se ven a la vez: la lista se corre con el cursor.
-    const VISIBLE_ROWS: usize = 13;
+    const ROW_COUNT: usize = 38;
+    /// Cuántas líneas de la lista (filas y títulos de sección) se ven: se corre con el cursor.
+    const VISIBLE_ROWS: usize = 15;
 
     const ROWS: [Row; ROW_COUNT] = [
         Row::Profile,
@@ -1015,11 +1081,149 @@ pub mod panel {
         Row::WaterDisplacement,
         Row::TransparencyMultisample,
         Row::AnimationTasks,
+        Row::ActorShadows,
+        Row::ShadowResolution,
+        Row::ShadowFilter,
+        Row::ShadowDistance,
+        Row::LightDistance,
+        Row::SpecularDistance,
+        Row::TerrainNear,
+        Row::TerrainDetail,
+        Row::TreeDistance,
+        Row::WaterDepth,
+        Row::WaterReflectionSize,
+        Row::WaterReflectionDetail,
+        Row::WaterSilhouettes,
+        Row::WaterBlur,
+        Row::WaterMultisample,
         Row::Language,
     ];
 
+    /// Las filas como se ven: por secciones. El índice de cada una sigue siendo el de [`ROWS`].
+    const SECTIONS: [(&str, &str, &[Row]); 6] = [
+        ("GENERAL", "GENERAL", &[
+            Row::Profile, Row::FrameLimit, Row::FpsCounter, Row::Preset, Row::Language,
+        ]),
+        ("IMAGEN", "IMAGE", &[
+            Row::Resolution, Row::Textures, Row::Multisample, Row::TransparencyMultisample,
+            Row::Anisotropy, Row::Ambient, Row::ScreenEffects, Row::DepthOfField,
+            Row::RadialBlur, Row::Decals,
+        ]),
+        ("SOMBRAS Y LUCES", "SHADOWS AND LIGHTS", &[
+            Row::SunShadows, Row::ActorShadows, Row::ShadowResolution, Row::ShadowFilter,
+            Row::ShadowDistance, Row::LightDistance, Row::SpecularDistance,
+        ]),
+        ("DISTANCIAS", "DISTANCES", &[
+            Row::Distances, Row::TerrainNear, Row::TerrainDetail, Row::TreeDistance,
+        ]),
+        ("AGUA", "WATER", &[
+            Row::Water, Row::WaterReflectionSize, Row::WaterReflectionDetail,
+            Row::WaterSilhouettes, Row::WaterBlur, Row::WaterRefractions,
+            Row::WaterDisplacement, Row::WaterDepth, Row::WaterMultisample,
+        ]),
+        ("RENDIMIENTO", "PERFORMANCE", &[
+            Row::GameThreads, Row::DrawingThread, Row::AnimationTasks,
+        ]),
+    ];
+
+    /// La fila que queda `step` lugares más allá en la pantalla, dando la vuelta.
+    fn moved(row: usize, step: isize) -> usize {
+        let order = SECTIONS.iter().flat_map(|s| s.2.iter().map(|&r| r as usize));
+        let order: Vec<usize> = order.collect();
+        let at = order.iter().position(|&r| r == row).unwrap_or(0) as isize;
+        order[(at + step).rem_euclid(order.len() as isize) as usize]
+    }
+
+    /// La primera fila de la sección que sigue o de la anterior (ZR y ZL).
+    fn next_section(row: usize, step: isize) -> usize {
+        let at = SECTIONS.iter().position(|s| s.2.iter().any(|&r| r as usize == row));
+        let to = (at.unwrap_or(0) as isize + step).rem_euclid(SECTIONS.len() as isize);
+        SECTIONS[to as usize].2[0] as usize
+    }
+
+    /// Una opción del launcher original: los nombres de sus valores y, por cada clave del INI, lo
+    /// que lleva con cada uno («» no la toca).
+    struct Extra {
+        row: Row,
+        section: &'static str,
+        names: &'static [&'static str],
+        keys: &'static [(&'static str, &'static [&'static str])],
+    }
+
+    /// Los valores son los de `low.ini`, `medium.ini`, `high.ini` y `veryhigh.ini` del juego.
+    const EXTRAS: [Extra; 15] = [
+        // Cuántos personajes con sombra, afuera / adentro.
+        Extra { row: Row::ActorShadows, section: "Display",
+            names: &["OFF", "2 / 2", "2 / 4", "6 / 6"], keys: &[
+                ("bDrawShadows", &["0", "1", "1", "1"]),
+                ("iActorShadowCountExt", &["", "2", "2", "6"]),
+                ("iActorShadowCountInt", &["", "2", "4", "6"]),
+            ] },
+        Extra { row: Row::ShadowResolution, section: "Display",
+            names: &["256", "512", "1024"],
+            keys: &[("iShadowMapResolution", &["256", "512", "1024"])] },
+        Extra { row: Row::ShadowFilter, section: "Display",
+            names: &["OFF", "Bajo", "Alto"], keys: &[("iShadowFilter", &["0", "1", "2"])] },
+        Extra { row: Row::ShadowDistance, section: "Display", names: &LEVELS,
+            keys: &[("fShadowLODStartFade", &["100.0000", "200.0000", "460.0000", "1000.0000"])] },
+        Extra { row: Row::LightDistance, section: "Display", names: &LEVELS,
+            keys: &[("fLightLODStartFade", &["200.0000", "1000.0000", "2500.0000", "3500.0000"])] },
+        Extra { row: Row::SpecularDistance, section: "Display", names: &LEVELS,
+            keys: &[("fSpecularLODStartFade", &["200.0000", "500.0000", "1000.0000", "2000.0000"])] },
+        Extra { row: Row::TerrainNear, section: "TerrainManager", names: &["Baja", "Alta"],
+            keys: &[("fBlockLoadDistanceLow", &["25000.0000", "50000.0000"])] },
+        Extra { row: Row::TerrainDetail, section: "TerrainManager",
+            names: &["Bajo", "Medio", "Alto"],
+            keys: &[("fSplitDistanceMult", &["0.7500", "1.0000", "1.5000"])] },
+        Extra { row: Row::TreeDistance, section: "TerrainManager",
+            names: &["OFF", "Baja", "Media", "Alta"],
+            keys: &[("fTreeLoadDistance", &["0.0000", "25000.0000", "26000.0000", "40000.0000"])] },
+        Extra { row: Row::WaterDepth, section: "Water", names: &ONOFF,
+            keys: &[("bUseWaterDepth", &["0", "1"])] },
+        Extra { row: Row::WaterReflectionSize, section: "Water",
+            names: &["256", "512", "1024"], keys: &[
+                ("iWaterReflectWidth", &["256", "512", "1024"]),
+                ("iWaterReflectHeight", &["256", "512", "1024"]),
+            ] },
+        Extra { row: Row::WaterReflectionDetail, section: "Water", names: &ONOFF,
+            keys: &[("bForceHighDetailReflections", &["0", "1"])] },
+        Extra { row: Row::WaterSilhouettes, section: "Water", names: &ONOFF,
+            keys: &[("bAutoWaterSilhouetteReflections", &["0", "1"])] },
+        Extra { row: Row::WaterBlur, section: "Water", names: &["OFF", "Bajo", "Alto"], keys: &[
+            ("bUseWaterReflectionBlur", &["0", "1", "1"]),
+            ("iWaterBlurAmount", &["0", "2", "4"]),
+        ] },
+        Extra { row: Row::WaterMultisample, section: "Display", names: &["OFF", "4x"],
+            keys: &[("iWaterMultiSamples", &["1", "4"])] },
+    ];
+    const LEVELS: [&str; 4] = ["Baja", "Media", "Alta", "Muy alta"];
+
+    /// Lo que el INI tiene para una de [`EXTRAS`]: el valor y, si no es de los del menú, cómo se
+    /// muestra (queda como está hasta que el jugador cambie la fila).
+    fn extra_value(extra: &Extra, prefs: &str) -> (usize, Option<String>) {
+        let has: Vec<Option<String>> =
+            extra.keys.iter().map(|(key, _)| get(prefs, extra.section, key)).collect();
+        let number = |s: &str| s.trim().parse::<f32>().ok();
+        let same = |i: usize| {
+            extra.keys.iter().zip(&has).all(|((_, options), raw)| {
+                options[i].is_empty()
+                    || raw.as_deref().and_then(number).zip(number(options[i]))
+                        .is_some_and(|(a, b)| (a - b).abs() < 0.001)
+            })
+        };
+        if let Some(i) = (0..extra.names.len()).find(|&i| same(i)) {
+            return (i, None);
+        }
+        let shown = match has.as_slice() {
+            [Some(v)] => format!("INI {v}"),
+            all if all.iter().all(Option::is_none) => "Sin definir".into(),
+            _ => "Personalizado".into(),
+        };
+        (0, Some(shown))
+    }
+
     /// Los valores de cada fila, como se ven. Sin acentos: la fuente del overlay es ASCII.
-    const PROFILE: [&str; 4] = ["30 FPS Stock Clocks", "Alto", "Medio", "Bajo"];
+    const PROFILE: [&str; 4] = ["Switch 30 FPS", "Alto", "Medio", "Bajo"];
     const PRESET: [&str; 2] = ["fixes", "vanilla"];
     const RESOLUTION: [&str; 5] = ["1280x720", "960x544", "1600x900", "1920x1080", "640x480"];
     const LIMITS: [&str; 4] = ["30", "40", "60", "0 (sin limite)"];
@@ -1078,6 +1282,7 @@ pub mod panel {
             | Row::WaterDisplacement
             | Row::AnimationTasks
             | Row::TransparencyMultisample => &ONOFF,
+            _ => EXTRAS.iter().find(|x| x.row == row).map_or(&ONOFF, |x| x.names),
         }
     }
 
@@ -1085,18 +1290,18 @@ pub mod panel {
         match row {
             Row::Language => "Idioma / Language",
             Row::Profile => tr("Perfil rapido", "Quick profile"),
-            Row::Preset => tr("Modo de motor (sPreset)", "Engine mode (sPreset)"),
-            Row::Resolution => tr("Resolucion (iSize W x H)", "Resolution (iSize W x H)"),
-            Row::FrameLimit => tr("Limite de FPS (iFrameLimit)", "FPS limit (iFrameLimit)"),
+            Row::Preset => tr("Modo de motor", "Engine mode"),
+            Row::Resolution => tr("Resolucion", "Resolution"),
+            Row::FrameLimit => tr("Limite de FPS", "FPS limit"),
             Row::FpsCounter => tr("Contador de FPS", "FPS counter"),
             Row::Textures => tr("Calidad de texturas", "Texture quality"),
             Row::Multisample => tr(
-                "Antialiasing (iMultiSample)",
-                "Anti-aliasing (iMultiSample)",
+                "Antialiasing",
+                "Anti-aliasing",
             ),
             Row::Anisotropy => tr("Filtrado anisotropico", "Anisotropic filtering"),
-            Row::Ambient => tr("Oclusion ambiental nv-rs", "nv-rs ambient occlusion"),
-            Row::SunShadows => tr("Sombras solares nv-rs", "nv-rs sun shadows"),
+            Row::Ambient => tr("Oclusion ambiental", "Ambient occlusion"),
+            Row::SunShadows => tr("Sombras del sol", "Sun shadows"),
             Row::Water => tr("Reflejos de agua", "Water reflections"),
             Row::GameThreads => tr("Hilos del juego", "Game threads"),
             Row::DrawingThread => tr("Hilo de dibujo", "Render thread"),
@@ -1109,6 +1314,179 @@ pub mod panel {
             Row::WaterDisplacement => tr("Ondas del agua", "Water ripples"),
             Row::TransparencyMultisample => tr("AA de transparencias", "Transparency AA"),
             Row::AnimationTasks => tr("Animaciones en tareas", "Animation tasks"),
+            Row::ActorShadows => tr("Sombras de personajes", "Character shadows"),
+            Row::ShadowResolution => tr("Resolucion de sombras", "Shadow resolution"),
+            Row::ShadowFilter => tr("Suavizado de sombras", "Shadow smoothing"),
+            Row::ShadowDistance => tr("Distancia de sombras", "Shadow distance"),
+            Row::LightDistance => tr("Distancia de luces", "Light distance"),
+            Row::SpecularDistance => tr("Distancia de brillos", "Specular distance"),
+            Row::TerrainNear => tr("Alcance del terreno", "Terrain range"),
+            Row::TerrainDetail => tr("Detalle del terreno lejano", "Distant terrain detail"),
+            Row::TreeDistance => tr("Arboles lejanos", "Distant trees"),
+            Row::WaterDepth => tr("Profundidad del agua", "Water depth"),
+            Row::WaterReflectionSize => tr("Resolucion del reflejo", "Reflection resolution"),
+            Row::WaterReflectionDetail => tr("Reflejos completos", "Full reflections"),
+            Row::WaterSilhouettes => tr("Reflejos simples", "Simple reflections"),
+            Row::WaterBlur => tr("Desenfoque del reflejo", "Reflection blur"),
+            Row::WaterMultisample => tr("Suavizado del reflejo", "Reflection anti-aliasing"),
+        }
+    }
+
+    /// Para qué sirve la fila, en una línea.
+    fn hint(row: Row) -> &'static str {
+        match row {
+            Row::Profile => tr(
+                "Cambia varias opciones. Switch: 720p y 30 FPS",
+                "Changes several options. Switch: 720p, 30 FPS",
+            ),
+            Row::Preset => tr(
+                "fixes: con arreglos del port. vanilla: como el original",
+                "fixes: with port fixes. vanilla: as the original",
+            ),
+            Row::Resolution => tr(
+                "Mas baja: mas FPS e imagen menos nitida",
+                "Lower: more FPS and a less sharp picture",
+            ),
+            Row::FrameLimit => tr(
+                "Tope de cuadros por segundo",
+                "Maximum frames per second",
+            ),
+            Row::FpsCounter => tr(
+                "Muestra los FPS arriba a la derecha",
+                "Shows FPS in the top right corner",
+            ),
+            Row::Textures => tr(
+                "Baja: texturas borrosas y menos memoria",
+                "Low: blurry textures and less memory",
+            ),
+            Row::Multisample => tr(
+                "Suaviza los bordes de los objetos",
+                "Smooths object edges",
+            ),
+            Row::Anisotropy => tr(
+                "Suelo y paredes mas nitidos vistos de costado",
+                "Sharper ground and walls at an angle",
+            ),
+            Row::Ambient => tr(
+                "Oscurece rincones y uniones",
+                "Darkens corners and creases",
+            ),
+            Row::SunShadows => tr(
+                "Sombras del sol hechas por nv-rs",
+                "Sun shadows made by nv-rs",
+            ),
+            Row::Water => tr(
+                "El agua refleja el cielo y el paisaje",
+                "Water reflects the sky and landscape",
+            ),
+            Row::Distances => tr(
+                "Personajes, objetos y pasto a lo lejos",
+                "Distant characters, objects and grass",
+            ),
+            Row::GameThreads => tr(
+                "En paralelo es lo normal y lo mas rapido",
+                "Parallel is the normal and fastest choice",
+            ),
+            Row::DrawingThread => tr(
+                "Propio es lo normal y lo mas rapido",
+                "Dedicated is the normal and fastest choice",
+            ),
+            Row::ScreenEffects => tr(
+                "Resplandor de las luces fuertes",
+                "Glow around bright lights",
+            ),
+            Row::DepthOfField => tr(
+                "Desenfoca el fondo en algunos momentos",
+                "Blurs the background at some moments",
+            ),
+            Row::RadialBlur => tr(
+                "Desenfoque por golpes y efectos",
+                "Blur from hits and effects",
+            ),
+            Row::Decals => tr(
+                "Marcas de balas y sangre que se crean por cuadro",
+                "Bullet holes and blood created per frame",
+            ),
+            Row::WaterRefractions => tr(
+                "Deforma lo que se ve bajo el agua",
+                "Bends what is seen underwater",
+            ),
+            Row::WaterDisplacement => tr(
+                "Ondas al caminar o disparar en el agua",
+                "Ripples from walking or shooting in water",
+            ),
+            Row::TransparencyMultisample => tr(
+                "Suaviza rejas y plantas. Necesita antialiasing",
+                "Smooths fences and plants. Needs anti-aliasing",
+            ),
+            Row::AnimationTasks => tr(
+                "Experimental: puede dar errores. Recomendado OFF",
+                "Experimental: may cause errors. OFF recommended",
+            ),
+            Row::Language => tr(
+                "Idioma de este menu",
+                "Language of this menu",
+            ),
+            Row::ActorShadows => tr(
+                "Cuantos dan sombra: afuera / adentro",
+                "How many cast shadows: outdoors / indoors",
+            ),
+            Row::ShadowResolution => tr(
+                "Mas alto: borde mas nitido, mas trabajo de la placa",
+                "Higher: sharper edges, more GPU work",
+            ),
+            Row::ShadowFilter => tr(
+                "Bordes mas suaves en las sombras de personajes",
+                "Softer edges on character shadows",
+            ),
+            Row::ShadowDistance => tr(
+                "Hasta donde se ven las sombras de personajes",
+                "How far character shadows are visible",
+            ),
+            Row::LightDistance => tr(
+                "Hasta donde iluminan lamparas y fuegos",
+                "How far lamps and fires light the scene",
+            ),
+            Row::SpecularDistance => tr(
+                "Hasta donde se ven los brillos de metal y vidrio",
+                "How far shine on metal and glass is visible",
+            ),
+            Row::TerrainNear => tr(
+                "Hasta donde llega el terreno lejano detallado",
+                "How far detailed distant terrain reaches",
+            ),
+            Row::TerrainDetail => tr(
+                "Mas alto: montes lejanos con mas forma",
+                "Higher: distant hills keep more shape",
+            ),
+            Row::TreeDistance => tr(
+                "Hasta donde se ven los arboles",
+                "How far trees are visible",
+            ),
+            Row::WaterDepth => tr(
+                "El agua se ve mas opaca donde es mas honda",
+                "Water looks thicker where it is deeper",
+            ),
+            Row::WaterReflectionSize => tr(
+                "Nitidez de lo que se refleja en el agua",
+                "Sharpness of what the water reflects",
+            ),
+            Row::WaterReflectionDetail => tr(
+                "Refleja todo con detalle. Pesado",
+                "Reflects everything in detail. Heavy",
+            ),
+            Row::WaterSilhouettes => tr(
+                "Refleja solo siluetas donde el juego lo decide. Liviano",
+                "Silhouettes only where the game allows it. Light",
+            ),
+            Row::WaterBlur => tr(
+                "Suaviza el reflejo del agua",
+                "Softens the water reflection",
+            ),
+            Row::WaterMultisample => tr(
+                "Bordes mas suaves en el reflejo del agua",
+                "Softer edges in the water reflection",
+            ),
         }
     }
 
@@ -1125,6 +1503,7 @@ pub mod panel {
             "0 (sin limite)" => "0 (unlimited)",
             "Solo entorno" => "World only",
             "Entorno + Personajes" => "World + characters",
+            "Muy alta" => "Very high",
             "Muy cerca" => "Very near",
             "Cerca" => "Near",
             "En paralelo" => "Parallel",
@@ -1176,7 +1555,7 @@ pub mod panel {
                 | Row::WaterRefractions
                 | Row::WaterDisplacement
                 | Row::TransparencyMultisample
-        )
+        ) || EXTRAS.iter().any(|x| x.row == row)
     }
 
     /// Lo que el panel tiene elegido (el índice de cada fila) y en qué fila está el cursor.
@@ -1202,11 +1581,51 @@ pub mod panel {
     static TAB: AtomicUsize = AtomicUsize::new(0);
     /// Bloque 27 (port de Switch): las pestañas (gráficos, nv-rs, mods, depuración).
     const TABS: usize = 5;
-    fn tab_line() -> &'static str {
-        tr(
-            " L/R pestana (Graficos, nv-rs, Mods, Debug, Pruebas) L+R+- cerrar\n",
-            " L/R tab (Graphics, nv-rs, Mods, Debug, Tests) L+R+- close\n",
-        )
+    /// Columnas y líneas del panel, las mismas en todas las pestañas: el recuadro no salta. A
+    /// 1280x720 la letra entra al triple.
+    pub(super) const COLUMNS: usize = 64;
+    pub(super) const LINES: usize = 25;
+    /// La marca de una línea va en su primer carácter y no se dibuja; `>` es la fila elegida.
+    pub(super) const TITLE: char = '\u{1}';
+    pub(super) const SECTION: char = '\u{2}';
+    pub(super) const DIM: char = '\u{3}';
+
+    pub(super) fn style(line: &str) -> char {
+        line.chars().next().unwrap_or(' ')
+    }
+
+    /// El texto sin las marcas, como se dibuja.
+    pub(super) fn plain(text: &str) -> String {
+        text.replace([TITLE, SECTION, DIM], " ")
+    }
+
+    /// Las dos líneas de arriba: el título y las pestañas, con la que se ve entre corchetes.
+    fn header(tab: usize) -> String {
+        let names = tr("Graficos nv-rs Mods Debug Pruebas", "Graphics nv-rs Mods Debug Tests");
+        let mut out = format!(
+            "{TITLE}{:<width$}\n{TITLE}L ",
+            tr("AJUSTES - FALLOUT: NEW VEGAS", "SETTINGS - FALLOUT: NEW VEGAS"),
+            width = COLUMNS - 1
+        );
+        for (i, name) in names.split(' ').enumerate() {
+            out.push_str(&if i == tab { format!(" [{name}] ") } else { format!("  {name}  ") });
+        }
+        out.push_str(" R\n\n");
+        out
+    }
+
+    /// El texto a su tamaño fijo: lo que no entra a lo ancho (una ruta en un error) sigue abajo.
+    fn framed(text: &str) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for line in text.lines() {
+            let c: Vec<char> = line.chars().collect();
+            lines.push(c.iter().take(COLUMNS).collect());
+            for rest in c.get(COLUMNS..).unwrap_or(&[]).chunks(COLUMNS - 1) {
+                lines.push(std::iter::once(&' ').chain(rest).collect());
+            }
+        }
+        lines.resize(LINES, String::new());
+        lines.join("\n")
     }
 
     /// Bloque 27: la tabla de opciones de nv-rs, la misma que lee el host (`host::game_ini`) y
@@ -1512,18 +1931,14 @@ pub mod panel {
             return String::new();
         };
         let mut out = String::new();
+        out.push_str(&header(1));
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 2/5 nv-rs\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 2/5 nv-rs\n",
-        ));
-        out.push_str(tab_line());
-        out.push_str(tr(
-            " Arriba/Abajo  ZL/ZR pagina  Izq/Der cambiar  A guardar (y al cerrar)  B cerrar\n",
-            " Up/Down  ZL/ZR page  Left/Right change  A save (also on close)  B close\n",
+            "\u{3}Izq/Der cambiar  ZL/ZR pagina  A guardar  B guardar y cerrar\n",
+            "\u{3}Left/Right change  ZL/ZR page  A save  B save and close\n",
         ));
         out.push_str(tr(
-            " Al reiniciar    + sin guardar    ! definido en entorno.txt al arrancar\n",
-            " On restart    + unsaved    ! set by entorno.txt on startup\n",
+            "\u{3}Al reiniciar   + sin guardar   ! fijado en entorno.txt\n",
+            "\u{3}On restart   + unsaved   ! set by entorno.txt\n",
         ));
         let end = (nv.top + MOD_ROWS).min(nv.list.len());
         for i in nv.top..end {
@@ -1811,18 +2226,14 @@ pub mod panel {
             return String::new();
         };
         let mut out = String::new();
+        out.push_str(&header(3));
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 4/5 Debug\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 4/5 Debug\n",
-        ));
-        out.push_str(tab_line());
-        out.push_str(tr(
-            " Arriba/Abajo elegir   ZL/ZR pagina   A ejecutar   B cerrar\n",
-            " Up/Down select   ZL/ZR page   A run   B close\n",
+            "\u{3}A ejecutar   ZL/ZR pagina   B cerrar\n",
+            "\u{3}A run   ZL/ZR page   B close\n",
         ));
         out.push_str(tr(
-            " Lista editable en la SD: switch/nv-rs-switch/debug.txt\n",
-            " Edit commands in switch/nv-rs-switch/debug.txt\n",
+            "\u{3}Lista editable en la SD: switch/nv-rs-switch/debug.txt\n",
+            "\u{3}Edit commands in switch/nv-rs-switch/debug.txt\n",
         ));
         let end = (debug.top + MOD_ROWS).min(debug.list.len());
         for i in debug.top..end {
@@ -2007,10 +2418,53 @@ pub mod panel {
         match index {
             // Perfil, sPreset, resolución, límite, contador, texturas, AA, aniso, AO, sombras,
             // agua, distancias, hilos del juego, hilo de dibujo.
-            0 => [0, 0, 4, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0],
+            // Switch 30 FPS: 720p con lo que más se ve y sin lo que más cuesta en la consola.
+            0 => [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0],
             1 => [1, 0, 0, 2, 1, 0, 1, 3, 2, 2, 1, 2, 0, 0],
             2 => [2, 0, 0, 2, 0, 0, 2, 2, 1, 1, 1, 1, 0, 0],
             _ => [3, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        }
+    }
+
+    /// Lo que «Switch 30 FPS» fija además de `profile_values`.
+    const SWITCH_ROWS: [(Row, usize); 7] = [
+        (Row::ScreenEffects, 2), // HDR
+        (Row::DepthOfField, 0),
+        (Row::RadialBlur, 0),
+        (Row::Decals, 1), // 2 por cuadro
+        (Row::WaterRefractions, 0),
+        (Row::WaterDisplacement, 0),
+        (Row::ActorShadows, 0),
+    ];
+    /// Las opciones de la pestaña de pruebas con mejora medida: se encienden al guardar el perfil.
+    const SWITCH_OPTIONS: [&str; 2] = ["NVSW_CANALES_VISTA", "NVSW_ETAPAS_RAM"];
+
+    /// Pone en el panel el perfil `next`. `saved` es lo que hay en los INI: al pasar de largo por
+    /// «Switch 30 FPS», las filas que sólo él fija vuelven a lo guardado.
+    fn choose_profile(chosen: &mut Chosen, next: usize, saved: impl FnOnce() -> Chosen) {
+        let was_switch = chosen.dirty[0] && chosen.values[0] == 0;
+        // Los perfiles no cambian texturas, contador ni hilos elegidos por separado.
+        for (i, value) in profile_values(next).into_iter().enumerate().take(12) {
+            if ROWS[i] != Row::Textures && !(next == 0 && ROWS[i] == Row::FpsCounter) {
+                chosen.values[i] = value;
+                chosen.custom[i] = None;
+                chosen.dirty[i] = true;
+            }
+        }
+        if next == 0 {
+            for (row, value) in SWITCH_ROWS {
+                chosen.values[row as usize] = value;
+                chosen.custom[row as usize] = None;
+                chosen.dirty[row as usize] = true;
+            }
+        } else if was_switch {
+            let mut saved = saved();
+            for (row, _) in SWITCH_ROWS {
+                let i = row as usize;
+                chosen.values[i] = saved.values[i];
+                chosen.custom[i] = saved.custom[i].take();
+                chosen.dirty[i] = false;
+            }
         }
     }
 
@@ -2099,6 +2553,125 @@ pub mod panel {
         }
 
         #[test]
+        fn every_row_is_in_one_section_and_the_cursor_reaches_all() {
+            let mut seen: Vec<usize> =
+                SECTIONS.iter().flat_map(|s| s.2.iter().map(|&r| r as usize)).collect();
+            seen.sort_unstable();
+            assert_eq!(seen, (0..ROW_COUNT).collect::<Vec<_>>());
+            let mut row = Row::Profile as usize;
+            for _ in 0..ROW_COUNT {
+                assert_eq!(moved(moved(row, 1), -1), row);
+                row = moved(row, 1);
+            }
+            assert_eq!(row, Row::Profile as usize);
+            assert_eq!(next_section(Row::Water as usize, 1), Row::GameThreads as usize);
+            assert_eq!(next_section(Row::Preset as usize, -1), Row::GameThreads as usize);
+        }
+
+        #[test]
+        fn the_launcher_options_read_back_and_keep_foreign_values() {
+            for extra in &EXTRAS {
+                for i in 0..extra.names.len() {
+                    let mut ini = "[Display]\r\niSize W=1280\r\n".to_string();
+                    for (key, options) in extra.keys {
+                        assert_eq!(options.len(), extra.names.len(), "{key}");
+                        if !options[i].is_empty() {
+                            ini = set(&ini, extra.section, key, options[i]);
+                        }
+                    }
+                    assert_eq!(extra_value(extra, &ini), (i, None), "{:?}", extra.row);
+                }
+                assert_eq!(extra_value(extra, "").1.as_deref(), Some("Sin definir"));
+            }
+            let trees = EXTRAS.iter().find(|x| x.row == Row::TreeDistance).unwrap();
+            let ini = "[TerrainManager]\nfTreeLoadDistance=33000.0000\n";
+            assert_eq!(extra_value(trees, ini).1.as_deref(), Some("INI 33000.0000"));
+        }
+
+        /// Todas las filas en los dos idiomas entran en el recuadro, y el recuadro en la ventana.
+        /// Con `NV_PANEL_PREVIEW` deja las imágenes (PPM) en esa carpeta.
+        #[test]
+        fn the_panel_fits() {
+            use crate::frame_rate::{panel_layout, panel_scale};
+            let before = english();
+            let mut c = chosen(&[(Row::FrameLimit, 0)]);
+            for en in [false, true] {
+                language().store(en, Ordering::Relaxed);
+                for row in 0..ROW_COUNT {
+                    c.row = row;
+                    for value in 0..values(ROWS[row]).len() {
+                        c.values[row] = value;
+                        let raw = graphics_text(&c);
+                        assert!(raw.lines().count() < LINES, "sin lugar para el aviso de guardado");
+                        assert!(raw.lines().any(|l| l.starts_with('>')));
+                        for l in raw.lines() {
+                            assert!(l.chars().count() <= COLUMNS, "{l}");
+                            assert!(l.is_ascii(), "{l}");
+                        }
+                        assert_eq!(framed(&raw).split('\n').count(), LINES);
+                    }
+                    c.values[row] = 0;
+                }
+                for l in experimentos::text().lines() {
+                    assert!(l.chars().count() <= COLUMNS, "{l}");
+                }
+            }
+            language().store(false, Ordering::Relaxed);
+            c.row = Row::ShadowDistance as usize;
+            c.custom[Row::TreeDistance as usize] = Some("INI 33000.0000".into());
+            let pages = [("graficos", framed(&graphics_text(&c))), ("pruebas", framed(&experimentos::text()))];
+            language().store(before, Ordering::Relaxed);
+            for (w, h) in [(1280u32, 720u32), (960, 544), (640, 480), (1600, 900), (1920, 1080)] {
+                let (r, k) = panel_scale((COLUMNS as u32, LINES as u32), (w, h));
+                let size = ((COLUMNS as u32 * 6 * r) as f32 * k, (LINES as u32 * 8 * r) as f32 * k);
+                assert!(size.0 <= w as f32 && size.1 <= h as f32, "{w}x{h}: {size:?}");
+                if (w, h) == (1280, 720) {
+                    assert_eq!((r, k), (1, 3.0));
+                }
+                let Some(dir) = std::env::var_os("NV_PANEL_PREVIEW") else { continue };
+                for (name, text) in &pages {
+                    let styles: Vec<char> = text.split('\n').map(style).collect();
+                    assert_eq!(styles.len(), LINES, "un color por linea dibujada");
+                    let (iw, ih, px) = crate::bitmap_font::raster(&plain(text), r);
+                    let mut img = vec![90u8; (w * h * 3) as usize];
+                    for q in panel_layout(&styles, size, (w, h)) {
+                        let (x0, y0) = ((q[0] + 1.0) / 2.0 * w as f32, (1.0 - q[1] - q[3]) / 2.0 * h as f32);
+                        let (qw, qh) = (q[2] / 2.0 * w as f32, q[3] / 2.0 * h as f32);
+                        for y in 0..h {
+                            for x in 0..w {
+                                let (u, v) = ((x as f32 + 0.5 - x0) / qw, (y as f32 + 0.5 - y0) / qh);
+                                if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                                    continue;
+                                }
+                                let alpha = if q[4] < 0.0 { 1.0 } else {
+                                    let (fx, fy) = ((q[4] + u * q[6]) * iw as f32, (q[5] + v * q[7]) * ih as f32);
+                                    let at = |x: f32, y: f32| {
+                                        let (x, y) = (x.clamp(0.0, iw as f32 - 1.0) as u32, y.clamp(0.0, ih as f32 - 1.0) as u32);
+                                        px[((y * iw + x) * 4 + 3) as usize] as f32 / 255.0
+                                    };
+                                    if k >= 1.0 { at(fx, fy) } else {
+                                        let (gx, gy) = (fx - 0.5, fy - 0.5);
+                                        let (tx, ty) = (gx - gx.floor(), gy - gy.floor());
+                                        let (x, y) = (gx.floor(), gy.floor());
+                                        (at(x, y) * (1.0 - tx) + at(x + 1.0, y) * tx) * (1.0 - ty)
+                                            + (at(x, y + 1.0) * (1.0 - tx) + at(x + 1.0, y + 1.0) * tx) * ty
+                                    }
+                                } * q[11];
+                                let i = ((y * w + x) * 3) as usize;
+                                for c in 0..3 {
+                                    img[i + c] = (img[i + c] as f32 * (1.0 - alpha) + q[8 + c] * 255.0 * alpha) as u8;
+                                }
+                            }
+                        }
+                    }
+                    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+                    out.extend(img);
+                    std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{w}.ppm")), out).unwrap();
+                }
+            }
+        }
+
+        #[test]
         fn map_command_is_added_only_when_missing() {
             let fresh = parse_debug(&default_debug());
             assert_eq!(fresh.list.len(), ACTIONS.len());
@@ -2142,8 +2715,78 @@ pub mod panel {
             assert!(!settings_path().exists());
             assert!(nv.list[1..].iter().all(|k| k.section != TEST_MODE && !k.changed));
 
+            // Las filas nuevas: lo guardado se vuelve a leer igual, y lo ajeno no se toca.
+            let foreign = "; comentario\r\n[Display]\r\nsAjena=queda\r\n[TerrainManager]\r\nfTreeLoadDistance=33000.0000\r\n";
+            std::fs::write(prefs_path(), foreign).unwrap();
+            let c = load();
+            assert!(c.custom[Row::TreeDistance as usize].is_some());
+            save_rows(&c).unwrap();
+            assert_eq!(std::fs::read_to_string(prefs_path()).unwrap(), foreign, "sin cambios no se escribe");
+            for extra in &EXTRAS {
+                for value in 0..extra.names.len() {
+                    let row = extra.row as usize;
+                    let mut c = load();
+                    let before = c.values;
+                    c.values[row] = value;
+                    c.custom[row] = None;
+                    c.dirty[row] = true;
+                    save_rows(&c).unwrap();
+                    let after = load();
+                    assert_eq!((after.values[row], &after.custom[row]), (value, &None), "{:?}", extra.row);
+                    // El idioma es global y otra prueba lo cambia a la vez.
+                    for other in (0..ROW_COUNT).filter(|&o| o != row && o != Row::Language as usize) {
+                        assert_eq!(after.values[other], before[other], "{:?} cambio {:?}", extra.row, ROWS[other]);
+                    }
+                }
+            }
+            let mut c = load();
+            choose_profile(&mut c, 0, load);
+            save_rows(&c).unwrap();
+            let after = load();
+            for r in ROWS.into_iter().filter(|&r| r != Row::Language) {
+                let i = r as usize;
+                assert_eq!(after.values[i], c.values[i], "{r:?}");
+                assert!(!c.dirty[i] || after.custom[i].is_none(), "{r:?}");
+            }
+            let end = std::fs::read_to_string(prefs_path()).unwrap();
+            assert!(end.starts_with("; comentario\r\n[Display]\r\n") && end.contains("sAjena=queda"));
+            assert!(std::fs::read_to_string(fallout_path()).unwrap().contains("bHavokRefCounts=1"));
+
             std::env::remove_var("NV_SETTINGS_DIR");
             std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_profile_is_720p_at_30_and_leaves_the_rest_alone() {
+            let row = |r: Row| r as usize;
+            let mut c = chosen(&[]);
+            c.values = [1; ROW_COUNT];
+            c.custom[row(Row::Resolution)] = Some("INI".into());
+            choose_profile(&mut c, 0, || panic!("no hace falta leer"));
+            assert_eq!(SIZES[c.values[row(Row::Resolution)]], (1280, 720));
+            assert_eq!(LIMIT_VALUES[c.values[row(Row::FrameLimit)]], 30);
+            assert_eq!(LOD_ACTORS[c.values[row(Row::Distances)]], "9.0");
+            assert_eq!(SCREEN_EFFECTS[c.values[row(Row::ScreenEffects)]], "HDR");
+            assert_eq!(DECAL_VALUES[c.values[row(Row::Decals)]], 2);
+            assert!(c.custom[row(Row::Resolution)].is_none());
+            for r in [Row::FpsCounter, Row::Textures, Row::GameThreads, Row::DrawingThread, Row::AnimationTasks] {
+                assert!(!c.dirty[row(r)] && c.values[row(r)] == 1, "{r:?}");
+            }
+            // De largo hacia otro perfil: lo propio de éste vuelve a lo guardado.
+            choose_profile(&mut c, 1, || {
+                let mut s = chosen(&[]);
+                s.values[row(Row::Decals)] = 3;
+                s.custom[row(Row::ActorShadows)] = Some("INI".into());
+                s
+            });
+            assert_eq!(c.values[row(Row::Decals)], 3);
+            assert!(c.custom[row(Row::ActorShadows)].is_some());
+            assert!(SWITCH_ROWS.iter().all(|&(r, _)| !c.dirty[row(r)]));
+            // Lo elegido a mano no se pierde al cambiar entre los otros.
+            c.values[row(Row::Decals)] = 2;
+            c.dirty[row(Row::Decals)] = true;
+            choose_profile(&mut c, 2, || panic!("no hace falta leer"));
+            assert!(c.dirty[row(Row::Decals)] && c.values[row(Row::Decals)] == 2);
         }
 
         #[test]
@@ -2193,6 +2836,9 @@ pub mod panel {
         if made.is_ok() {
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).extend(live_changes(chosen));
         }
+        let made = made.and_then(|()| {
+            if chosen.dirty[0] && chosen.values[0] == 0 { experimentos::enable(&SWITCH_OPTIONS) } else { Ok(()) }
+        });
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match &made {
             Ok(()) => tr("Cambios guardados", "Changes saved").into(),
             Err(e) => format!(
@@ -2278,6 +2924,16 @@ pub mod panel {
             save_prefs = true;
             prefs = set(&prefs, section, key, value);
             fallout = set(&fallout, section, key, value);
+        }
+        for extra in EXTRAS.iter().filter(|x| chosen.dirty[x.row as usize]) {
+            save_prefs = true;
+            for (key, options) in extra.keys {
+                let value = options[v[extra.row as usize]];
+                if !value.is_empty() {
+                    prefs = set(&prefs, extra.section, key, value);
+                    fallout = set(&fallout, extra.section, key, value);
+                }
+            }
         }
         // b231: el juego sólo lee ésta de Fallout.ini.
         if chosen.dirty[Row::AnimationTasks as usize] {
@@ -2448,6 +3104,10 @@ pub mod panel {
             Some("1") => values[21] = 1,
             raw => custom[21] = Some(raw.map_or_else(|| "Sin definir".into(), |v| format!("INI {v}"))),
         }
+        for extra in &EXTRAS {
+            let i = extra.row as usize;
+            (values[i], custom[i]) = extra_value(extra, &prefs);
+        }
         values[Row::Language as usize] = usize::from(english());
         Chosen {
             values,
@@ -2543,10 +3203,16 @@ pub mod panel {
             return false;
         };
         if pressed[0] {
-            chosen.row = (chosen.row + ROWS.len() - 1) % ROWS.len();
+            chosen.row = moved(chosen.row, -1);
         }
         if pressed[1] {
-            chosen.row = (chosen.row + 1) % ROWS.len();
+            chosen.row = moved(chosen.row, 1);
+        }
+        if pressed[8] {
+            chosen.row = next_section(chosen.row, -1);
+        }
+        if pressed[9] {
+            chosen.row = next_section(chosen.row, 1);
         }
         if pressed[2] || pressed[3] {
             let row = ROWS[chosen.row];
@@ -2565,14 +3231,9 @@ pub mod panel {
                 return false;
             }
             if row == Row::Profile {
-                // Los perfiles no cambian texturas ni hilos elegidos por separado.
-                for (i, value) in profile_values(next).into_iter().enumerate().take(12) {
-                    if ROWS[i] != Row::Textures {
-                        chosen.values[i] = value;
-                        chosen.custom[i] = None;
-                        chosen.dirty[i] = true;
-                    }
-                }
+                // `was_switch` mira el perfil anterior: se repone antes de aplicar el nuevo.
+                chosen.values[chosen.row] = at;
+                choose_profile(chosen, next, load);
             } else {
                 chosen.custom[chosen.row] = None;
                 chosen.dirty[chosen.row] = true;
@@ -2653,84 +3314,61 @@ pub mod panel {
             .map_or(0, |chosen| chosen.limit)
     }
 
-    /// El texto del panel: la cabecera, las dos secciones y una línea por parámetro, con `>` en
-    /// la fila elegida y `*` en las que se aplican al reiniciar.
+    /// El texto del panel, a su tamaño fijo ([`framed`]).
     pub fn text() -> String {
-        if TAB.load(Ordering::Relaxed) == 1 {
-            return nvrs_text();
-        }
-        if TAB.load(Ordering::Relaxed) == 2 {
-            return mods_text();
-        }
-        if TAB.load(Ordering::Relaxed) == 3 {
-            return debug_text();
-        }
-        if TAB.load(Ordering::Relaxed) == 4 {
-            return experimentos::text();
-        }
-        let guard = state_guard();
-        let Some(chosen) = guard.as_ref() else {
-            return String::new();
-        };
-        let mut out = String::new();
-        out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 1/5 Graficos\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 1/5 Graphics\n",
-        ));
-        out.push_str(tab_line());
-        out.push_str(tr(
-            " Arriba/Abajo elegir   Izq/Der cambiar   A guardar (y al cerrar)   B cerrar\n",
-            " Up/Down select   Left/Right change   A save (also on close)   B close\n",
-        ));
-        out.push_str(&format!(
-            " {}    {}    ! entorno.txt\n",
-            timing(ROWS[chosen.row]),
-            tr("* requiere reinicio", "* needs restart")
-        ));
-        // Bloque 219: con 23 filas la lista no entra; se ve una ventana que sigue al cursor.
-        let first = chosen.row.saturating_sub(VISIBLE_ROWS / 2).min(ROW_COUNT - VISIBLE_ROWS);
-        let shown = first..first + VISIBLE_ROWS;
-        out.push_str(if first > 0 { " ...\n" } else { "\n" });
-        for (i, &row) in ROWS.iter().enumerate() {
-            if !shown.contains(&i) {
-                continue;
+        framed(&match TAB.load(Ordering::Relaxed) {
+            1 => nvrs_text(),
+            2 => mods_text(),
+            3 => debug_text(),
+            4 => experimentos::text(),
+            _ => state_guard().as_ref().map_or_else(String::new, graphics_text),
+        })
+    }
+
+    /// La pestaña de gráficos: una ventana de la lista que sigue al cursor, para qué sirve la fila
+    /// elegida y los botones.
+    fn graphics_text(chosen: &Chosen) -> String {
+        let mut lines = Vec::with_capacity(ROW_COUNT + SECTIONS.len());
+        let mut at = 0;
+        for (es, en, rows) in SECTIONS {
+            lines.push(format!("{SECTION}{}", tr(es, en)));
+            for &row in rows {
+                let i = row as usize;
+                let here = i == chosen.row;
+                if here {
+                    at = lines.len();
+                }
+                let env = if ENV_ROWS.load(Ordering::Relaxed) & (1 << i) != 0 { '!' } else { ' ' };
+                let star = if restarts(row) { '*' } else { ' ' };
+                let value = chosen.custom[i].as_deref().unwrap_or(values(row)[chosen.values[i]]);
+                let value: String = display_value(value).chars().take(24).collect();
+                let (cursor, value) =
+                    if here { ('>', format!("< {value} >")) } else { (' ', format!("{value}  ")) };
+                lines.push(format!("{cursor}  {:<29}{value:>29}{star}{env}", title(row)));
             }
-            if i == 0 {
-                out.push_str(tr(
-                    " LANZADOR       Arriba desde perfil: Idioma / Language\n",
-                    " LAUNCHER       Up from profile: Idioma / Language\n",
-                ));
-            }
-            if row == Row::ScreenEffects {
-                out.push_str(tr(
-                    " IMAGEN (LANZADOR ORIGINAL)\n",
-                    " IMAGE (ORIGINAL LAUNCHER)\n",
-                ));
-            }
-            if row == Row::FrameLimit {
-                out.push_str(tr(
-                    " GRAFICOS Y RENDIMIENTO\n",
-                    " GRAPHICS AND PERFORMANCE\n",
-                ));
-            }
-            if row == Row::GameThreads {
-                out.push_str(tr(" HILOS\n", " THREADS\n"));
-            }
-            let cursor = if i == chosen.row { '>' } else { ' ' };
-            let env = if ENV_ROWS.load(Ordering::Relaxed) & (1 << row as usize) != 0 { '!' } else { ' ' };
-            let star = if restarts(row) { '*' } else { ' ' };
-            out.push_str(&format!(
-                "{cursor} {:<29}{:>18}{star}{env}\n",
-                title(row),
-                display_value(
-                    chosen.custom[i]
-                        .as_deref()
-                        .unwrap_or(values(row)[chosen.values[i]])
-                )
-            ));
         }
-        out.push_str(if shown.end < ROW_COUNT { " ...\n" } else { "\n" });
+        let first = at.saturating_sub(VISIBLE_ROWS / 2).min(lines.len() - VISIBLE_ROWS);
+        let mut out = header(0);
+        for line in &lines[first..first + VISIBLE_ROWS] {
+            out.push_str(line);
+            out.push('\n');
+        }
+        let row = ROWS[chosen.row];
+        out.push_str(&format!("\n {}\n", hint(row)));
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        out.push_str(&format!(
+            "{DIM}{}: {}\n",
+            tr("Se aplica", "Applies"),
+            timing(row).to_lowercase()
+        ));
+        out.push_str(tr(
+            "\u{3}* al reiniciar   ! fijado en entorno.txt   ZL/ZR seccion\n",
+            "\u{3}* on restart   ! set by entorno.txt   ZL/ZR section\n",
+        ));
+        out.push_str(tr(
+            "\u{3}Izq/Der cambiar   A guardar   B guardar y cerrar\n",
+            "\u{3}Left/Right change   A save   B save and close\n",
+        ));
         if let Some(line) = said.as_ref() {
             out.push_str(&format!(" {line}\n"));
         }
@@ -2752,14 +3390,10 @@ pub mod panel {
             .into();
         };
         let mut out = String::new();
+        out.push_str(&header(2));
         out.push_str(tr(
-            " AJUSTES DE NV-RS - FALLOUT: NEW VEGAS - 3/5 Mods\n",
-            " NV-RS SETTINGS - FALLOUT: NEW VEGAS - 3/5 Mods\n",
-        ));
-        out.push_str(tab_line());
-        out.push_str(tr(
-            " Arriba/Abajo elegir   A activar/desactivar   ZL/ZR prioridad   B cerrar\n",
-            " Up/Down select   A enable/disable   ZL/ZR priority   B close\n",
+            "\u{3}A activar/desactivar   ZL/ZR prioridad   B cerrar\n",
+            "\u{3}A enable/disable   ZL/ZR priority   B close\n",
         ));
         let entradas = &mods.lista.entradas;
         let plugins = entradas.iter().filter(|m| m.clase == mods_carpeta::Clase::Plugin).count();
@@ -2790,8 +3424,8 @@ pub mod panel {
             ));
         }
         out.push_str(tr(
-            " Los cambios se aplican al reiniciar el juego\n",
-            " Changes take effect when the game restarts\n",
+            "\u{3}Los cambios se aplican al reiniciar el juego\n",
+            "\u{3}Changes take effect when the game restarts\n",
         ));
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(line) = said.as_ref() {

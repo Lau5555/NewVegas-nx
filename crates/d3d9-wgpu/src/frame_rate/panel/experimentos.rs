@@ -3,6 +3,8 @@ use super::{root, tr, write};
 use std::sync::{Mutex, OnceLock};
 
 const OPTIONS: &[(&str, &str, &str)] = &[
+    ("NVSW_TROZOS", "Arreglo de memoria", "Memory fix"),
+    ("NVSW_CANALES_VISTA", "Canales en vista", "Channel views"),
     ("NVSW_OFFSETS_LOCAL", "Offsets locales", "Local offsets"),
     ("NVSW_LOTE_COMPARTIDO", "Lote compartido", "Shared batch"),
     ("NVSW_MIPS_COMPACTOS", "Mips compactos", "Compact mips"),
@@ -70,10 +72,23 @@ const OPTIONS: &[(&str, &str, &str)] = &[
 ];
 const N: usize = OPTIONS.len();
 const FILE: &str = "experimentos.txt";
+/// Las que vienen encendidas. En el archivo sólo figuran apagadas (`CLAVE=0`): sin archivo, con uno
+/// anterior o con uno ilegible siguen encendidas.
+const ON_BY_DEFAULT: &[&str] = &["NVSW_TROZOS"];
+
+fn on_by_default(i: usize) -> bool {
+    ON_BY_DEFAULT.contains(&OPTIONS[i].0)
+}
+
+/// Lo que se le pone a la variable cuando la opción está cambiada.
+fn changed_value(i: usize) -> &'static str {
+    if on_by_default(i) { "0" } else { "1" }
+}
 
 #[derive(Default)]
 struct Panel {
     row: usize,
+    /// Las cambiadas respecto de cómo vienen, no las encendidas.
     saved: [bool; N],
     locked: [bool; N],
     unreadable: bool,
@@ -83,8 +98,12 @@ struct Panel {
 
 fn parse(text: &str) -> Option<[bool; N]> {
     let mut flags = [false; N];
-    for key in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (key, off) = line.strip_suffix("=0").map_or((line, false), |k| (k, true));
         let i = OPTIONS.iter().position(|o| o.0 == key)?;
+        if off != on_by_default(i) {
+            return None;
+        }
         flags[i] = true;
     }
     Some(flags)
@@ -95,6 +114,9 @@ fn encode(flags: &[bool; N]) -> String {
     for (i, opt) in OPTIONS.iter().enumerate() {
         if flags[i] {
             text.push_str(opt.0);
+            if on_by_default(i) {
+                text.push_str("=0");
+            }
             text.push('\n');
         }
     }
@@ -123,10 +145,10 @@ fn state() -> std::sync::MutexGuard<'static, Panel> {
 }
 
 impl Panel {
-    fn enabled(&self) -> Vec<&'static str> {
+    fn changed(&self) -> Vec<(&'static str, &'static str)> {
         (0..N)
             .filter(|&i| self.saved[i] && !self.locked[i] && !self.route && !self.unreadable)
-            .map(|i| OPTIONS[i].0)
+            .map(|i| (OPTIONS[i].0, changed_value(i)))
             .collect()
     }
 
@@ -146,10 +168,40 @@ impl Panel {
             }
         }
     }
+
+    /// Enciende `keys` sin tocar las demás ni las fijadas en entorno.txt.
+    fn enable(&mut self, keys: &[&str], save: impl FnOnce(&str) -> bool) -> bool {
+        let mut next = self.saved;
+        for (i, opt) in OPTIONS.iter().enumerate() {
+            if keys.contains(&opt.0) && !self.locked[i] {
+                next[i] = !on_by_default(i);
+            }
+        }
+        if self.unreadable {
+            return false;
+        }
+        if next != self.saved {
+            self.failed = !save(&encode(&next));
+            if self.failed {
+                return false;
+            }
+            self.saved = next;
+        }
+        true
+    }
 }
 
-pub(super) fn startup() -> Vec<&'static str> {
-    state().enabled()
+/// Lo que enciende un perfil al guardarse; vale al reiniciar.
+pub(super) fn enable(keys: &[&str]) -> Result<(), String> {
+    if state().enable(keys, |s| write(&root().join(FILE), s).is_ok()) {
+        Ok(())
+    } else {
+        Err(FILE.to_string())
+    }
+}
+
+pub(super) fn startup() -> Vec<(&'static str, &'static str)> {
+    state().changed()
 }
 
 pub(super) fn pad(pressed: &[bool; 11]) -> bool {
@@ -160,18 +212,14 @@ pub(super) fn pad(pressed: &[bool; 11]) -> bool {
 pub(super) fn text() -> String {
     use std::fmt::Write;
     let p = state();
-    let mut out = String::from(tr(
-        " 5/5 Pruebas - Opciones experimentales\n",
-        " 5/5 Tests - Experimental settings\n",
-    ));
-    out.push_str(super::tab_line());
+    let mut out = super::header(4);
     out.push_str(tr(
-        " A cambia y guarda para el proximo inicio   B cerrar\n",
-        " A toggle and save for next launch   B close\n",
+        "\u{3}A cambiar y guardar (vale al reiniciar)   B cerrar\n",
+        "\u{3}A toggle and save (on restart)   B close\n",
     ));
     out.push_str(tr(
-        " ! entorno.txt manda   Probar una por vez\n",
-        " ! environment override   Test one at a time\n",
+        "\u{3}Probar una por vez   ! fijado en entorno.txt\n",
+        "\u{3}Test one at a time   ! set by entorno.txt\n",
     ));
     let start = p.row.saturating_sub(5).min(N - 11);
     for i in start..start + 11 {
@@ -179,12 +227,12 @@ pub(super) fn text() -> String {
         let marker = if i == p.row { '>' } else { ' ' };
         let value = if p.locked[i] {
             "!"
-        } else if p.saved[i] {
+        } else if p.saved[i] != on_by_default(i) {
             "ON"
         } else {
             "OFF"
         };
-        let _ = writeln!(out, " {marker} {:2}/{N} {:26} {value}", i + 1, tr(es, en));
+        let _ = writeln!(out, "{marker} {:2}/{N}  {:<44}{value:>4}", i + 1, tr(es, en));
     }
     let _ = writeln!(out, " {}", OPTIONS[p.row].0);
     if p.unreadable || p.failed {
@@ -207,16 +255,51 @@ mod tests {
 
     #[test]
     fn defaults_roundtrip_and_whitelist() {
-        assert!(Panel::default().enabled().is_empty());
+        assert!(Panel::default().changed().is_empty());
         assert!(parse("NVSW_GPU=460").is_none());
         for i in 0..N {
             let mut p = Panel::default();
             p.saved[i] = true;
             assert_eq!(parse(&encode(&p.saved)), Some(p.saved));
-            assert_eq!(p.enabled(), vec![OPTIONS[i].0]);
+            assert_eq!(p.changed(), vec![(OPTIONS[i].0, changed_value(i))]);
             p.locked[i] = true;
-            assert!(p.enabled().is_empty());
+            assert!(p.changed().is_empty());
         }
+    }
+
+    #[test]
+    fn memory_fix_stays_on_unless_turned_off() {
+        let i = OPTIONS.iter().position(|o| o.0 == "NVSW_TROZOS").unwrap();
+        // Un archivo de la b271, que no la nombra, no la apaga.
+        assert!(!parse("NVSW_VIBRACION\n").unwrap()[i]);
+        assert!(parse("NVSW_TROZOS\n").is_none());
+        assert!(parse("NVSW_VIBRACION=0\n").is_none());
+        let mut p = Panel { row: i, ..Panel::default() };
+        let mut keys = [false; 11];
+        keys[4] = true;
+        p.pad(&keys, |s| s == "NVSW_TROZOS=0\n");
+        assert_eq!(p.changed(), vec![("NVSW_TROZOS", "0")]);
+        p.pad(&keys, |s| s.is_empty());
+        assert!(!p.failed && p.changed().is_empty());
+    }
+
+    #[test]
+    fn a_profile_turns_options_on_without_touching_the_rest() {
+        let keys = super::super::SWITCH_OPTIONS;
+        let at = |k: &str| OPTIONS.iter().position(|o| o.0 == k).unwrap();
+        let mut p = Panel::default();
+        p.saved[at("NVSW_VIBRACION")] = true;
+        assert!(!p.enable(&keys, |_| false) && p.failed && !p.saved[at(keys[0])]);
+        assert!(p.enable(&keys, |s| parse(s).is_some()) && !p.failed);
+        assert!(keys.iter().all(|k| p.saved[at(k)]) && p.saved[at("NVSW_VIBRACION")]);
+        assert_eq!(p.changed().len(), 3);
+        // Ya encendidas: no se vuelve a escribir la tarjeta.
+        assert!(p.enable(&keys, |_| panic!()));
+        let mut p = Panel::default();
+        p.locked[at(keys[0])] = true;
+        assert!(p.enable(&keys, |s| s == "NVSW_ETAPAS_RAM\n"));
+        let mut p = Panel { unreadable: true, ..Panel::default() };
+        assert!(!p.enable(&keys, |_| panic!()));
     }
 
     #[test]
@@ -229,11 +312,11 @@ mod tests {
         keys[0] = false;
         keys[4] = true;
         p.pad(&keys, |_| false);
-        assert!(p.failed && p.enabled().is_empty());
+        assert!(p.failed && p.changed().is_empty());
         p.pad(&keys, |s| parse(s).unwrap()[N - 1]);
         assert!(!p.failed && p.saved[N - 1]);
         p.route = true;
-        assert!(p.enabled().is_empty());
+        assert!(p.changed().is_empty());
         p.pad(&keys, |_| panic!());
         p.route = false;
         p.locked[N - 1] = true;
@@ -241,6 +324,6 @@ mod tests {
         p.locked[N - 1] = false;
         p.unreadable = true;
         p.pad(&keys, |_| panic!());
-        assert!(p.enabled().is_empty());
+        assert!(p.changed().is_empty());
     }
 }

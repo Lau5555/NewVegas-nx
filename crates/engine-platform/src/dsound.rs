@@ -1017,6 +1017,10 @@ pub struct Sound {
     // An address is only a hint. Never keep an extra sample block alive between unlocks.
     share_pcm: Option<bool>,
     last_read_buffer: Option<u32>,
+    /// `NVSW_SONIDO_IGUAL=1`: a setting that changes nothing heard does not touch the voices ([`may_skip`]).
+    skip_same: Option<bool>,
+    /// The settings that could be skipped and those that were (told now and then on the log).
+    skips: (u32, u32),
     /// `same-layout`: the buffers found written through an old lock's address after their
     /// unlock (each named once).
     written_after_unlock: BTreeSet<u32>,
@@ -3669,6 +3673,9 @@ fn set_volume(e: &mut Engine, this: Ptr, v: i32) -> u32 {
         "SetVolume without DSBCAPS_CTRLVOLUME is not provided"
     );
     buffer(e, this).volume = v;
+    if may_skip(e) && counted_skip(e, b.volume == v) {
+        return DS_OK;
+    }
     // The voice takes the volume and, as a 3D buffer's volume goes through the 3D stage (`1002a7d0`), is brought up
     // to date, under one hold of the voices' lock.
     update_voices(e, &[this.addr()], Some(v));
@@ -5029,6 +5036,42 @@ fn deferred(apply: u32) -> bool {
     apply == DS3D_DEFERRED
 }
 
+/// Whether a setting that changes nothing heard may leave the voices alone (`NVSW_SONIDO_IGUAL=1`). A playing
+/// buffer's voice is brought up to date by every change of its own or the listener's settings, so with the same
+/// settings the 3D stage answers what the voice has. Only with the second converter on (before, a refresh may turn it
+/// on), on a real output that is not lost.
+fn may_skip(e: &mut Engine) -> bool {
+    let sound = &mut state!(e).sound;
+    *sound
+        .skip_same
+        .get_or_insert_with(|| std::env::var("NVSW_SONIDO_IGUAL").is_ok_and(|v| v.trim() == "1"))
+        && sound.apl
+        && sound.virtual_out.is_none()
+        && sound.lost.is_none()
+}
+
+/// Counts a setting that was skipped or not and answers `skip`.
+fn counted_skip(e: &mut Engine, skip: bool) -> bool {
+    let (all, skipped) = &mut state!(e).sound.skips;
+    *all = all.wrapping_add(1);
+    *skipped = skipped.wrapping_add(u32::from(skip));
+    if *all == 1 << 16 {
+        eprintln!("sound: {skipped} of {all} settings changed nothing");
+        (*all, *skipped) = (0, 0);
+    }
+    skip
+}
+
+/// What the 3D stage reads of a buffer ([`source3d`]), to compare bit by bit.
+fn source_bits(b: &Buffer) -> ([[u32; 3]; 2], [u32; 2], i32, u32) {
+    (
+        [b.position, b.velocity].map(|v| v.map(f32::to_bits)),
+        [b.min_distance, b.max_distance].map(f32::to_bits),
+        b.volume,
+        b.frequency(),
+    )
+}
+
 /// Sets one of a 3D buffer's settings: at once (and heard), or kept for the commit.
 fn set_3d(
     e: &mut Engine,
@@ -5041,7 +5084,17 @@ fn set_3d(
     if deferred(apply) {
         later(&mut buffer(e, Ptr::new(at)).pending3d);
     } else {
-        now(buffer(e, Ptr::new(at)));
+        let skip = may_skip(e);
+        let b = buffer(e, Ptr::new(at));
+        let before = skip.then(|| source_bits(b));
+        now(b);
+        // A stopped buffer takes its settings when it plays ([`play`]), as after a listener change ([`refresh_3d`]).
+        let same = before.is_some_and(|before| {
+            !matches!(b.play, Play::Playing { .. }) || before == source_bits(b)
+        });
+        if skip && counted_skip(e, same) {
+            return;
+        }
         refresh_voice(e, at);
     }
 }
@@ -7560,6 +7613,77 @@ mod tests {
         let free = run(false);
         assert!(free.iter().any(|&x| x != 0));
         assert_eq!(run(true), free);
+    }
+
+    /// `NVSW_SONIDO_IGUAL=1`: skipping the settings that change nothing heard gives, bit by bit, the same mix and the
+    /// same playing voices, with sounds that move, start and stop and a listener that moves at once or by its commit.
+    #[test]
+    fn settings_that_change_nothing_can_be_skipped() {
+        let run = |skip: bool, seed: u32| {
+            let mut e = engine();
+            state!(e).sound.skip_same = Some(skip);
+            let ds = start_up(&mut e);
+            let listener = listener_of(&mut e, ds);
+            let voices = hear(&mut e);
+            let mut made = Vec::new();
+            for k in 0..3u32 {
+                let (_, b) = create(&mut e, ds, 0x302b0, false, 1, 44100);
+                let samples: Vec<i16> = (0..22050)
+                    .map(|i| ((i * (37 + k)) % 9000) as i16 - 4500)
+                    .collect();
+                fill(&mut e, b, 44100, &samples);
+                e.vcall(b, 0x30, &[0, 0, DSBPLAY_LOOPING]);
+                let three_d = buffer3d_of(&mut e, b);
+                made.push((b, three_d));
+            }
+            e.vcall(made[0].0, 0x44, &[11025]);
+            assert!(state!(e).sound.apl);
+            let stream = Stream {
+                voices: voices.clone(),
+                which: Which::Game,
+            };
+            let mut n = seed;
+            let mut next = |below: u32| {
+                n = n.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                (n >> 16) % below
+            };
+            let mut all = Vec::new();
+            for _ in 0..60 {
+                for _ in 0..12 {
+                    let (b, three_d) = made[next(3) as usize];
+                    let x = (next(3) as f32 * 4.0 - 4.0).to_bits();
+                    match next(9) {
+                        0..=2 => e.vcall(b, 0x3c, &[(-300 * next(3) as i32) as u32]),
+                        3 | 4 => e.vcall(three_d, 0x4c, &[x, 0, 0, next(2)]),
+                        5 => e.vcall(listener, 0x38, &[x, 0, 0, next(2)]),
+                        6 => e.vcall(listener, 0x44, &[]),
+                        7 => e.vcall(b, 0x48, &[]),
+                        _ => e.vcall(b, 0x30, &[0, 0, DSBPLAY_LOOPING]),
+                    };
+                }
+                let v = voices.lock().unwrap();
+                for &(b, _) in &made {
+                    if matches!(state_ref!(e).sound.buffers[&b].play, Play::Playing { .. }) {
+                        let voice = &v.all[&b];
+                        all.extend([voice.volume as u32, voice.rate, voice.device]);
+                        all.extend(voice.spatial.unwrap().map(f32::to_bits));
+                    }
+                }
+                drop(v);
+                let mut out = vec![0f32; 2 * 220];
+                assert!(stream.loose(22050, 2, &mut out));
+                all.extend(out.iter().map(|x| x.to_bits()));
+            }
+            (all, state!(e).sound.skips.1)
+        };
+        for seed in 1..=20 {
+            let (before, none) = run(false, seed);
+            let (after, skipped) = run(true, seed);
+            assert!(before.iter().any(|&x| x != 0));
+            assert_eq!(none, 0);
+            assert!(skipped > 50, "{skipped}");
+            assert!(before == after, "seed {seed}");
+        }
     }
 
     #[test]

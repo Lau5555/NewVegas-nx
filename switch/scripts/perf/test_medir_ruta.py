@@ -197,6 +197,21 @@ class TestRuta(unittest.TestCase):
                 m.resumen_constantes(filas, modo)
         self.assertEqual(m.resumen_constantes([], 0)["ventanas"], 0)
 
+    def test_rayos_aislado(self):
+        base = BASE + b"NVSW_EJES_FIJOS=1\nNVSW_RAYOS_PRFM=1\n"
+        _, a = m.perfil(base, "rayos", 0, "salida")
+        _, b = m.perfil(base, "rayos", 1, "salida")
+        self.assertEqual([k for k in a if a[k] != b[k]], ["NVSW_RAYOS_PRFM"])
+        self.assertEqual(b["NVSW_EJES_FIJOS"], "0")
+        self.assertEqual(b["NVSW_AABB_NEON"], "0")
+        self.assertEqual(b["NVSW_FISICA_PASOS"], "3")
+        with self.assertRaisesRegex(ValueError, "precarga de rayos"):
+            self.pasada("rayos")
+
+    def test_rayos_con_uso(self):
+        with patch(__name__ + ".LOG", b"[rayos] PRFM emitido\n" + LOG):
+            self.assertEqual(len(self.pasada("rayos")["sitio"]), 20)
+
     def test_ejes_aislado(self):
         base = BASE + b"NVSW_AABB_NEON=1\nNVSW_VELOCIDADES_PAR=1\n"
         _, a = m.perfil(base, "ejes", 0, "salida")

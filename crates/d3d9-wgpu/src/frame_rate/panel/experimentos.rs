@@ -53,6 +53,7 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ),
     ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
     ("NVSW_VIBRACION", "Vibracion externa", "External rumble"),
+    ("NVSW_RAYOS_PRFM", "Havok: anticipar rayos", "Havok: ray prefetch"),
     ("NVSW_EJES_FIJOS", "Havok: ejes fijos", "Havok: fixed axes"),
     ("NVSW_VELOCIDADES_PAR", "Havok: velocidades", "Havok: pair velocity"),
     ("NVSW_AABB_NEON", "Havok: cajas NEON", "Havok: NEON bounds"),

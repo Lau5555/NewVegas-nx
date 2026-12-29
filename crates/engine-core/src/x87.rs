@@ -1247,6 +1247,52 @@ pub fn fistp(value: f64) -> i32 {
     }
 }
 
+/// Four FISTP results for already rounded single-precision Havok coordinates.
+/// No decimal midpoint between the largest in-range f32 and 2^31 fits in f32.
+/// Map NaNs, infinities and overflow to the integer indefinite *before*
+/// conversion: FCVTNS alone would saturate or return zero for NaN.
+#[inline]
+pub fn fistp_aabb(lanes: [f32; 4]) -> [i32; 4] {
+    let valid = lanes.map(|x| {
+        if x.to_bits() & 0x7fff_ffff >= 0x4f00_0000 {
+            -2147483648.0_f32
+        } else {
+            x
+        }
+    });
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vcvtnq_s32_f32, vld1q_f32, vst1q_s32};
+        let mut out = [0i32; 4];
+        // SAFETY: baseline AArch64 NEON, both arrays hold exactly four lanes.
+        // FCVTNS selects nearest-even independently of the FPCR rounding mode.
+        unsafe {
+            vst1q_s32(out.as_mut_ptr(), vcvtnq_s32_f32(vld1q_f32(valid.as_ptr())));
+        }
+        out
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        valid.map(|x| fistp(x87_load32(x.to_bits())))
+    }
+}
+
+#[test]
+fn aabb_indefinite_and_ties() {
+    let check = |x: [f32; 4]| {
+        assert_eq!(fistp_aabb(x), x.map(|v| fistp(x87_load32(v.to_bits()))));
+    };
+    check([0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY]);
+    check([0x7f80_0001, 0xffc0_0001, 1, 0x8000_0001].map(f32::from_bits));
+    check([0x4eff_ffff, 0x4f00_0000, 0xcf00_0000, 0xcf00_0001].map(f32::from_bits));
+    let mut state = 268u32;
+    for i in -32768..32768 {
+        let x = i as f32 + 0.5;
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        check([x, f32::from_bits(x.to_bits() - 1), f32::from_bits(x.to_bits() + 1), f32::from_bits(state)]);
+    }
+}
+
 /// `FISTP dword` under rounding toward zero (the compiler's `FNSTCW`, `OR
 /// 0xC00`, `FLDCW`, `FISTP`, `FLDCW` sequence): the value truncated; the
 /// integer indefinite 0x80000000 for NaN and values out of range.

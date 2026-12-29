@@ -15,7 +15,7 @@ const HALF_DOUBLE: u32 = 0x0101_1588;
 
 const INPUT_TOLERANCE: u32 = 0x08;
 
-fn recalc_children(
+fn recalc_children<const VECTOR: bool>(
     e: &mut Engine,
     input: u32,
     entity: u32,
@@ -102,11 +102,11 @@ fn recalc_children(
         union_expanded_min = min4(union_expanded_min, expanded_min);
         let expanded_max = max4(max, swept_max);
         union_expanded_max = max4(union_expanded_max, expanded_max);
-        let min_words = quantise(e, input, add_lanes(min, low));
+        let min_words = quantise::<VECTOR>(e, input, add_lanes(min, low));
         let high = load_vec(e, input + INPUT_OFFSET_HIGH);
-        let max_words = quantise(e, input, add_lanes(max, high));
-        let low_words = quantise(e, input, add_lanes(expanded_min, low));
-        let high_words = quantise(e, input, add_lanes(expanded_max, high));
+        let max_words = quantise::<VECTOR>(e, input, add_lanes(max, high));
+        let low_words = quantise::<VECTOR>(e, input, add_lanes(expanded_min, low));
+        let high_words = quantise::<VECTOR>(e, input, add_lanes(expanded_max, high));
         store_quantised(e, slot, min_words, max_words, low_words, high_words);
         e.mem.set_u8(slot + 0x1f, key.to_le_bytes()[0]);
         slot = slot.wrapping_add(0x20);
@@ -121,11 +121,11 @@ fn recalc_children(
         u16::from_le_bytes([found.to_le_bytes()[0], found.to_le_bytes()[1]]),
     );
     let low = load_vec(e, input + INPUT_OFFSET_LOW);
-    let min_words = quantise(e, input, add_lanes(union_min, low));
+    let min_words = quantise::<VECTOR>(e, input, add_lanes(union_min, low));
     let high = load_vec(e, input + INPUT_OFFSET_HIGH);
-    let max_words = quantise(e, input, add_lanes(high, union_max));
-    let low_words = quantise(e, input, add_lanes(union_expanded_min, low));
-    let high_words = quantise(e, input, add_lanes(union_expanded_max, high));
+    let max_words = quantise::<VECTOR>(e, input, add_lanes(high, union_max));
+    let low_words = quantise::<VECTOR>(e, input, add_lanes(union_expanded_min, low));
+    let high_words = quantise::<VECTOR>(e, input, add_lanes(union_expanded_max, high));
     store_quantised(
         e,
         entity + ENTITY_VOLUME,
@@ -178,7 +178,7 @@ fn recalc_children(
     e.mem.set_u32(router, aabbs);
 }
 
-fn recalc_single(
+fn recalc_single<const VECTOR: bool>(
     e: &mut Engine,
     input: u32,
     entity: u32,
@@ -216,13 +216,13 @@ fn recalc_single(
     let back = min4(splat(0.0), moved);
     let ahead = max4(splat(0.0), moved);
     let low = load_vec(e, input + INPUT_OFFSET_LOW);
-    let min_words = quantise(e, input, add_lanes(min, low));
+    let min_words = quantise::<VECTOR>(e, input, add_lanes(min, low));
     let expanded_min = add_lanes(back, lower);
     let expanded_max = add_lanes(ahead, upper);
     let high = load_vec(e, input + INPUT_OFFSET_HIGH);
-    let max_words = quantise(e, input, add_lanes(high, max));
-    let low_words = quantise(e, input, add_lanes(expanded_min, low));
-    let high_words = quantise(e, input, add_lanes(high, expanded_max));
+    let max_words = quantise::<VECTOR>(e, input, add_lanes(high, max));
+    let low_words = quantise::<VECTOR>(e, input, add_lanes(expanded_min, low));
+    let high_words = quantise::<VECTOR>(e, input, add_lanes(high, expanded_max));
     store_quantised(
         e,
         entity + ENTITY_VOLUME,
@@ -305,12 +305,15 @@ fn mul(a: Vec4, b: Vec4) -> Vec4 {
     [0, 1, 2, 3].map(|i| a[i] * b[i])
 }
 
-fn quantise(e: &Engine, input: u32, sum: Vec4) -> [i32; 4] {
+fn quantise<const VECTOR: bool>(e: &Engine, input: u32, sum: Vec4) -> [i32; 4] {
     let scaled = mul(sum, load_vec(e, input + INPUT_SCALE));
     let clamped = max4(
         min4(scaled, load_vec(e, UPPER_CLAMP)),
         load_vec(e, LOWER_CLAMP),
     );
+    if VECTOR {
+        return engine_core::x87::fistp_aabb(clamped);
+    }
     // Written out (b258), as in `maths::columns`: the array's `map` stayed a call.
     let [x, y, z, w] = clamped;
     let integer = |lane: f32| engine_core::x87::fistp(x87_load32(lane.to_bits()));
@@ -411,6 +414,26 @@ pub fn hkp_entity_aabb_util_entity_batch_recalc_aabb(
     if count <= 0 {
         return;
     }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("NVSW_AABB_NEON").is_ok_and(|v| v.trim() == "1")) {
+        recalc_batch::<true>(e, input, entities, count, half_tolerance);
+        #[cfg(target_arch = "aarch64")]
+        {
+            static LOG: std::sync::Once = std::sync::Once::new();
+            LOG.call_once(|| engine_core::avisos::dejar("[aabb] NEON lote completado".to_string()));
+        }
+    } else {
+        recalc_batch::<false>(e, input, entities, count, half_tolerance);
+    }
+}
+
+fn recalc_batch<const VECTOR: bool>(
+    e: &mut Engine,
+    input: u32,
+    entities: Ptr,
+    count: i32,
+    half_tolerance: u32,
+) {
     // The exe aligns ESP, then `SUB ESP,0x5e4` and three pushes: the frame is the 0x5f0 bytes
     // under the 16-byte boundary (00d1a333..00d1a348), so its base is aligned too.
     with_aligned_frame(e, FRAME_SIZE, |e, frame| {
@@ -421,9 +444,9 @@ pub fn hkp_entity_aabb_util_entity_batch_recalc_aabb(
                 .u32(entities.addr().wrapping_add((index as u32).wrapping_mul(4)));
             let shape = e.mem.u32(entity + ENTITY_SHAPE);
             if e.mem.u16(entity + ENTITY_CAPACITY_CHILD_AABBS) == 0 {
-                recalc_single(e, input, entity, shape, half_tolerance, frame);
+                recalc_single::<VECTOR>(e, input, entity, shape, half_tolerance, frame);
             } else {
-                recalc_children(e, input, entity, shape, half_tolerance, frame);
+                recalc_children::<VECTOR>(e, input, entity, shape, half_tolerance, frame);
             }
             index += 1;
         }

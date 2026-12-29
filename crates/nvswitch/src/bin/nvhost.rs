@@ -133,7 +133,9 @@ mod heap {
         let mayor = unsafe {
             __malloc_lock(core::ptr::null_mut());
             let mayor = mayor_bloque(libre, |n| {
-                let p = malloc(n);
+                // Sin `black_box` el compilador saca el par `malloc`/`free` y contesta que siempre entra: hasta la
+                // b270 el «pedazo mas grande» salía igual a todo lo libre.
+                let p = core::hint::black_box(malloc(n));
                 free(p);
                 !p.is_null()
             });
@@ -144,6 +146,41 @@ mod heap {
         l.texto("[nvhost] sin memoria: heap libre ").numero(libre as u64 >> 10).texto(" KiB (en uso ");
         l.numero(en_uso as u64 >> 10).texto(" de ").numero(total as u64 >> 10).texto(" KiB), el pedazo libre mas grande ");
         l.numero(mayor as u64 >> 10).texto(" KiB\n");
+        anotar(l.bytes(), true);
+        origen();
+    }
+
+    /// Quién pidió lo que no entró, por la cadena de `fp` y sin pedir memoria. Se resuelve con addr2line contra el ELF,
+    /// restando la diferencia entre `placa_sin_memoria` de acá y la del ELF.
+    fn origen() {
+        unsafe extern "C" {
+            fn svcQueryMemory(info: *mut [u64; 5], page: *mut u32, addr: u64) -> u32;
+        }
+        let mut l = crate::sin_memoria::Linea::new();
+        l.texto("[nvhost] sin memoria: origen (ancla ").numero(placa_sin_memoria as *const () as u64).texto(")");
+        let mut fp: u64;
+        // SAFETY: sólo lee el registro.
+        unsafe { core::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack, preserves_flags)) };
+        let (mut info, mut page) = ([0u64; 5], 0u32);
+        // SAFETY: la consulta escribe `info` y `page`. Sólo se leen marcos dentro de la región de esta pila.
+        if unsafe { svcQueryMemory(&mut info, &mut page, fp) } == 0 && info[2] as u32 != 0 && info[3] as u32 & 1 != 0 {
+            let (lo, hi) = (info[0], info[0].saturating_add(info[1]));
+            for _ in 0..12 {
+                if fp < lo || fp.saturating_add(16) > hi || fp % 8 != 0 {
+                    break;
+                }
+                let (sig, ret) = unsafe { ((fp as *const u64).read_volatile(), ((fp + 8) as *const u64).read_volatile()) };
+                if ret == 0 {
+                    break;
+                }
+                l.texto(" ").numero(ret);
+                if sig <= fp {
+                    break;
+                }
+                fp = sig;
+            }
+        }
+        l.texto("\n");
         anotar(l.bytes(), true);
     }
 
@@ -269,7 +306,7 @@ fn soltar_reserva() {
 /// El bloque de `scripts/patch.py` con el que se compiló: `log.txt` dice cuál corre, para no
 /// mirar la corrida de un build viejo creyendo que es la última.
 #[cfg(target_os = "horizon")]
-const PARCHE: u32 = 270;
+const PARCHE: u32 = 271;
 
 /// Bloque 73: la memoria de transferencia de nvdrv (`__nx_nv_transfermem_size`, weak en libnx con
 /// 8 MiB). nvservices guarda ahí lo de cada handle de nvmap, y deko3d hace un `DkMemBlock` por

@@ -141,7 +141,7 @@ impl Rastro {
 
     pub(crate) fn escrituras(&mut self, e: &[Escritura]) {
         for e in e {
-            if let Escritura::Textura { destino, .. } = e {
+            if let Escritura::Textura { destino, .. } | Escritura::TexturaEnTrozo { destino, .. } = e {
                 if interesa(&destino.textura) {
                     let l = format!("escritura de la CPU -> {}", self.nombre(&destino.textura));
                     self.linea(l);

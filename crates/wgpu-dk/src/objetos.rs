@@ -192,6 +192,8 @@ impl AdapterInterface for Adaptador {
             return Box::pin(ready(Err(wgpu::RequestDeviceError::from_message(format!("wgpu-dk no tiene {faltan:?}")))));
         }
         nativo::abrir();
+        static TROZOS: std::sync::Once = std::sync::Once::new();
+        TROZOS.call_once(crate::memoria::reservar_trozos);
         let estado = Arc::new(Estado::default());
         let device = DispatchDevice::custom(Dispositivo(estado.clone()));
         let queue = DispatchQueue::custom(Cola(estado));
@@ -524,9 +526,7 @@ pub fn escribir_mip(
             }
         }
     }
-    if crate::memoria::anotar(e) {
-        crate::ejecutar::vaciar();
-    }
+    crate::memoria::encolar(e);
 }
 
 impl QueueInterface for Cola {
@@ -555,11 +555,7 @@ impl QueueInterface for Cola {
         }
         let destino = CopiaDeTextura { textura, mip: texture.mip_level, origen: texture.origin, aspecto: texture.aspect };
         match crate::memoria::textura(destino, data, layout, size) {
-            Some(e) => {
-                if crate::memoria::anotar(e) {
-                    crate::ejecutar::vaciar();
-                }
-            }
+            Some(e) => crate::memoria::encolar(e),
             None => sin_soporte("write_texture con datos cortos o formato sin bloque copiable"),
         }
     }
@@ -665,11 +661,13 @@ impl BufferDk {
         b
     }
 
+    #[cfg(test)]
+    pub(crate) fn de_prueba(tam: u64) -> Arc<Self> {
+        Arc::new(Self { tam, uso: wgpu::BufferUsages::COPY_DST, nativa: 0, direccion: 0, cpu: 0, sombra: Mutex::default() })
+    }
+
     fn encolar(this: &Arc<Self>, desde: u64, datos: crate::memoria::DatosBuffer) {
-        let e = crate::memoria::Escritura::Buffer { buffer: this.clone(), desde, datos };
-        if crate::memoria::anotar(e) {
-            crate::ejecutar::vaciar();
-        }
+        crate::memoria::encolar(crate::memoria::Escritura::Buffer { buffer: this.clone(), desde, datos });
     }
 
     /// `write_buffer`: en la consola queda pendiente para el próximo envío.
@@ -678,7 +676,7 @@ impl BufferDk {
             return;
         }
         if this.nativa != 0 {
-            Self::encolar(this, desde, crate::memoria::DatosBuffer::Copia(bytes.to_vec()));
+            crate::memoria::encolar_buffer(this, desde, bytes);
             return;
         }
         let mut d = this.sombra.lock().unwrap();

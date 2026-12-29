@@ -664,3 +664,216 @@ fn grupos_de_lectura_conservan_los_accesos_y_las_escrituras_mixtas() {
         }
     }
 }
+
+/// Los trozos con memoria común: la «dirección de GPU» es la de CPU, y `aplicar` hace de GPU.
+mod trozos {
+    use std::sync::{Arc, Mutex};
+
+    use crate::grabacion::CopiaDeTextura;
+    use crate::memoria::{self, Escritura, Pendientes, Tomado};
+    use crate::objetos::{BufferDk, TextureDk};
+    use crate::trozos::{Reparto, TAM, Trozo};
+
+    fn trozo(id: usize) -> Trozo {
+        // Alineado a página, como los bloques de deko3d. Vive hasta el final de las pruebas.
+        let m = unsafe { std::alloc::alloc_zeroed(std::alloc::Layout::from_size_align(TAM, 4096).unwrap()) } as usize;
+        assert!(m != 0);
+        Trozo { nativa: id, gpu: m as u64, cpu: m }
+    }
+
+    fn cola(trozos: usize) -> Mutex<Pendientes> {
+        let mut p = Pendientes::nuevo();
+        (1..=trozos).for_each(|i| p.sumar(trozo(i)));
+        Mutex::new(p)
+    }
+
+    fn datos(n: usize, semilla: usize) -> Vec<u8> {
+        (0..n).map(|i| (i.wrapping_mul(31) ^ (i >> 8).wrapping_mul(17) ^ semilla) as u8).collect()
+    }
+
+    fn aplicar(esc: &[Escritura], buffer: &mut [u8]) {
+        for e in esc {
+            match e {
+                Escritura::BufferEnTrozo { desde, gpu, n, .. } => {
+                    assert_eq!((gpu % 4, n % 4, desde % 4), (0, 0, 0));
+                    let v = unsafe { std::slice::from_raw_parts(*gpu as *const u8, *n) };
+                    buffer[*desde as usize..][..*n].copy_from_slice(v);
+                }
+                Escritura::Buffer { desde, datos, .. } => buffer[*desde as usize..][..datos.len()].copy_from_slice(datos),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    /// Envía y espera: aplica lo pendiente y suelta los trozos cerrados.
+    fn enviar(cola: &Mutex<Pendientes>, buffer: &mut [u8]) {
+        let t = cola.lock().unwrap().tomar();
+        aplicar(&t.escrituras, buffer);
+        let mut p = cola.lock().unwrap();
+        for t in t.trozos {
+            // Pisar lo soltado: nadie puede necesitarlo ya.
+            unsafe { std::ptr::write_bytes(t.cpu as *mut u8, 0xDD, TAM) };
+            p.soltar(t);
+        }
+    }
+
+    #[test]
+    fn un_buffer_grande_se_reparte_y_llega_entero() {
+        // Los tamaños que fallaron en la b270, y los bordes de un trozo.
+        for n in [4, TAM - 4, TAM, TAM + 4, 2 * TAM, 5_053_440, 9_961_472] {
+            let (cola, b) = (cola(12), BufferDk::de_prueba(n as u64 + 8));
+            let (d, mut gpu) = (datos(n, 1), vec![0; n + 8]);
+            assert!(!memoria::escribir_buffer(&cola, &mut || panic!("había lugar"), &b, 8, &d));
+            enviar(&cola, &mut gpu);
+            assert!(gpu[..8] == [0; 8] && gpu[8..] == d[..], "{n}");
+        }
+    }
+
+    #[test]
+    fn sin_trozos_libres_envia_espera_y_no_pierde_nada() {
+        let n = 5 * TAM + 12;
+        for trozos in [1, 2, 3] {
+            let (cola, b, d) = (cola(trozos), BufferDk::de_prueba(n as u64), datos(n, 7));
+            let (mut gpu, mut veces) = (vec![0; n], 0);
+            memoria::escribir_buffer(&cola, &mut || { veces += 1; enviar(&cola, &mut gpu); true }, &b, 0, &d);
+            enviar(&cola, &mut gpu);
+            assert!(gpu == d && veces >= 5 / trozos, "{trozos}: {veces}");
+        }
+    }
+
+    #[test]
+    fn si_no_se_consigue_lugar_el_resto_queda_en_ram_y_en_orden() {
+        let n = 3 * TAM;
+        let (cola, b) = (cola(1), BufferDk::de_prueba(n as u64));
+        let (primero, encima) = (datos(n, 3), datos(TAM, 9));
+        memoria::escribir_buffer(&cola, &mut || false, &b, 0, &primero);
+        memoria::escribir_buffer(&cola, &mut || false, &b, TAM as u64 / 2, &encima);
+        let mut gpu = vec![0; n];
+        enviar(&cola, &mut gpu);
+        let mut espera = primero;
+        espera[TAM / 2..][..TAM].copy_from_slice(&encima);
+        assert!(gpu == espera);
+    }
+
+    #[test]
+    fn las_escrituras_encimadas_quedan_en_orden() {
+        let n = 2 * TAM;
+        let (cola, b) = (cola(3), BufferDk::de_prueba(n as u64));
+        let (mut gpu, mut espera) = (vec![0; n], vec![0; n]);
+        for i in 0..200 {
+            let desde = (i * 77_777) % (n - 300_000) / 4 * 4;
+            let d = datos((i * 1_237) % 300_000 / 4 * 4 + 4, i);
+            memoria::escribir_buffer(&cola, &mut || { enviar(&cola, &mut gpu); true }, &b, desde as u64, &d);
+            espera[desde..][..d.len()].copy_from_slice(&d);
+        }
+        enviar(&cola, &mut gpu);
+        assert!(gpu == espera);
+    }
+
+    #[test]
+    fn un_envio_que_falla_devuelve_todo_adelante() {
+        let n = 2 * TAM;
+        let (cola, b) = (cola(4), BufferDk::de_prueba(n as u64));
+        let (a, c) = (datos(n, 1), datos(400, 2));
+        let mut nada = || panic!("había lugar");
+        memoria::escribir_buffer(&cola, &mut nada, &b, 0, &a);
+        let Tomado { escrituras, trozos } = cola.lock().unwrap().tomar();
+        memoria::escribir_buffer(&cola, &mut nada, &b, 0, &c);
+        cola.lock().unwrap().devolver(Tomado { escrituras, trozos });
+        let mut gpu = vec![0; n];
+        enviar(&cola, &mut gpu);
+        assert!(gpu[..400] == c[..] && gpu[400..] == a[400..]);
+    }
+
+    #[test]
+    fn varios_hilos_escriben_mientras_otro_envia() {
+        const PARTE: usize = 700_000;
+        let (cola, b) = (cola(3), BufferDk::de_prueba(4 * PARTE as u64));
+        let gpu = Mutex::new(vec![0; 4 * PARTE]);
+        // Tomar y aplicar van juntos, como con el candado de envíos.
+        let envio = || enviar(&cola, &mut gpu.lock().unwrap());
+        std::thread::scope(|s| {
+            for h in 0..4 {
+                let (cola, b, envio) = (&cola, &b, &envio);
+                s.spawn(move || {
+                    for v in 0..20 {
+                        memoria::escribir_buffer(cola, &mut || { envio(); true }, b, (h * PARTE) as u64, &datos(PARTE, h * 40 + v));
+                    }
+                });
+            }
+        });
+        envio();
+        let gpu = gpu.into_inner().unwrap();
+        for h in 0..4 {
+            assert!(gpu[h * PARTE..][..PARTE] == datos(PARTE, h * 40 + 19)[..], "hilo {h}");
+        }
+    }
+
+    #[test]
+    fn los_envios_chicos_no_gastan_un_trozo_cada_uno() {
+        let mut r = Reparto::nuevo();
+        r.sumar(trozo(1));
+        r.sumar(trozo(2));
+        for _ in 0..100 {
+            assert_eq!(r.lugar(64, 1, 256).unwrap().n, 64);
+            assert!(r.tomar_llenos().is_empty());
+        }
+        assert!(r.hay_libre() && r.pico == 1);
+    }
+
+    #[test]
+    fn una_textura_se_corta_por_filas_enteras() {
+        // Con bloques y alto no múltiplo de 4, sin relleno en RAM y con él, y en capas.
+        for (formato, ancho, alto, capas, compacto) in [
+            (wgpu::TextureFormat::Bc3RgbaUnorm, 2046, 2046, 1, true),
+            (wgpu::TextureFormat::Bc1RgbaUnorm, 1000, 1500, 1, true),
+            (wgpu::TextureFormat::Rgba8Unorm, 700, 600, 3, false),
+        ] {
+            let tam = wgpu::Extent3d { width: ancho, height: alto, depth_or_array_layers: capas };
+            let textura = Arc::new(TextureDk {
+                tam,
+                mips: 1,
+                muestras: 1,
+                dimension: wgpu::TextureDimension::D2,
+                formato,
+                uso: wgpu::TextureUsages::COPY_DST,
+                de_la_pantalla: None,
+                nativa: 0,
+                propia: false,
+            });
+            let origen = wgpu::Origin3d { x: 0, y: 8, z: 1 };
+            let destino = CopiaDeTextura { textura, mip: 0, origen, aspecto: wgpu::TextureAspect::All };
+            let (bw, bh) = formato.block_dimensions();
+            let util = (ancho.div_ceil(bw) * formato.block_copy_size(None).unwrap()) as usize;
+            let (filas, fila) = (alto.div_ceil(bh) as usize, util.next_multiple_of(256));
+            let fuente = datos(util * filas * capas as usize, 5);
+            let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(util as u32), rows_per_image: None };
+            let e = memoria::preparar_textura(destino, (&fuente[..]).into(), layout, tam, compacto).unwrap();
+
+            let cola = cola(2);
+            let mut listas = vec![false; filas * capas as usize];
+            let mut pedazos = 0;
+            let mut enviar = || {
+                let t = cola.lock().unwrap().tomar();
+                for e in &t.escrituras {
+                    let Escritura::TexturaEnTrozo { destino, fila: paso, filas: n, tam, gpu } = e else { unreachable!() };
+                    let (capa, y) = (destino.origen.z - 1, destino.origen.y - 8);
+                    assert_eq!((*paso as usize, tam.width, y % bh, gpu % 256), (fila, ancho, 0, 0));
+                    assert_eq!((tam.height.div_ceil(bh), tam.depth_or_array_layers), (*n, 1));
+                    assert!(y + tam.height <= alto && (y + tam.height == alto || tam.height % bh == 0));
+                    let v = unsafe { std::slice::from_raw_parts(*gpu as *const u8, fila * *n as usize) };
+                    for (i, f) in v.chunks(fila).enumerate() {
+                        let k = capa as usize * filas + (y / bh) as usize + i;
+                        assert!(!std::mem::replace(&mut listas[k], true));
+                        assert!(f[..util] == fuente[k * util..][..util]);
+                    }
+                    pedazos += 1;
+                }
+                t.trozos.into_iter().for_each(|t| cola.lock().unwrap().soltar(t));
+            };
+            memoria::escribir_textura(&cola, &mut || { enviar(); true }, e);
+            enviar();
+            assert!(listas.iter().all(|&l| l) && pedazos >= fila * filas * capas as usize / TAM);
+        }
+    }
+}

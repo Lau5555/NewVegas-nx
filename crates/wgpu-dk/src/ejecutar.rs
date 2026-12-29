@@ -58,21 +58,38 @@ static ENVIO: Mutex<Cuenta> = Mutex::new(Cuenta::CERO);
 /// volver a entrar a wgpu (y escribir, y forzar otro envío).
 pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
     nativo::recoger();
+    mandar(listas)
+}
+
+fn mandar(listas: Vec<Vec<Comando>>) -> u64 {
     let mut cuenta = ENVIO.lock().unwrap();
-    let escrituras = memoria::tomar();
+    let mut tomado = memoria::tomar();
     // Después de `memoria::tomar`, no antes (`hdr_limpio::tomar`).
     let limpiezas = crate::hdr_limpio::tomar();
-    if let Some((cmd, extra)) = grabar(&limpiezas, &escrituras, &listas, &mut cuenta) {
+    if let Some((cmd, mut extra, grabadas)) = grabar(&limpiezas, &tomado.escrituras, &listas, &mut cuenta) {
+        if grabadas == tomado.escrituras.len() {
+            extra.extend(tomado.trozos.drain(..).map(nativo::Basura::Trozo));
+        }
         nativo::enviar(&[cmd], extra);
         #[cfg(target_os = "horizon")]
         crate::tiempos::enviado();
         #[cfg(target_os = "horizon")]
         crate::tiempos::dibujos_enviados();
+        // Lo que no se pudo grabar va primero en el próximo envío, con todos sus trozos.
+        if grabadas < tomado.escrituras.len() {
+            let mut escrituras = tomado.escrituras.split_off(grabadas);
+            // Los ceros se graban todos al principio: repetirlos borraría lo que escriba este envío.
+            escrituras.retain(|e| !matches!(e, memoria::Escritura::Cero { .. }));
+            memoria::devolver(memoria::Tomado { escrituras, trozos: std::mem::take(&mut tomado.trozos) });
+        }
+    } else if nativo::ctx().is_some() {
+        // Sin lista de comandos no salió nada.
+        memoria::devolver(memoria::Tomado { escrituras: std::mem::take(&mut tomado.escrituras), trozos: std::mem::take(&mut tomado.trozos) });
     }
     // Los `Arc` de los recursos se sueltan después de enviar: lo que sólo tenían estas listas queda
     // anotado para cuando la GPU termine este envío.
     drop(limpiezas);
-    drop(escrituras);
+    drop(tomado);
     drop(listas);
     cuenta.envios += 1;
     let n = cuenta.envios;
@@ -88,6 +105,11 @@ pub(crate) fn enviar(listas: Vec<Vec<Comando>>) -> u64 {
                     "[barreras] envio={n} inicio={inicio} copia={copia} otras={otras} cierre={cierre} cierre_copia={cierre_copia} ligeras={ligeras}"
                 ));
             }
+        }
+        #[cfg(target_os = "horizon")]
+        {
+            let (total, pico, esperas, sin_lugar) = memoria::resumen_trozos();
+            crate::marca(&format!("[trozos] {total} de 1 MiB, pico {pico}, {esperas} esperas a la GPU, {sin_lugar} escrituras sin lugar"));
         }
         let (hechos, fallidos) = crate::pipelines::resumen();
         let (leidos, compilados, seg) = crate::shader_cache::resumen();
@@ -151,13 +173,19 @@ pub(crate) fn vaciar() {
     enviar(Vec::new());
 }
 
+/// Como [`vaciar`], sin llamar a los avisos de lo que ya terminó.
+#[cfg(target_os = "horizon")]
+pub(crate) fn vaciar_sin_avisos() {
+    mandar(Vec::new());
+}
+
 /// Graba las escrituras y las listas en una lista de deko3d nueva. `None` en la PC.
 fn grabar(
     limpiezas: &[Comando],
     escrituras: &[memoria::Escritura],
     listas: &[Vec<Comando>],
     cuenta: &mut Cuenta,
-) -> Option<(Nat, Vec<nativo::Basura>)> {
+) -> Option<(Nat, Vec<nativo::Basura>, usize)> {
     let ctx = nativo::ctx()?;
     #[cfg(target_os = "horizon")]
     {
@@ -184,7 +212,8 @@ fn grabar(
             cuenta.barreras += 1;
         }
         let mut extra = Vec::new();
-        extra.extend(memoria::grabar(cmd, escrituras, cuenta));
+        let (intermedio, grabadas) = memoria::grabar(cmd, escrituras, cuenta);
+        extra.extend(intermedio);
         crate::rastro_hdr::escrituras(escrituras);
         let todas = crate::riesgos::todas();
         let ligeras = crate::riesgos::ligeras() && !todas;
@@ -232,7 +261,7 @@ fn grabar(
             m.guardar();
         }
         riesgos.fin();
-        Some((cmd, extra))
+        Some((cmd, extra, grabadas))
     }
     #[cfg(not(target_os = "horizon"))]
     {

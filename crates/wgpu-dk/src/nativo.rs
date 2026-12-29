@@ -26,6 +26,8 @@ pub(crate) enum Basura {
     Vista(Nat),
     Buffer(Nat),
     Subida(Nat),
+    /// No se libera: vuelve a la cola de escrituras.
+    Trozo(crate::trozos::Trozo),
     Comandos(Nat),
     Muestreador(i32),
     Pipeline(Nat),
@@ -93,6 +95,7 @@ fn liberar(ctx: Nat, b: Basura) {
                 let destruido = ffi::dkp_upload_free(ptr(x), &mut bytes);
                 crate::subidas::liberar(bytes, destruido);
             }
+            Basura::Trozo(t) => crate::memoria::soltar_trozo(t),
             Basura::Comandos(c) => ffi::dkp_cmd_free(ptr(c)),
             Basura::Muestreador(s) => ffi::dkp_sampler_free(ptr(ctx), s),
             Basura::Pipeline(p) => ffi::dkp_pipeline_free(ptr(p)),
@@ -131,21 +134,48 @@ pub(crate) fn recoger() {
         let Some(Some(n)) = NATIVO.get() else {
             return;
         };
-        let hecho = terminado(n);
-        // Bloque 166: de a un hilo (el de envío y `poll` recogen los dos), así lo tirado se libera
-        // en el orden en que se tiró: una vista antes que su textura. Sólo la basura: los avisos
-        // pueden volver a entrar a wgpu y quedan afuera.
-        {
-            static LIBERANDO: Mutex<()> = Mutex::new(());
-            let _uno = LIBERANDO.lock().unwrap_or_else(|e| e.into_inner());
-            for x in vencidos(&n.basura, hecho) {
-                liberar(n.ctx, x);
-            }
-        }
+        let hecho = recoger_basura();
         for aviso in vencidos(&n.avisos, hecho) {
             aviso();
         }
     }
+}
+
+/// La parte de [`recoger`] que no llama a los avisos. Devuelve hasta qué envío terminó la GPU.
+#[cfg(target_os = "horizon")]
+pub(crate) fn recoger_basura() -> u64 {
+    let Some(Some(n)) = NATIVO.get() else {
+        return 0;
+    };
+    let hecho = terminado(n);
+    // Bloque 166: de a un hilo (el de envío y `poll` recogen los dos), así lo tirado se libera
+    // en el orden en que se tiró: una vista antes que su textura. Sólo la basura: los avisos
+    // pueden volver a entrar a wgpu y quedan afuera.
+    {
+        static LIBERANDO: Mutex<()> = Mutex::new(());
+        let _uno = LIBERANDO.lock().unwrap_or_else(|e| e.into_inner());
+        for x in vencidos(&n.basura, hecho) {
+            liberar(n.ctx, x);
+        }
+    }
+    hecho
+}
+
+/// Espera el envío más viejo que tiene un trozo y lo recoge. `false` si no hay ninguno en vuelo o
+/// la GPU no contesta en un segundo.
+#[cfg(target_os = "horizon")]
+pub(crate) fn esperar_trozo() -> bool {
+    let Some(Some(n)) = NATIVO.get() else {
+        return false;
+    };
+    let valor = n.basura.lock().unwrap().iter().filter(|(_, b)| matches!(b, Basura::Trozo(_))).map(|(v, _)| *v).min();
+    let Some(valor) = valor else { return false };
+    if unsafe { crate::ffi::dkp_fence_wait(ptr(n.fence), valor, 1_000_000_000) } != 1 {
+        crate::marca("[trozos] la GPU no soltó un trozo a tiempo");
+        return false;
+    }
+    recoger_basura();
+    true
 }
 
 /// Llama a `aviso` cuando la GPU termine todo lo enviado hasta ahora (en el momento si no hay

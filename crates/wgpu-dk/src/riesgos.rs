@@ -160,8 +160,8 @@ fn de_la_cola(esc: &[Escritura], mut a: Accesos) -> Accesos {
     a.copia = !esc.is_empty();
     for e in esc {
         match e {
-            Escritura::Cero { buffer } | Escritura::Buffer { buffer, .. } => a.escribe.push((de_buffer(buffer), false)),
-            Escritura::Textura { destino, .. } => a.escribe.push((de_textura(&destino.textura), false)),
+            Escritura::Cero { buffer } | Escritura::Buffer { buffer, .. } | Escritura::BufferEnTrozo { buffer, .. } => a.escribe.push((de_buffer(buffer), false)),
+            Escritura::Textura { destino, .. } | Escritura::TexturaEnTrozo { destino, .. } => a.escribe.push((de_textura(&destino.textura), false)),
         }
     }
     a

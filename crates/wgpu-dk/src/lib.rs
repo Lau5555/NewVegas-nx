@@ -24,6 +24,8 @@ mod dibujo;
 mod desglose;
 mod dk;
 mod ejecutar;
+#[cfg(target_os = "horizon")]
+pub use ejecutar::corte_dibujos;
 mod ffi;
 mod grabacion;
 mod hdr_limpio;

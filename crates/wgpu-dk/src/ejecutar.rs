@@ -23,6 +23,7 @@ pub(crate) struct Cuenta {
     pub bytes: u64,
     pub salteados: u64,
     pub dibujos: u64,
+    pub previos: u64,
     pub dibujos_salteados: u64,
     pub despachos: u64,
     pub pipelines_sin_objeto: u64,
@@ -41,6 +42,7 @@ impl Cuenta {
         bytes: 0,
         salteados: 0,
         dibujos: 0,
+        previos: 0,
         dibujos_salteados: 0,
         despachos: 0,
         pipelines_sin_objeto: 0,
@@ -51,6 +53,14 @@ impl Cuenta {
 
 /// Un envío por vez (el `submit` y el envío forzado por el tope de escrituras), con su cuenta.
 static ENVIO: Mutex<Cuenta> = Mutex::new(Cuenta::CERO);
+
+/// Acumulados del proceso en el punto de la cola que hace la consulta.
+/// Los dibujos de profundidad previa se graban aparte de los del pase normal.
+#[cfg(target_os = "horizon")]
+pub fn corte_dibujos() -> Option<(u64, u64, u64, u64)> {
+    let c = ENVIO.try_lock().ok()?;
+    Some((c.envios, c.dibujos, c.previos, c.dibujos_salteados))
+}
 
 /// Envía lo pendiente de la cola y `listas`. Devuelve el número de envío.
 ///
@@ -447,7 +457,7 @@ fn pasada(cmd: Nat, p: &Pasada, previas: &[Comando], cuenta: &mut Cuenta) {
         let v = p.colores.iter().flatten().next().map(|c| &c.vista).or(p.profundidad.as_ref().map(|d| &d.vista));
         let (w, h) = v.map_or((0, 0), |v| medida(v));
         if !previas.is_empty() {
-            crate::dibujo::previa(cmd, previas, ancho, alto);
+            cuenta.previos += crate::dibujo::previa(cmd, previas, ancho, alto);
         }
         crate::tiempos::pasada_empieza(cmd, w, h);
     }

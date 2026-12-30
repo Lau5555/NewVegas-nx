@@ -309,7 +309,7 @@ pub(crate) fn pasada(cmd: Nat, ordenes: &[OrdenDePasada], cuenta: &mut Cuenta) {
 /// b222: la profundidad de los dibujos opacos de `pasadas` (comandos seguidos sobre los mismos
 /// adjuntos, [`crate::previa::grupo`]), antes de dibujar la primera, que ya está abierta. Después la
 /// GPU descarta lo tapado antes de sombrearlo. Los estados se atan recién en un dibujo que va.
-pub(crate) fn previa(cmd: Nat, pasadas: &[crate::grabacion::Comando], ancho: u32, alto: u32) {
+pub(crate) fn previa(cmd: Nat, pasadas: &[crate::grabacion::Comando], ancho: u32, alto: u32) -> u64 {
     use crate::previa::Clase;
     let mut e = Estado::nuevo(cmd);
     e.solo_vertices = true;
@@ -371,7 +371,7 @@ pub(crate) fn previa(cmd: Nat, pasadas: &[crate::grabacion::Comando], ancho: u32
                     }
                     if !empezada {
                         if !crate::previa::vacio_listo() {
-                            return;
+                            return 0;
                         }
                         empezada = true;
                         unsafe { ffi::dkp_depth_only(e.cmd, true, ancho, alto) };
@@ -422,6 +422,7 @@ pub(crate) fn previa(cmd: Nat, pasadas: &[crate::grabacion::Comando], ancho: u32
         unsafe { ffi::dkp_depth_only(e.cmd, false, ancho, alto) };
     }
     crate::previa::anotar(pasadas.len() as u64, dibujos);
+    dibujos
 }
 
 /// Un cómputo: sus despachos, con una barrera después de cada uno (lo que escribe uno lo puede

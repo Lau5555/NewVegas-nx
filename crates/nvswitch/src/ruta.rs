@@ -182,12 +182,19 @@ impl Ruta {
             ms.push(c.ms);
             dibujos += u64::from(c.dibujos);
         }
+        let intervalo = if std::env::var("NVSW_ORIGEN_DIBUJO").is_ok_and(|v| v.trim() == "1") {
+            // La misma muestra de latido que alimenta ruta.csv, sin otra lectura.
+            let fin = self.ultimo.map_or(0, |(_, n)| n);
+            format!(" d3d_desde={} d3d_hasta={fin}", fin.saturating_sub(dibujos))
+        } else {
+            String::new()
+        };
         let n = ms.len().max(1);
         let total: f32 = ms.iter().sum();
         ms.sort_by(f32::total_cmp);
         format!(
             "[ruta207] tramo={} cuadros={} segundos={:.1} fps={:.2} p50={:.1} p95={:.1} p99={:.1} max={:.1} \
-             sobre100={} dibujos={:.1} fin={:.0},{:.0},{:.0},{:.3}",
+             sobre100={} dibujos={:.1} fin={:.0},{:.0},{:.0},{:.3}{intervalo}",
             self.tramos[tramo], ms.len(), total / 1000.0,
             if total > 0.0 { ms.len() as f32 * 1000.0 / total } else { 0.0 },
             percentil(&ms, 0.5), percentil(&ms, 0.95), percentil(&ms, 0.99), percentil(&ms, 1.0),

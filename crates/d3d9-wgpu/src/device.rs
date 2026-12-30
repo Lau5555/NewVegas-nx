@@ -13,6 +13,8 @@
 mod cabeceras;
 mod constantes;
 mod cuenta_directo;
+#[cfg(any(target_os = "horizon", test))]
+mod origen_dibujo;
 mod cuenta_escena;
 mod fondo;
 mod native;
@@ -1748,6 +1750,8 @@ pub struct Device {
     oom: Arc<AtomicU64>,
     oom_said: u64,
     pub(crate) draws: u64,
+    #[cfg(target_os = "horizon")]
+    origen: Option<Box<origen_dibujo::Cuenta>>,
     directo: Option<Box<cuenta_directo::Cuenta>>,
     tipos: Option<Box<tipos_dibujo::Cuenta>>,
     pub(crate) skipped: u64,
@@ -2638,6 +2642,9 @@ impl Device {
             errors,
             oom,
             oom_said: 0,
+            #[cfg(target_os = "horizon")]
+            origen: std::env::var("NVSW_ORIGEN_DIBUJO").is_ok_and(|v| v.trim() == "1")
+                .then(|| Box::new(origen_dibujo::Cuenta::nueva())),
             directo: cuenta_directo::Cuenta::desde_entorno(),
             tipos: tipos_dibujo::Cuenta::desde_entorno(),
             draws: 0,
@@ -6330,6 +6337,10 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         if self.listed_new {
             self.prepare_listed();
         }
+        #[cfg(target_os = "horizon")]
+        if let Some(c) = &mut self.origen {
+            c.pedido(self.on_native, self.capture_next.is_some());
+        }
         let packet = self.draw_packet(kind, indexed, base_vertex, start, count, up.map(|u| u.1));
         match packet {
             Some(p) => {
@@ -7290,6 +7301,15 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         }
         if let Some(c) = &mut self.directo {
             c.dibujo(plantilla, indexed, holdable, use_sun, held.is_none().then_some(cambios));
+        }
+        #[cfg(target_os = "horizon")]
+        if let Some(c) = &mut self.origen {
+            c.dibujo(
+                plantilla, self.on_native, ps.stable,
+                !plantilla && decl.elements.iter().any(|e| e.usage == 2),
+                key_states[key_state(rs::ALPHABLENDENABLE)] != 0,
+                key_states[key_state(rs::DESTBLEND)] == 2,
+            );
         }
         self.draws += 1;
         // Every [`SPLIT_DRAWS`] draws the open encoder goes to a finishing thread: wgpu does its
@@ -12979,6 +12999,23 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             frame_texture = Some(t);
         }
         self.flush();
+        // El corte de deko3d debe ir detrás del último envío de este cuadro.
+        #[cfg(target_os = "horizon")]
+        if let Some(c) = &mut self.origen {
+            if self.presents % 120 == 0 {
+                let mut linea = c.cerrar(self.presents, self.draws, hitch::thread_cpu());
+                self.on_queue(move |_| {
+                    use std::fmt::Write as _;
+                    match wgpu_deko3d::corte_dibujos() {
+                        Some((envios, dibujos, previos, omitidos)) => {
+                            let _ = write!(linea, " envios_acum={envios} dk_acum={dibujos} previa_acum={previos} omitidos_acum={omitidos}");
+                        }
+                        None => linea.push_str(" dk_sin_dato"),
+                    }
+                    crate::say(&linea);
+                });
+            }
+        }
         if let Some(c) = &mut self.cabeceras {
             if self.presents % 60 == 0 {
                 c.informar(self.presents);

@@ -910,6 +910,11 @@ pub fn start_menu_populate_options_list_box(e: &mut Engine, this: Ptr<StartMenu>
             let option = Ptr::<StartMenuUserOption>::new(array_item(e, USER_OPTIONS_ARRAY, index));
             change_fn = e.get(option, StartMenuUserOption::pfChangeFn);
         }
+        // En la Switch «360 Controller» no se muestra: apagarla deja al juego sin ninguna entrada.
+        if cfg!(target_os = "horizon") && change_fn == CONTROLLER_OPTION_CHANGE_FN_A {
+            index += 1;
+            continue;
+        }
         if change_fn == CONTROLLER_OPTION_CHANGE_FN_A || change_fn == CONTROLLER_OPTION_CHANGE_FN_B
         {
             // The import's result 0 lets the option be added; any other

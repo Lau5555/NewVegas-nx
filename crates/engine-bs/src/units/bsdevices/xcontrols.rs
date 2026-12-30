@@ -72,6 +72,10 @@ fn read_device(e: &mut Engine, slot: u32, state: u32, size: u32) {
 /// clears the 8 bytes at `+0x1b58` before and ends with `00a232c0`.
 pub fn controls_poll(e: &mut Engine, this: Ptr) {
     let base = this.addr();
+    // En la Switch el mando es la única entrada: la opción «360 Controller» del juego no lo apaga.
+    if cfg!(target_os = "horizon") {
+        e.mem.set_u8(base, 0);
+    }
     for i in 0..4 {
         let word = e.mem.u32(PAD_STATE + 4 * i);
         e.mem.set_u32(PAD_LAST + 4 * i, word);

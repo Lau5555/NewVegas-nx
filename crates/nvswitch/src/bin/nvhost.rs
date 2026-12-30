@@ -306,7 +306,7 @@ fn soltar_reserva() {
 /// El bloque de `scripts/patch.py` con el que se compiló: `log.txt` dice cuál corre, para no
 /// mirar la corrida de un build viejo creyendo que es la última.
 #[cfg(target_os = "horizon")]
-const PARCHE: u32 = 278;
+const PARCHE: u32 = 279;
 
 /// Bloque 73: la memoria de transferencia de nvdrv (`__nx_nv_transfermem_size`, weak en libnx con
 /// 8 MiB). nvservices guarda ahí lo de cada handle de nvmap, y deko3d hace un `DkMemBlock` por
@@ -1455,7 +1455,7 @@ fn poner_preferencias_de_la_switch() {
                 }
                 None => texto,
             };
-            let texto = con_ini_de_prueba(texto, "FalloutPrefs.ini");
+            let texto = con_mando_prendido(con_ini_de_prueba(texto, "FalloutPrefs.ini"));
             let tam = |k: &str| texto.lines().filter_map(|l| l.split_once('=')).find(|(a, _)| a.trim() == k)
                 .map_or("-".to_string(), |(_, v)| v.trim().to_string());
             match std::fs::write(PA, texto.as_bytes()) {
@@ -1498,8 +1498,22 @@ const OPCIONES_DEL_JUEGO: [&str; 4] = ["Audio", "Controls", "Interface", "GamePl
 #[cfg_attr(not(target_os = "horizon"), allow(dead_code))]
 const OPCIONES_SUELTAS: [(&str, &str); 1] = [("Display", "fGamma")];
 /// b258: las de `[Audio]` que no son del menú: sin esto, una prueba con `NVSW_INI` las dejaba en `FalloutPrefs-switch.ini`.
+/// b279: `bDisable360Controller` apaga la única entrada de la consola: no se conserva.
 #[cfg_attr(not(target_os = "horizon"), allow(dead_code))]
-const NO_SON_DEL_MENU: [&str; 2] = ["iAudioCacheSize", "iMaxSizeForCachedSound"];
+const NO_SON_DEL_MENU: [&str; 3] = ["iAudioCacheSize", "iMaxSizeForCachedSound", MANDO_APAGADO.1];
+/// La opción «360 Controller» del menú del juego: en 1, el juego da el mando por desconectado.
+#[cfg_attr(not(target_os = "horizon"), allow(dead_code))]
+const MANDO_APAGADO: (&str, &str) = ("Interface", "bDisable360Controller");
+
+/// `texto` con el mando prendido, si traía la opción que lo apaga.
+#[cfg_attr(not(target_os = "horizon"), allow(dead_code))]
+fn con_mando_prendido(texto: String) -> String {
+    let (seccion, clave) = MANDO_APAGADO;
+    match valor_ini(&texto, seccion, clave).as_deref() {
+        None | Some("0") => texto,
+        Some(_) => poner_ini(&texto, seccion, clave, "0"),
+    }
+}
 
 /// `propio` con las claves del menú del juego que `juego` tiene con otro valor (o que `propio` no
 /// tiene), y cuántas cambiaron. Conserva el fin de línea de `propio`.
@@ -2703,6 +2717,18 @@ mod pruebas_opciones_del_juego {
 
     /// Lo que ya coincide no cuenta como cambio.
     /// Bloque 224: cambia la clave que está, agrega la que falta y deja el resto igual.
+    #[test]
+    fn el_mando_no_queda_apagado() {
+        use super::{con_mando_prendido, mezclar_opciones_del_juego, valor_ini};
+        let apagado = "[Interface]\nbDisable360Controller=1\nbShowSubs=1\n";
+        let (n, cambios) = mezclar_opciones_del_juego("", apagado);
+        assert_eq!((cambios, valor_ini(&n, "Interface", "bDisable360Controller")), (1, None));
+        let n = con_mando_prendido(apagado.to_string());
+        assert_eq!(valor_ini(&n, "Interface", "bDisable360Controller").as_deref(), Some("0"));
+        assert_eq!(valor_ini(&n, "Interface", "bShowSubs").as_deref(), Some("1"));
+        assert_eq!(con_mando_prendido("[Audio]\nfA=1\n".to_string()), "[Audio]\nfA=1\n");
+    }
+
     #[test]
     fn la_cache_de_sonido_respeta_lo_que_puso_el_usuario() {
         let ini = "[Audio]\r\niAudioCacheSize=2048\r\niMaxSizeForCachedSound=512\r\n";

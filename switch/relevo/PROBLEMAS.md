@@ -334,6 +334,10 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 - **PGO con O3 y ThinLTO juntos (0.283, 30/12), sin límite de 30, ABBA contra la b275:** exterior girando +3,5 % en las dos pasadas (99 % de 45,0 a
   37,6 ms, pero peor cuadro de 60 a 73 ms); quieto adentro y afuera, dentro del ruido. En pelea, a igual cantidad de dibujos, igual (1.500 a 1.750 dibujos:
   69,8 ms la normal y 69,3 la de PGO; con 1.750 a 2.000, 75,7 contra 79,6). Memoria libre mínima 868 MiB contra 943, y el NRO pasa de 125 a 175 MB. No se adopta.
+- **Seguir las luces que cambian de lugar en la lista (`NVSW_LUCES_CAMBIO`, b277, 30/12), sin límite de 30, ABBA en Refugio 3:** quieto igual (23,1 y 23,2 ms
+  encendido; 23,0 y 22,9 apagado). En pelea, a igual cantidad de dibujos, sin ganancia clara: de 1.500 a 1.750, 66,0 y 76,8 ms encendido contra 70,0 y 68,7 apagado;
+  las dos pasadas encendidas difieren entre sí más que contra las apagadas. `NVSW_ESCENA_COMPROBAR` muestra además errores de posición de luz que apagado casi
+  no están (0x13e c27: 21,6 y 14,6 contra 0,3 por 10.000; también 0x172, 0x16c, 0x166 y 0x132). Causa sin buscar. No se adopta.
 
 `HAVOK:fMaxTime=0.0333` (−11 a −23 %) · `bTaskletActorSceneGraphUpdates` y `NV_PAR_BONES` (sin ganancia clara) · `NVSW_SHADERS_JUNTOS=0` (igual) · `NVSW_PRIORIDADES` para el hilo de dibujo (pelea y celdas, igual) · partículas en otro hilo (`bUseThreadedParticleSystem`, 22,40 contra 22,40 FPS) · `NVSW_BARRERA_LIGERA=1` (celdas, +0,3 %, ruido) · mover trabajo del hilo 32 al 31
 antes del paso (ya está repartido) · bajar gráficos o animar menos seguido a los personajes lejanos (decisión del usuario).

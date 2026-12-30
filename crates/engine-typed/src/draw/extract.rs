@@ -352,6 +352,10 @@ impl CachedDraw {
     }
 }
 
+/// Switch (b278): the count in [`ExtractState::unstable`] of a draw whose capture no template can follow; `u64::MAX`
+/// is that of one captured too often.
+const REFUSED: u64 = u64::MAX - 1;
+
 /// Switch (b245): a skinned draw's capture under way: a template for each partition, numbered on from `first`.
 #[derive(Default)]
 struct SkinCapture {
@@ -823,6 +827,40 @@ struct ExtractState {
     alphas_followed: u64,
     /// Switch (b245): skinned draws drawn from their partitions' templates.
     skins_followed: u64,
+    /// Switch (b278): the skinned draws by route ([`SKIN_ROUTES`]), and why their templates were captured (as
+    /// `miss_reasons`).
+    skin_routes: [SkinStat; SKIN_ROUTES.len()],
+    skin_misses: [u64; 6],
+}
+
+/// Switch (b278): how a skinned draw went, for the statistics: from its templates, captured, captured in vain, or the
+/// plain way.
+const SKIN_ROUTES: [&str; 4] = ["plantilla", "captura", "captura rechazada", "de siempre"];
+const SKIN_HIT: usize = 0;
+const SKIN_CAPTURED: usize = 1;
+const SKIN_REFUSED: usize = 2;
+const SKIN_PLAIN: usize = 3;
+
+/// The draws of a route, their partitions (0 where they aren't known) and their time.
+#[derive(Clone, Copy, Default)]
+struct SkinStat {
+    draws: u64,
+    parts: u64,
+    ns: u64,
+}
+
+/// Counts a draw begun at `start` in its route; nothing for one without a skin.
+fn record_skin(skinned: Option<&Result<SkinDraw, &'static str>>, route: usize, start: Instant) {
+    let Some(skinned) = skinned else {
+        return;
+    };
+    let ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    STATE.with(|s| {
+        let stat = &mut s.borrow_mut().skin_routes[route];
+        stat.draws += 1;
+        stat.parts += skinned.as_ref().map_or(0, |draw| draw.parts.len() as u64);
+        stat.ns += ns;
+    });
 }
 
 impl Default for ExtractState {
@@ -870,6 +908,8 @@ impl Default for ExtractState {
             moves_followed: 0,
             alphas_followed: 0,
             skins_followed: 0,
+            skin_routes: [SkinStat::default(); SKIN_ROUTES.len()],
+            skin_misses: [0; 6],
         }
     }
 }
@@ -1099,6 +1139,18 @@ pub(crate) fn note_predefined(id: u32, register: u32) {
     });
 }
 
+/// Switch (b278), `NVSW_PIEL_CAMARA=1`: `setups::setup_pass_constants` sent a skin the camera's matrix from vertex
+/// constant `register` on by itself, not through the constant map: a capture takes it as the map's
+/// ([`note_predefined`]). Off, the capture never sees it and no template follows the skin.
+pub(crate) fn note_direct_camera(register: u32) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if is_capturing()
+        && *ON.get_or_init(|| std::env::var("NVSW_PIEL_CAMARA").is_ok_and(|v| v.trim() == "1"))
+    {
+        note_predefined(31, register);
+    }
+}
+
 /// Switch (b245): a partition is about to be drawn in a capture: its template is armed. False for a capture that
 /// is not of a skin.
 pub(crate) fn capture_partition(e: &mut Engine) -> bool {
@@ -1319,8 +1371,13 @@ pub fn end_world(e: &mut Engine) {
             );
             let mut refusals: Vec<_> = st.skin_refusals.drain().collect();
             refusals.sort_by_key(|a| std::cmp::Reverse(a.1));
-            refusals.truncate(12);
-            let skins = (std::mem::take(&mut st.skin_captures), refusals);
+            refusals.truncate(40);
+            let skins = (
+                std::mem::take(&mut st.skin_captures),
+                refusals,
+                std::mem::take(&mut st.skin_routes),
+                std::mem::take(&mut st.skin_misses),
+            );
             st.property_changes = [0; PROPERTY_FIELDS.len()];
             st.stats_by_vtable.clear();
             st.bail_by_pair.clear();
@@ -1370,6 +1427,20 @@ pub fn end_world(e: &mut Engine) {
         );
         // (The whole window's, not a frame's: a refused one isn't tried again for 300 frames.)
         let _ = write!(t, "\n  capturas con piel en la ventana: {}", skins.0);
+        let _ = write!(
+            t,
+            "; por: nuevo {} hdr {} luz {} propiedad {} malla {}",
+            skins.3[0], skins.3[2], skins.3[3], skins.3[4], skins.3[5]
+        );
+        for (route, stat) in SKIN_ROUTES.iter().zip(skins.2) {
+            let _ = write!(
+                t,
+                "\n  piel, {route}: {:.1} por cuadro, {:.1} partes, {:.3} ms",
+                per(stat.draws),
+                per(stat.parts),
+                stat.ns as f64 / 300.0e6
+            );
+        }
         for ((pt, why, number), cnt) in skins.1 {
             let _ = write!(
                 t,
@@ -1921,8 +1992,10 @@ where
 
         let frame = st.frame_count;
         if let Some(&(count, until)) = st.unstable.get(&key) {
-            if count == u64::MAX && until > frame {
-                return Probe::Ineligible(if skinned.is_some() {
+            if count >= REFUSED && until > frame {
+                return Probe::Ineligible(if skinned.is_some() && count == REFUSED {
+                    "piel: rechazada"
+                } else if skinned.is_some() {
                     "piel: inestable"
                 } else {
                     "luz inestable"
@@ -2102,6 +2175,7 @@ where
         if let Some(reason) = miss_reason {
             if stats_on() {
                 st.miss_reasons[reason] += 1;
+                st.skin_misses[reason] += u64::from(skinned.is_some());
                 let changed = match st.cache.get(&key) {
                     Some(c) if reason == 4 => [
                         c.shader_prop != shader_prop,
@@ -2152,7 +2226,7 @@ where
                 st.unstable.clear();
             }
             let entry = st.unstable.entry(key).or_insert((0, frame));
-            if entry.0 == u64::MAX || frame.saturating_sub(entry.1) > 60 {
+            if entry.0 >= REFUSED || frame.saturating_sub(entry.1) > 60 {
                 *entry = (0, frame);
             }
             entry.0 += 1;
@@ -2200,6 +2274,7 @@ where
             flush(e);
             if let Some(start) = t0 {
                 surveyed(e, (geom_addr, pass_type), run_reference);
+                record_skin(skinned.as_ref(), SKIN_PLAIN, start);
                 STATE.with(|s| {
                     *s.borrow_mut()
                         .bail_by_pair
@@ -2221,6 +2296,7 @@ where
             flush(e);
             if let Some(start) = t0 {
                 run_reference(e);
+                record_skin(skinned.as_ref(), SKIN_PLAIN, start);
                 STATE.with(|s| {
                     *s.borrow_mut()
                         .bail_by_pair
@@ -2280,11 +2356,14 @@ where
                 )
             );
             if hit.check {
-                let mut one = ExtractedScene::with_capacity(1);
-                one.frame = STATE.with(|s| s.borrow().batch.frame);
-                hit.put(e, draw, 0, pass_type, &mut one);
+                // Switch (b278): all the partitions, in the order the plain way draws them.
+                let mut all = ExtractedScene::with_capacity(draw.parts.len());
+                all.frame = STATE.with(|s| s.borrow().batch.frame);
+                for k in 0..draw.parts.len() {
+                    hit.put(e, draw, k, pass_type, &mut all);
+                }
                 flush(e);
-                submit_op(e, &SceneOp::CheckNext(Box::new(one)));
+                submit_op(e, &SceneOp::CheckNext(Box::new(all)));
                 run_reference(e);
                 submit_op(
                     e,
@@ -2306,6 +2385,7 @@ where
                 }
             });
             if let Some(start) = t0 {
+                record_skin(skinned.as_ref(), SKIN_HIT, start);
                 record_stat(
                     vtable,
                     true,
@@ -2542,7 +2622,7 @@ where
                 STATE.with(|s| {
                     let mut st = s.borrow_mut();
                     let until = st.frame_count + 300;
-                    st.unstable.insert(key, (u64::MAX, until));
+                    st.unstable.insert(key, (REFUSED, until));
                 });
             }
             // One draw and nothing let go meanwhile, else the template may not be this draw's.
@@ -2552,6 +2632,7 @@ where
             {
                 submit_op(e, &SceneOp::RetireTemplates(templates.collect()));
                 if let Some(start) = t0 {
+                    record_skin(skinned.as_ref(), SKIN_REFUSED, start);
                     record_stat(
                         vtable,
                         false,
@@ -2662,6 +2743,7 @@ where
                 submit_op(e, &SceneOp::RetireTemplates(old.templates().collect()));
             }
             if let Some(start) = t0 {
+                record_skin(skinned.as_ref(), SKIN_CAPTURED, start);
                 record_stat(
                     vtable,
                     false,
@@ -3362,12 +3444,13 @@ enum PointLights {
     Apart,
 }
 
-/// Switch (b277), `NVSW_LUCES_CAMBIO=0`: a point light that gives its place in the list to another captures its
-/// draws again, as before. The other's rows are made as a moved light's are, so it needs [`follows_light_places`].
+/// Switch (b277), `NVSW_LUCES_CAMBIO=1`: a point light that gives its place in the list to another doesn't capture
+/// its draws again: the other's rows are made as a moved light's are, so it needs [`follows_light_places`]. Off: it
+/// gained nothing in a fight, and left some lights' places wrong.
 fn follows_swaps() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        follows_light_places() && !std::env::var("NVSW_LUCES_CAMBIO").is_ok_and(|v| v.trim() == "0")
+        follows_light_places() && std::env::var("NVSW_LUCES_CAMBIO").is_ok_and(|v| v.trim() == "1")
     })
 }
 

@@ -115,8 +115,9 @@ impl Device {
                 self.execute_native_scene(&scene);
             }
             SceneOp::CheckNext(scene) => {
-                self.comprobacion.proxima = (scene.len() == 1).then_some(scene);
-                self.regs.escritos = Some(Box::new([[false; 256]; 2]));
+                let armada = !scene.is_empty();
+                self.comprobacion.armar(armada.then_some(scene));
+                self.regs.escritos = armada.then(|| Box::new([[false; 256]; 2]));
             }
         }
         if let Some(c) = cuenta {
@@ -188,14 +189,38 @@ impl Device {
         self.native_templates.insert(template_id, tpl);
     }
 
-    /// Compares `p`, about to be drawn the plain way, with its template's draw
-    /// ([`SceneOp::CheckNext`]): the constants its shaders name, its textures, buffers and states.
+    /// Compares `p`, about to be drawn the plain way, with its template's draw, the next of
+    /// [`SceneOp::CheckNext`]'s.
     pub(super) fn comprobar_plantilla(&mut self, p: &DrawPacket) {
         let Some(scene) = self.comprobacion.proxima.take() else {
             return;
         };
-        let escritos = self.regs.escritos.take();
-        let Some(tpl) = self.native_templates.get(&scene.template_ids[0]).cloned() else {
+        let k = self.comprobacion.siguiente;
+        self.comprobacion.siguiente += 1;
+        if k < scene.len() {
+            let mut escritos = self.regs.escritos.take();
+            self.comprobar_parte(p, &scene, k, escritos.as_deref());
+            if let Some(escritos) = &mut escritos {
+                olvidar_filas(&scene, k, &mut escritos[0]);
+            }
+            self.regs.escritos = escritos;
+        } else {
+            self.comprobacion.sobrantes += 1;
+        }
+        self.comprobacion.proxima = Some(scene);
+    }
+
+    /// Compares `p` with draw `k` of `scene`: the constants its shaders name, its textures, buffers and states.
+    /// `escritos`: the registers the plain way has set for it.
+    fn comprobar_parte(
+        &mut self,
+        p: &DrawPacket,
+        scene: &ExtractedScene,
+        k: usize,
+        escritos: Option<&[[bool; 256]; 2]>,
+    ) {
+        let Some(tpl) = self.native_templates.get(&scene.template_ids[k]).cloned() else {
+            self.comprobacion.sin_plantilla += 1;
             return;
         };
         let mut vsf = Box::new([0u8; 4096]);
@@ -207,22 +232,28 @@ impl Device {
             &tpl.dynamic,
             &tpl.base_sun_diffuse,
             &tpl.base_sun_ambient,
-            scene.flags[0],
-            &scene.world_rot[0],
-            &scene.world_pos_scale[0],
-            &scene.world_bound[0],
+            scene.flags[k],
+            &scene.world_rot[k],
+            &scene.world_pos_scale[k],
+            &scene.world_bound[k],
             tpl.vsf.len(),
             tpl.psf.len(),
             &mut vsf,
             &mut psf,
             &mut [false; 2],
         );
-        for c in &scene.pixel_constants {
+        for c in scene
+            .pixel_constants
+            .iter()
+            .filter(|c| c.draw as usize == k)
+        {
             write_constant((&mut vsf, tpl.vsf.len()), (&mut psf, tpl.psf.len()), c);
         }
-        let pasada = scene.pass_types[0];
+        let pasada = scene.pass_types[k];
         let c = &mut self.comprobacion;
         c.vistos += 1;
+        c.otras_partes += u64::from(k > 0);
+        c.parte = k;
         let t = &tpl.packet;
         if t.block.key != p.block.key {
             if t.block.key.states == p.block.key.states {
@@ -294,9 +325,8 @@ impl Device {
                             if a.map(f32::to_bits) != b.map(f32::to_bits) {
                                 // Un registro que el dibujo normal no puso trae lo de otro dibujo: o el
                                 // sombreador no lo usa, o el juego sabe que ya estaba bien.
-                                let puesto = escritos
-                                    .as_ref()
-                                    .is_none_or(|x| x[usize::from(etapa == "ps")][en]);
+                                let puesto =
+                                    escritos.is_none_or(|x| x[usize::from(etapa == "ps")][en]);
                                 let que = if puesto {
                                     nombre()
                                 } else {
@@ -550,11 +580,35 @@ impl Device {
     }
 }
 
+/// b278: tras la parte `k` de una piel, deja de dar por puestas (`vertices`) las filas que fueron sólo suyas: los
+/// huesos que la parte siguiente no tiene.
+fn olvidar_filas(scene: &ExtractedScene, k: usize, vertices: &mut [bool; 256]) {
+    let filas = |k: usize| {
+        (scene.pixel_constants.iter())
+            .filter(move |c| c.draw as usize == k && c.register & VERTEX_REGISTER != 0)
+            .map(|c| usize::from(c.register & 0xff))
+    };
+    let sigue: std::collections::BTreeSet<usize> = filas(k + 1).collect();
+    for fila in filas(k).filter(|fila| !sigue.contains(fila)) {
+        vertices[fila] = false;
+    }
+}
+
 /// b226: lo que difiere entre las plantillas y el camino de siempre (`NVSW_ESCENA_COMPROBAR=N`: uno
 /// de cada N dibujos por plantilla va por el de siempre y se compara).
 #[derive(Default)]
 pub(super) struct Comprobacion {
     proxima: Option<Box<ExtractedScene>>,
+    /// b278: el dibujo de `proxima` que toca (una piel tiene uno por parte) y el que se compara.
+    siguiente: usize,
+    parte: usize,
+    /// Partes comparadas después de la primera; dibujos de más, los que no llegaron, los que el camino de siempre
+    /// omitió y los que ya no tenían plantilla.
+    otras_partes: u64,
+    sobrantes: u64,
+    faltantes: u64,
+    omitidos: u64,
+    sin_plantilla: u64,
     vistos: u64,
     filas: std::collections::BTreeMap<(u16, String), Diferencia>,
 }
@@ -574,7 +628,28 @@ impl Comprobacion {
         self.proxima.is_some()
     }
 
+    /// Empieza con `proxima`, o termina sin ella.
+    fn armar(&mut self, proxima: Option<Box<ExtractedScene>>) {
+        if let Some(antes) = std::mem::replace(&mut self.proxima, proxima) {
+            self.faltantes += antes.len().saturating_sub(self.siguiente) as u64;
+        }
+        self.siguiente = 0;
+    }
+
+    /// El camino de siempre omitió el dibujo que tocaba.
+    pub(super) fn omitido(&mut self) {
+        if self.proxima.is_some() {
+            self.siguiente += 1;
+            self.omitidos += 1;
+        }
+    }
+
     fn anotar(&mut self, pasada: u16, que: String, plantilla: [f32; 4], real: [f32; 4]) {
+        let que = if self.parte > 0 {
+            format!("{que} (otra parte)")
+        } else {
+            que
+        };
         let d = self.filas.entry((pasada, que)).or_default();
         let cuanto = (plantilla.iter().zip(&real))
             .map(|(a, b)| (a - b).abs() / a.abs().max(b.abs()).max(1e-3))
@@ -603,6 +678,12 @@ impl Comprobacion {
                 d.veces, d.grandes, d.ejemplo.0, d.ejemplo.1
             );
         }
+        // Al final: `control-imagen.py` espera las diferencias justo después de la primera línea.
+        let _ = write!(
+            t,
+            "\n  partes: {} después de la primera; {} de más, {} sin llegar, {} omitidas, {} sin plantilla",
+            self.otras_partes, self.sobrantes, self.faltantes, self.omitidos, self.sin_plantilla
+        );
         crate::say(&t);
     }
 }
@@ -1300,5 +1381,47 @@ mod tests {
         let stage = write_constant((&mut vsf, 4096), (&mut psf, 4096), &scale);
         assert_eq!(stage, 0);
         assert_eq!(read_vec4(&vsf, 26), [1.0, 2.0, 3.0, 2.0]);
+    }
+
+    /// Dos partes de una piel: la fila 40 es un hueso sólo de la primera; la 1, la cámara de las dos.
+    fn dos_partes() -> ExtractedScene {
+        let mut scene = ExtractedScene::with_capacity(2);
+        for id in 0..2 {
+            scene.push_draw(id, 0, 0, 0, [0.0; 9], [0.0; 4], [0.0; 4]);
+        }
+        for (draw, register) in [
+            (0, VERTEX_REGISTER | 1),
+            (0, VERTEX_REGISTER | 40),
+            (0, 7),
+            (1, VERTEX_REGISTER | 1),
+        ] {
+            scene.pixel_constants.push(PixelConstant {
+                draw,
+                register,
+                value: [0.0; 4],
+            });
+        }
+        scene
+    }
+
+    #[test]
+    fn tras_una_parte_se_olvidan_solo_sus_huesos() {
+        let mut vertices = [true; 256];
+        olvidar_filas(&dos_partes(), 0, &mut vertices);
+        let olvidadas: Vec<usize> = (0..256).filter(|&fila| !vertices[fila]).collect();
+        assert_eq!(olvidadas, [40]);
+    }
+
+    #[test]
+    fn el_control_cuenta_las_partes_que_no_llegan() {
+        let mut c = Comprobacion::default();
+        c.omitido();
+        assert_eq!((c.omitidos, c.siguiente), (0, 0));
+        c.armar(Some(Box::new(dos_partes())));
+        assert!(c.espera());
+        c.omitido();
+        c.armar(None);
+        assert!(!c.espera());
+        assert_eq!((c.omitidos, c.faltantes, c.siguiente), (1, 1, 0));
     }
 }

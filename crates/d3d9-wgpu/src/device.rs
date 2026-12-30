@@ -6352,7 +6352,10 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 }
                 self.execute_draw(&p, up.map(|u| u.0), None, false);
             }
-            None => self.skipped += 1,
+            None => {
+                self.skipped += 1;
+                self.comprobacion.omitido();
+            }
         }
     }
 

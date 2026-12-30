@@ -419,6 +419,7 @@ pub fn setup_pass_constants(e: &mut Engine, this: Ptr, pass_type: u32) {
             let device = packet::pass_device(e);
             own::device_vertex_constants(e, device, 1, matrix.addr(), 4);
         });
+        super::extract::note_direct_camera(1);
     }
     if entry_enabled(e, VERTEX_ENTRIES + 4 * 8) {
         let colour: [u32; 4] = std::array::from_fn(|i| packet::fog_colour_word(e, idx(i)));

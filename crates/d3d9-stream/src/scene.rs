@@ -276,8 +276,8 @@ pub enum SceneOp {
     RetireTemplates(Vec<u32>),
     /// Execute a frame-boundary SoA scene batch through `Prepare -> Queue -> Render`.
     DrawBatch(Box<ExtractedScene>),
-    /// Switch (b226): compares the next reference draw with what this one template draw would have
-    /// been; an empty scene disarms it.
+    /// Switch (b226): compares the next reference draws with what these template draws, one each and in their
+    /// order (a skin's partitions), would have been; an empty scene disarms it.
     CheckNext(Box<ExtractedScene>),
 }
 

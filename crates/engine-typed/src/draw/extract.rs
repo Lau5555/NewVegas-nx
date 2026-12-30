@@ -203,13 +203,15 @@ const PROPERTY_FIELDS: [&str; 11] = [
 ];
 
 /// Switch (b243): what made a template's lights differ, as the statistics name it.
-const LIGHT_CHANGES: [&str; 6] = [
-    "lista o direccional",
+const LIGHT_CHANGES: [&str; 8] = [
+    "cantidad, tipo o direccional",
     "material, niebla o desvanecido",
     "color sin fila",
     "lugar sin fila",
     "objeto movido sin fila",
     "sol",
+    "otra luz del mismo tipo",
+    "lista, con una luz que no se sigue",
 ];
 
 /// Fast FxHash-style word-wise hasher for integer draw keys.
@@ -319,6 +321,7 @@ struct CachedDraw {
     /// Switch (b243): the part of `light_sig` that is the lights' alone (for the statistics), and the point
     /// lights' places, which go with the draw in its light rows.
     lights_alone: u64,
+    lights_who: u64,
     place_sig: u64,
     /// Switch (b232): the point lights' colours at the capture, and the first pixel register and the
     /// rows they went to (0 rows: they went elsewhere, and a change captures again).
@@ -360,9 +363,35 @@ struct SkinCapture {
     bones: Option<u32>,
     camera: bool,
     lost: bool,
+    /// Switch (b277): what set `lost` first, for the statistics.
+    lost_by: Option<(&'static str, u32)>,
     /// The Direct3D 9 objects the partitions' draws name.
     objects: Vec<u32>,
     sun: ([f32; 3], [f32; 3]),
+}
+
+impl SkinCapture {
+    fn lose(&mut self, why: &'static str, number: u32) {
+        self.lost = true;
+        self.lost_by.get_or_insert((why, number));
+    }
+
+    /// Switch (b277): why a capture of `parts` partitions gives no template, for the statistics.
+    fn refused(&self, parts: u32) -> Option<(&'static str, u32)> {
+        if self.lost {
+            Some(self.lost_by.unwrap_or(("sin motivo", 0)))
+        } else if self.bones.is_none() {
+            Some(("sin huesos", 0))
+        } else if self.bones.is_some_and(|r| u16::try_from(r).is_err()) {
+            Some(("registro de huesos", 0))
+        } else if !self.camera {
+            Some(("sin matriz de cámara", 0))
+        } else if self.armed != parts {
+            Some(("partes armadas", self.armed))
+        } else {
+            None
+        }
+    }
 }
 
 /// The distant land's `HighDetailRange` now, as `geometry::vertex_entry_16` makes it: `source` the loaded cells'
@@ -781,6 +810,11 @@ struct ExtractState {
     property_changes: [u64; PROPERTY_FIELDS.len()],
     /// Switch (b243): what of [`LIGHT_CHANGES`] differed in the captures counted as light.
     light_changes: [u64; LIGHT_CHANGES.len()],
+    /// Switch (b277): draws whose template has another light of the same kind, the skinned captures made, and why
+    /// the refused ones were (with the pass).
+    swaps_followed: u64,
+    skin_captures: u64,
+    skin_refusals: HashMap<(u32, &'static str, u32), u64>,
     /// Switch (b232): draws that took their lights' new colours without a capture.
     colours_followed: u64,
     /// Switch (b239): draws given their light rows again, their object having moved.
@@ -829,6 +863,9 @@ impl Default for ExtractState {
             miss_reasons: [0; 6],
             property_changes: [0; PROPERTY_FIELDS.len()],
             light_changes: [0; LIGHT_CHANGES.len()],
+            swaps_followed: 0,
+            skin_captures: 0,
+            skin_refusals: HashMap::default(),
             colours_followed: 0,
             moves_followed: 0,
             alphas_followed: 0,
@@ -962,7 +999,7 @@ pub(crate) fn note_constant_upload(program_type: u32, register: u32, data: u32, 
         }
         if data == ADDR_OBJECT_TO_CUBE && out.flags & 1 == 0 {
             // (With a skin it is the first light's matrix from the camera: `geometry::obj_to_cube`.)
-            skin.lost = true;
+            skin.lose("matriz de cubo", 0);
         }
         if (ADDR_AMBIENT_ROW..ADDR_AMBIENT_ROW + 0x10).contains(&data) {
             alpha.note(is_pixel, reg, data, count);
@@ -1033,7 +1070,9 @@ pub(crate) fn note_alpha_row(plain: bool) {
 pub(crate) fn note_bones(register: u32) {
     STATE.with(|s| {
         let skin = &mut s.borrow_mut().captured_skin;
-        skin.lost |= skin.bones.is_some_and(|before| before != register);
+        if skin.bones.is_some_and(|before| before != register) {
+            skin.lose("huesos en dos registros", register);
+        }
         skin.bones = Some(register);
     });
 }
@@ -1055,7 +1094,7 @@ pub(crate) fn note_predefined(id: u32, register: u32) {
             }
             27 => st.captured_dyn.world_view_vs_reg = register,
             19 | 23 | 33 => {}
-            _ => st.captured_skin.lost = true,
+            _ => st.captured_skin.lose("constante predefinida", id),
         }
     });
 }
@@ -1276,7 +1315,12 @@ pub fn end_world(e: &mut Engine) {
                 std::mem::take(&mut st.moves_followed),
                 std::mem::take(&mut st.alphas_followed),
                 std::mem::take(&mut st.skins_followed),
+                std::mem::take(&mut st.swaps_followed),
             );
+            let mut refusals: Vec<_> = st.skin_refusals.drain().collect();
+            refusals.sort_by_key(|a| std::cmp::Reverse(a.1));
+            refusals.truncate(12);
+            let skins = (std::mem::take(&mut st.skin_captures), refusals);
             st.property_changes = [0; PROPERTY_FIELDS.len()];
             st.stats_by_vtable.clear();
             st.bail_by_pair.clear();
@@ -1289,7 +1333,7 @@ pub fn end_world(e: &mut Engine) {
                 rows,
                 pairs,
                 miss,
-                (changes, light_changes, followed),
+                (changes, light_changes, followed, skins),
                 counts,
             ))
         } else {
@@ -1298,8 +1342,15 @@ pub fn end_world(e: &mut Engine) {
         (items, report)
     });
     let _ = frame_items;
-    if let Some((frames, cached, rows, pairs, miss, (changes, light_changes, followed), counts)) =
-        report
+    if let Some((
+        frames,
+        cached,
+        rows,
+        pairs,
+        miss,
+        (changes, light_changes, followed, skins),
+        counts,
+    )) = report
     {
         use std::fmt::Write;
         let [batches, sent, forgotten, missing] = counts;
@@ -1310,12 +1361,21 @@ pub fn end_world(e: &mut Engine) {
         );
         let _ = write!(
             t,
-            "\n  luces seguidas: {:.1} por cuadro; objetos movidos: {:.1}; alfa seguido: {:.1}; con piel: {:.1}",
+            "\n  luces seguidas: {:.1} por cuadro; objetos movidos: {:.1}; alfa seguido: {:.1}; con piel: {:.1}; luz cambiada por otra: {:.1}",
             per(followed.0),
             per(followed.1),
             per(followed.2),
-            per(followed.3)
+            per(followed.3),
+            per(followed.4)
         );
+        // (The whole window's, not a frame's: a refused one isn't tried again for 300 frames.)
+        let _ = write!(t, "\n  capturas con piel en la ventana: {}", skins.0);
+        for ((pt, why, number), cnt) in skins.1 {
+            let _ = write!(
+                t,
+                "\n  piel rechazada pasada={pt:#05x} por {why} {number}: {cnt}"
+            );
+        }
         for (field, count) in PROPERTY_FIELDS.iter().zip(changes).filter(|(_, n)| *n > 0) {
             let _ = write!(t, "\n  propiedad {field}: {:.1} por cuadro", per(count));
         }
@@ -1513,6 +1573,7 @@ where
             alpha_test_ref: u8,
             light_sig: u64,
             lights_alone: u64,
+            lights_who: u64,
             place_sig: u64,
             colour_sig: u64,
             hdr_bits: u32,
@@ -1780,14 +1841,14 @@ where
         } else {
             0
         };
-        let mut lights_alone = 0;
+        let (mut lights_alone, mut lights_who) = (0, 0);
         let (light_sig, colour_sig, place_sig, sun_info) = if unlit_shader {
             let Some(sig) = unlit_signature(e, state, shader_prop, globals.hdr_on) else {
                 return Probe::Ineligible("sin luz: estado propio");
             };
             (sig ^ globals.unlit_fog, 0, 0, None)
         } else {
-            let (light_sig, colour_sig, place_sig, sun_info) = hash_pass_lights(
+            let (light_sig, colour_sig, place_sig, who, sun_info) = hash_pass_lights(
                 e,
                 light_count,
                 light_list,
@@ -1799,13 +1860,16 @@ where
                 st.sun_light_ptr,
                 st.cached_sun,
             );
+            lights_alone = light_sig;
+            lights_who = who;
+            let (light_sig, colour_sig, place_sig) =
+                with_identity(follows_swaps(), (light_sig, colour_sig, place_sig), who);
             // Switch (b243): a light that moves is followed as an object that moves is, unless told not to.
             let (light_sig, place_sig) = if follows_light_places() {
                 (light_sig, place_sig)
             } else {
                 (light_sig ^ place_sig.rotate_left(1), 0)
             };
-            lights_alone = light_sig;
             let light_sig =
                 hash_darkness_and_material(e, light_sig, state, shader_prop, globals.hdr_on);
             (light_sig ^ lighting30_sig, colour_sig, place_sig, sun_info)
@@ -1915,6 +1979,7 @@ where
                 c.usado = frame;
                 let template_id = c.template_id;
                 let c_skin = c.skin;
+                let c_who = c.lights_who;
                 let sort_bucket_key = c.sort_bucket_key;
                 let draw_flags = c.draw_flags;
                 let (rot, pos_scale) = place;
@@ -1952,6 +2017,7 @@ where
                 let (alpha_row, old) = (c.alpha_row, (c.alpha_bits, c.fade_bits));
                 let old_dist = c.prop_dist_34;
                 st.colours_followed += u64::from(c.colour_sig != colour_sig);
+                st.swaps_followed += u64::from(c_who != lights_who);
                 st.moves_followed += u64::from(moved.is_some());
                 st.alphas_followed +=
                     u64::from(old != (alpha_bits, fade_bits) || old_dist != prop_dist_34);
@@ -2061,7 +2127,13 @@ where
             if stats_on() {
                 if let Some(c) = st.cache.get(&key) {
                     let why = if c.lights_alone != lights_alone {
-                        0
+                        if any_unswappable(e, light_count, light_list) {
+                            7
+                        } else {
+                            0
+                        }
+                    } else if c.lights_who != lights_who {
+                        6
                     } else if c.light_sig != light_sig {
                         1
                     } else if c.colour_sig != colour_sig && c.colour_rows == 0 && !c.unlit {
@@ -2106,6 +2178,7 @@ where
             alpha_test_ref,
             light_sig,
             lights_alone,
+            lights_who,
             place_sig,
             colour_sig,
             hdr_bits,
@@ -2301,6 +2374,7 @@ where
             alpha_test_ref,
             light_sig,
             lights_alone,
+            lights_who,
             place_sig,
             colour_sig,
             hdr_bits,
@@ -2442,6 +2516,27 @@ where
                 || (lighting30.on && !lighting30.follows(pass_lights));
             let (colour_reg, rows) =
                 (lighting30.colours).unwrap_or((discovered.light0_col_ps_reg, rows));
+            if is_skinned && stats_on() {
+                let why = seen.refused(parts).or_else(|| {
+                    if lighting30.on && !lighting30.follows(pass_lights) {
+                        Some(("luz 3.0", 0))
+                    } else if emitted_draws != u64::from(parts) {
+                        let emitted = u32::try_from(emitted_draws).unwrap_or(u32::MAX);
+                        Some(("dibujos emitidos", emitted))
+                    } else if native_renderer::destroy_gen() != gen_before {
+                        Some(("recurso soltado", 0))
+                    } else {
+                        None
+                    }
+                });
+                STATE.with(|s| {
+                    let mut st = s.borrow_mut();
+                    st.skin_captures += 1;
+                    if let Some((why, number)) = why {
+                        *(st.skin_refusals.entry((pass_type, why, number))).or_insert(0) += 1;
+                    }
+                });
+            }
             if unfollowed {
                 // Not tried again for a while: a capture costs more than the draw.
                 STATE.with(|s| {
@@ -2515,6 +2610,7 @@ where
                 hdr_bits,
                 light_sig,
                 lights_alone,
+                lights_who,
                 place_sig,
                 colour_sig,
                 colour_reg,
@@ -3266,6 +3362,53 @@ enum PointLights {
     Apart,
 }
 
+/// Switch (b277), `NVSW_LUCES_CAMBIO=0`: a point light that gives its place in the list to another captures its
+/// draws again, as before. The other's rows are made as a moved light's are, so it needs [`follows_light_places`].
+fn follows_swaps() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        follows_light_places() && !std::env::var("NVSW_LUCES_CAMBIO").is_ok_and(|v| v.trim() == "0")
+    })
+}
+
+/// Which lights a pass has (`who`) goes with their colours and places, whose rows follow the draw (a template
+/// without those rows is captured again), or with the draw's signature.
+fn with_identity(follow: bool, (h, colours, places): (u64, u64, u64), who: u64) -> (u64, u64, u64) {
+    let word = |h: u64| (h.rotate_left(5) ^ who).wrapping_mul(FX_SEED);
+    if follow {
+        (h, word(colours), word(places))
+    } else {
+        (word(h), colours, places)
+    }
+}
+
+/// Whether a point light gives a draw more than its rows: a shadow map (+0x10c, `textures::stage_light_texture`),
+/// the choice of the cube's matrix (+0xed, `geometry::obj_to_cube`) or an ambient colour.
+fn unswappable(e: &Engine, pass_light: u32, light: u32) -> bool {
+    e.mem.u32(pass_light.wrapping_add(0x10c)) != 0
+        || e.mem.u8(pass_light.wrapping_add(0xed)) != 0
+        || [
+            LIGHT_AMBIENT_R_OFF,
+            LIGHT_AMBIENT_G_OFF,
+            LIGHT_AMBIENT_B_OFF,
+        ]
+        .iter()
+        .any(|&at| e.mem.u32(light.wrapping_add(at)) != 0)
+}
+
+/// Whether a pass's list has a point light [`unswappable`] keeps in the draw's signature.
+fn any_unswappable(e: &Engine, count: u32, list: u32) -> bool {
+    list != 0
+        && (0..count.min(16)).any(|i| {
+            let pass_light = e.mem.u32(list.wrapping_add(4 * i));
+            if pass_light == 0 || e.mem.u32(pass_light.wrapping_add(0xf4)) & 0xff == 0 {
+                return false;
+            }
+            let light = e.mem.u32(pass_light.wrapping_add(0xf8));
+            light != 0 && unswappable(e, pass_light, light)
+        })
+}
+
 /// Whether every light of a pass's list is a point light.
 fn only_point_lights(e: &Engine, count: u32, list: u32) -> bool {
     (0..count.min(16)).all(|i| {
@@ -3351,7 +3494,8 @@ fn point_light_colours(
 /// Hashes the pass's active lights so light additions, point-light movement, or secondary light
 /// changes invalidate the template, while directional light 0's world direction and smoothly
 /// drifting time-of-day diffuse/ambient colors are extracted into `FrameSceneData` for `Prepare`.
-/// Answers the draw's signature, its point lights' colours' and their places' ([`PointLights::Colours`]).
+/// Answers the draw's signature, its point lights' colours', their places' and which they are
+/// ([`PointLights::Colours`]; the last goes in one of the others: [`with_identity`]).
 #[allow(clippy::too_many_arguments)]
 fn hash_pass_lights(
     e: &Engine,
@@ -3364,8 +3508,9 @@ fn hash_pass_lights(
     extra_light_scale: f32,
     active_sun_ptr: u32,
     cached_sun: Option<SunInfo>,
-) -> (u64, u64, u64, Option<SunInfo>) {
+) -> (u64, u64, u64, u64, Option<SunInfo>) {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut who = h;
     let mut colours = h;
     let mut places = h;
     if points == PointLights::Apart {
@@ -3404,10 +3549,10 @@ fn hash_pass_lights(
                 }
             }
         }
-        return (h, colours, places, sun_info);
+        return (h, colours, places, who, sun_info);
     }
     if count == 0 || list == 0 {
-        return (h, colours, places, None);
+        return (h, colours, places, who, None);
     }
     let n = count.min(16);
     let list_span = e.mem.span(list);
@@ -3440,9 +3585,14 @@ fn hash_pass_lights(
             }
             continue;
         }
-        h = mix(h, ssl);
         h = mix(h, w_f4);
-        h = mix(h, light);
+        if is_point && light != 0 && points == PointLights::Colours && !unswappable(e, ssl, light) {
+            who = mix(who, ssl);
+            who = mix(who, light);
+        } else {
+            h = mix(h, ssl);
+            h = mix(h, light);
+        }
         if light == 0 {
             continue;
         }
@@ -3469,7 +3619,7 @@ fn hash_pass_lights(
             h = hash_dir_light(e, h, light);
         }
     }
-    (h, colours, places, sun_info)
+    (h, colours, places, who, sun_info)
 }
 
 /// Switch (b226): what the lights' and the ambient's constants also come from and the template did
@@ -3653,6 +3803,40 @@ mod extract_tests {
         assert_eq!(sig(&e), None);
     }
 
+    /// Another point light in the same place of the list leaves the draw's signature as it was, unless it brings
+    /// a shadow map; one more light doesn't. Without the switch the draw's signature has it.
+    #[test]
+    fn another_point_light_is_followed() {
+        let mut e = Engine::new();
+        let lights: [u32; 2] = std::array::from_fn(|_| e.mem.alloc(0x120));
+        let pass_lights: [u32; 2] = std::array::from_fn(|_| e.mem.alloc(0x120));
+        let list = e.mem.alloc(0x10);
+        for (pass_light, light) in pass_lights.into_iter().zip(lights) {
+            e.mem.set_u32(pass_light + 0xf4, 1);
+            e.mem.set_u32(pass_light + 0xf8, light);
+        }
+        let sigs = |e: &Engine, n: u32, follow: bool| {
+            let points = PointLights::Colours;
+            let (h, c, p, who, _) =
+                hash_pass_lights(e, n, list, false, points, true, false, 1.0, 0, None);
+            with_identity(follow, (h, c, p), who)
+        };
+        e.mem.set_u32(list, pass_lights[0]);
+        e.mem.set_u32(list + 4, pass_lights[0]);
+        let (on, off) = (sigs(&e, 1, true), sigs(&e, 1, false));
+        assert_ne!(sigs(&e, 2, true).0, on.0);
+        e.mem.set_u32(list, pass_lights[1]);
+        let swapped = sigs(&e, 1, true);
+        assert_eq!(swapped.0, on.0);
+        assert_ne!(swapped.1, on.1);
+        assert_ne!(swapped.2, on.2);
+        assert_ne!(sigs(&e, 1, false).0, off.0);
+        assert!(!any_unswappable(&e, 1, list));
+        e.mem.set_u32(pass_lights[1] + 0x10c, 0x1234);
+        assert_ne!(sigs(&e, 1, true).0, on.0);
+        assert!(any_unswappable(&e, 1, list));
+    }
+
     /// A flickering point light changes the colours' signature and not the draw's; its row is the
     /// colour times the strength, the property's darkness and the pass light's weight.
     #[test]
@@ -3672,7 +3856,7 @@ mod extract_tests {
         e.mem.set_f32(light + LIGHT_DIFFUSE_R_OFF, 0.8);
         let sigs = |e: &Engine| {
             let points = PointLights::Colours;
-            let (h, c, p, _) =
+            let (h, c, p, _, _) =
                 hash_pass_lights(e, 1, list, false, points, true, false, 1.0, 0, None);
             (h, c, p)
         };
@@ -3701,7 +3885,7 @@ mod extract_tests {
         // A shine keeps all of it out of the draw's signature, the number of lights too.
         let apart = |e: &Engine, n: u32| {
             let points = PointLights::Apart;
-            let (h, c, _, _) =
+            let (h, c, _, _, _) =
                 hash_pass_lights(e, n, list, false, points, true, false, 1.0, 0, None);
             (h, c)
         };

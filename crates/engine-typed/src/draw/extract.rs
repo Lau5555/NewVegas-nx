@@ -25,6 +25,7 @@ use d3d9_stream::scene::{
     DRAW_DIR_LIGHT0, DRAW_HAS_TRANSFORM, DRAW_PASS_244, DRAW_PASS_FC, DRAW_STATIC_OPAQUE,
     DYN_WORLD_3_ROWS, NONE_REG, ONLY_ALPHA, SUN_COLOR_VALID, SUN_DIR_VALID, VERTEX_REGISTER,
 };
+use d3d9_stream::vejez::{Cola, Limites};
 use engine_core::native_renderer::{self, BailoutReason};
 use engine_core::ptr::Ptr;
 use engine_core::typed::FamilyId;
@@ -159,6 +160,24 @@ const L30_LIGHTS: u32 = 0x0120_1c70;
 const L30_TEXTURE: u32 = 0x011f_9530;
 /// The renderer's inverse view matrix (`draw::defined`).
 const INVERSE_VIEW: u32 = 0xa40;
+
+/// Switch (b274): the least recently used go a few a frame before [`MAX_CACHED_TEMPLATES`], where all
+/// go at once (0.7 to 1.2 s of the render thread in Zion, and the whole view to capture again).
+const LIMITES: Limites = Limites {
+    blando: MAX_CACHED_TEMPLATES / 4 * 3,
+    duro: MAX_CACHED_TEMPLATES / 8 * 7,
+    pocas: 8,
+    muchas: 32,
+    vistas: 256,
+};
+/// A template drawn within these frames is in use.
+const EN_USO: u64 = 120;
+
+/// `NVSW_PLANTILLAS_DE_A_POCO=0`: the old way, all at the maximum.
+fn de_a_poco() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVSW_PLANTILLAS_DE_A_POCO").map_or(true, |v| v.trim() != "0"))
+}
 
 /// Maximum cached templates before clearing to bound host memory on long sessions.
 const MAX_CACHED_TEMPLATES: usize = if cfg!(target_os = "horizon") {
@@ -320,6 +339,8 @@ struct CachedDraw {
     has_dynamic_diffuse: bool,
     sort_bucket_key: u64,
     draw_flags: u8,
+    /// Switch (b274): the last frame that drew it ([`LIMITES`]).
+    usado: u64,
 }
 
 impl CachedDraw {
@@ -733,6 +754,8 @@ struct ExtractState {
     next_template_id: u32,
     last_destroy_gen: u64,
     cache: FastMap<DrawKey, CachedDraw>,
+    /// Switch (b274): its keys, the oldest first.
+    cola: Cola<DrawKey>,
     /// Switch (b217): draws whose template a light change broke three times within 60 frames, by
     /// key: the light misses counted and the frame of the first, or `u64::MAX` and the frame until
     /// which the draw goes by the reference path. Flickering lights (fires, lamps) change the light
@@ -789,6 +812,7 @@ impl Default for ExtractState {
             next_template_id: 1,
             last_destroy_gen: 0,
             cache: FastMap::default(),
+            cola: Cola::default(),
             unstable: FastMap::default(),
             by_object: FastMap::default(),
             batches: 0,
@@ -1114,7 +1138,7 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
     let globals = snapshot_globals(e);
     forget_destroyed(e);
     let missing = d3d9_stream::scene::take_missing();
-    let need_invalidate = STATE.with(|s| {
+    let (need_invalidate, viejas) = STATE.with(|s| {
         let mut st = s.borrow_mut();
         if !missing.is_empty() {
             let gone: std::collections::HashSet<u32> = missing.into_iter().collect();
@@ -1123,9 +1147,18 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
                 .retain(|_, c| !c.templates().any(|id| gone.contains(&id)));
             st.missing += (before - st.cache.len()) as u64;
         }
+        let mut viejas = Vec::new();
+        if de_a_poco() {
+            let ahora = st.frame_count;
+            let ExtractState { cache, cola, .. } = &mut *st;
+            for c in cola.retirar(cache, LIMITES, |c| ahora.saturating_sub(c.usado) < EN_USO) {
+                viejas.extend(c.templates());
+            }
+        }
         let overflow = st.cache.len() > MAX_CACHED_TEMPLATES;
         if overflow {
             st.cache.clear();
+            st.cola.vaciar();
             st.by_object.clear();
         }
         st.active = true;
@@ -1139,10 +1172,12 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
         st.batch.frame = frame;
         st.frame_count += 1;
         st.frame_items = 0;
-        overflow
+        (overflow, viejas)
     });
     if need_invalidate {
         submit_op(e, &SceneOp::InvalidateTemplates);
+    } else if !viejas.is_empty() {
+        submit_op(e, &SceneOp::RetireTemplates(viejas));
     }
 }
 
@@ -1158,6 +1193,7 @@ fn forget_destroyed(e: &mut Engine) {
         STATE.with(|s| {
             let mut st = s.borrow_mut();
             st.cache.clear();
+            st.cola.vaciar();
             st.by_object.clear();
         });
         submit_op(e, &SceneOp::InvalidateTemplates);
@@ -1829,7 +1865,7 @@ where
                 });
             }
         }
-        let miss_reason = match st.cache.get(&key) {
+        let miss_reason = match st.cache.get_mut(&key) {
             None => Some(0usize),
             Some(c) if c.hdr_bits != hdr_bits => Some(2),
             Some(c) if c.light_sig != light_sig => Some(3),
@@ -1876,6 +1912,7 @@ where
                 Some(3)
             }
             Some(c) => {
+                c.usado = frame;
                 let template_id = c.template_id;
                 let c_skin = c.skin;
                 let sort_bucket_key = c.sort_bucket_key;
@@ -2497,6 +2534,7 @@ where
                 has_dynamic_diffuse: discovered.light0_col_ps_reg != NONE_REG,
                 sort_bucket_key,
                 draw_flags,
+                usado: STATE.with(|s| s.borrow().frame_count),
             };
             let mut objects = seen.objects;
             native_renderer::bound(e, &mut objects);
@@ -2505,7 +2543,10 @@ where
             let superseded = STATE.with(|s| {
                 let mut st = s.borrow_mut();
                 let ExtractState {
-                    cache, by_object, ..
+                    cache,
+                    by_object,
+                    cola,
+                    ..
                 } = &mut *st;
                 for object in objects {
                     let list = by_object.entry(object).or_default();
@@ -2515,7 +2556,11 @@ where
                     }
                     list.push((key, template_id));
                 }
-                cache.insert(key, entry)
+                let old = cache.insert(key, entry);
+                if old.is_none() {
+                    cola.nueva(key);
+                }
+                old
             });
             if let Some(old) = superseded {
                 submit_op(e, &SceneOp::RetireTemplates(old.templates().collect()));

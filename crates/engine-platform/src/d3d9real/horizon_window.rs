@@ -829,9 +829,10 @@ fn pad_loop(mut pad: PadState) {
         }
         let foco = !(vibracion || feed.perfil.retorno) || unsafe { appletGetFocusState() } == 1;
         if vibracion {
-            let externo = foco && pad.active_id_mask & 1 != 0 && !pad.active_handheld
-                && !d3d9_wgpu::frame_rate::panel::open() && ms <= 1000.0;
-            crate::vibracion_nx::mando(if externo { pad.style_set } else { 0 });
+            let habilitado = foco && !d3d9_wgpu::frame_rate::panel::open() && ms <= 1000.0;
+            crate::vibracion_nx::mando(
+                pad.active_id_mask, pad.active_handheld, pad.style_set, habilitado,
+            );
         }
         if feed.perfil.retorno {
             let origen = if foco {

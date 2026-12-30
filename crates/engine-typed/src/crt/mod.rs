@@ -252,6 +252,13 @@ pub(crate) fn pair_room(a: u32, b: u32, max: u32) -> usize {
 /// `count` bytes moved from `src` to `dst` from the bottom up, a run at a time: what moves of any
 /// width from the bottom up leave when the destination is not above the source inside its range.
 pub(crate) fn move_up(e: &Engine, dst: u32, src: u32, count: u32) {
+    // Switch: `NVSW_COPIA_DIRECTA=1`, one copy in place of two.
+    if count > SHORT_WORDS
+        && engine_core::mem::Mem::direct_moves()
+        && e.mem.move_direct(dst, src, count, true)
+    {
+        return;
+    }
     if count <= SHORT_WORDS {
         move_up_in::<SHORT>(e, dst, src, count);
     } else if count <= MIDDLE_WORDS {
@@ -277,6 +284,13 @@ fn move_up_in<const N: usize>(e: &Engine, dst: u32, src: u32, count: u32) {
 /// `count` bytes moved from `src` to `dst` from the top down, a run at a time: what moves of any
 /// width from the top down leave when the destination is not below the source inside its range.
 pub(crate) fn move_down(e: &Engine, dst: u32, src: u32, count: u32) {
+    // Switch: `NVSW_COPIA_DIRECTA=1`, one copy in place of two.
+    if count > SHORT_WORDS
+        && engine_core::mem::Mem::direct_moves()
+        && e.mem.move_direct(dst, src, count, false)
+    {
+        return;
+    }
     if count <= SHORT_WORDS {
         move_down_in::<SHORT>(e, dst, src, count);
     } else if count <= MIDDLE_WORDS {

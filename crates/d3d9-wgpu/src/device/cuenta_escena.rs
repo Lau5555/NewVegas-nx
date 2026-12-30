@@ -19,6 +19,46 @@ fn encendido() -> Option<u64> {
     *ON.get_or_init(|| umbral(std::env::var("NVSW_CUENTA_ESCENA").ok().as_deref()))
 }
 
+/// The time of a whole operation, whatever it does: [`Cuenta`] only sees the draws' loop.
+pub(super) struct Operacion {
+    nombre: &'static str,
+    umbral: u64,
+    inicio: u64,
+}
+
+impl Operacion {
+    /// `None` when the option is off.
+    pub(super) fn nueva(nombre: &'static str) -> Option<Self> {
+        let umbral = encendido()?;
+        Some(Self {
+            nombre,
+            umbral,
+            inicio: hitch::mark(),
+        })
+    }
+
+    /// It is over: its line, when it took long enough, with the templates before and after.
+    pub(super) fn terminar(self, antes: usize, quedan: usize) {
+        static ESCRITAS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if let Some(linea) = self.linea(hitch::mark(), antes, quedan) {
+            if ESCRITAS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < LINEAS {
+                eprintln!("{linea}");
+            }
+        }
+    }
+
+    fn linea(&self, ahora: u64, antes: usize, quedan: usize) -> Option<String> {
+        let total = ahora.saturating_sub(self.inicio);
+        (total >= self.umbral).then(|| {
+            format!(
+                "[escena] operación {}: {:.1} ms; plantillas {antes}, quedan {quedan}",
+                self.nombre,
+                total as f64 / 1e6
+            )
+        })
+    }
+}
+
 /// One `Scene`'s times.
 pub(super) struct Cuenta {
     umbral: u64,
@@ -142,6 +182,21 @@ mod tests {
             assert_eq!(umbral(t), None, "{t:?}");
         }
         assert_eq!(umbral(Some(" 100 ")), Some(100_000_000));
+    }
+
+    #[test]
+    fn a_long_operation_is_named() {
+        let o = Operacion {
+            nombre: "borrar todas",
+            umbral: 100_000_000,
+            inicio: 1_000,
+        };
+        assert_eq!(o.linea(50_000_000, 9, 0), None);
+        let l = o.linea(760_001_000, 8193, 0).unwrap();
+        assert_eq!(
+            l,
+            "[escena] operación borrar todas: 760.0 ms; plantillas 8193, quedan 0"
+        );
     }
 
     #[test]

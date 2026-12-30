@@ -3456,6 +3456,56 @@ impl Mem {
         self.read_paged(addr, buf);
     }
 
+    /// `NVSW_COPIA_DIRECTA=1` (off unless asked for): a move inside the guest space goes straight
+    /// from its source to its destination ([`Mem::move_direct`]), not through a buffer.
+    #[inline]
+    pub fn direct_moves() -> bool {
+        use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+        static ON: AtomicU8 = AtomicU8::new(2);
+        let mut v = ON.load(Relaxed);
+        if v == 2 {
+            v = u8::from(std::env::var("NVSW_COPIA_DIRECTA").is_ok_and(|v| v.trim() == "1"));
+            ON.store(v, Relaxed);
+            eprintln!("NVSW_COPIA_DIRECTA = {}", v == 1);
+        }
+        v == 1
+    }
+
+    /// Moves `count` bytes from `src` to `dst` in one host copy, when that leaves what reading and
+    /// writing them a run at a time would, from the bottom up (`up`) or from the top down. Answers
+    /// false with nothing moved, for the caller to go the long way, when it might not: a store is
+    /// checked, watched or tracked; a page of either range is not plainly `MAPPED` (unmapped, kept,
+    /// or marked by the touch census); a range wraps or lies in both of Horizon's blocks; or the
+    /// ranges overlap against the direction, where the bytes left depend on the run's length.
+    pub fn move_direct(&self, dst: u32, src: u32, count: u32, up: bool) -> bool {
+        if count == 0 || self.check_store || self.store_diag || self.watch.is_some() {
+            return false;
+        }
+        let against = if up {
+            dst > src && dst - src < count
+        } else {
+            src > dst && src - dst < count
+        };
+        if against {
+            return false;
+        }
+        for start in [src, dst] {
+            let Some(last) = start.checked_add(count - 1) else {
+                return false;
+            };
+            let mut pages = (start >> PAGE_BITS) as usize..=(last >> PAGE_BITS) as usize;
+            if !pages.all(|p| self.page_state(p) == MAPPED)
+                || self.host_at(last) != self.host_at(start).wrapping_add((count - 1) as usize)
+            {
+                return false;
+            }
+        }
+        // SAFETY: every page of both ranges is mapped and each range is one run of host memory
+        // (tested above); `copy` allows them to overlap. A plain copy, as in `read_pages`.
+        unsafe { std::ptr::copy(self.host_at(src), self.host_at(dst), count as usize) };
+        true
+    }
+
     /// [`Mem::read`] page by page.
     #[inline(never)]
     fn read_paged(&self, addr: u32, buf: &mut [u8]) {
@@ -4341,20 +4391,99 @@ fn backwards_target(data: u32, probe: u32) -> Option<u32> {
 mod tests {
     use super::*;
 
+    /// `Mem::move_direct` against the moves through a buffer (`engine-typed`'s `crt::move_up` and
+    /// `move_down`): the same bytes over the whole range, or false with nothing changed.
+    #[test]
+    fn move_direct_is_the_buffered_move() {
+        const BASE: u32 = 0x0100_0000;
+        const LEN: u32 = 0x8000;
+        fn buffered(m: &Mem, dst: u32, src: u32, count: u32, up: bool) {
+            let run = if count <= 64 {
+                64
+            } else if count <= 0x200 {
+                0x200
+            } else {
+                0x1000
+            };
+            let mut done = 0;
+            while done < count {
+                let n = (count - done).min(run);
+                let at = if up { done } else { count - done - n };
+                let mut buf = vec![0u8; n as usize];
+                m.read(src + at, &mut buf);
+                m.write(dst + at, &buf);
+                done += n;
+            }
+        }
+        let mut m = Mem::new();
+        m.map(BASE, LEN);
+        let mut seed = 0x1234_5678u32;
+        let mut next = |below: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % below
+        };
+        let all = |m: &Mem| {
+            let mut b = vec![0u8; LEN as usize];
+            m.read(BASE, &mut b);
+            b
+        };
+        let start: Vec<u8> = (0..LEN).map(|_| next(256) as u8).collect();
+        let (mut moved, mut refused) = (0, 0);
+        for i in 0..6000u32 {
+            let most = [70, 0x240, 0x2800][(i % 3) as usize];
+            let count = next(most);
+            let src = BASE + next(LEN - count);
+            // Half of them close together, for the overlaps.
+            let dst = if i % 2 == 0 {
+                BASE + next(LEN - count)
+            } else {
+                (src + next(200))
+                    .saturating_sub(100)
+                    .clamp(BASE, BASE + LEN - count)
+            };
+            let up = next(2) == 0;
+            m.write(BASE, &start);
+            if m.move_direct(dst, src, count, up) {
+                moved += 1;
+                let direct = all(&m);
+                m.write(BASE, &start);
+                buffered(&m, dst, src, count, up);
+                assert!(direct == all(&m), "{dst:#x} {src:#x} {count:#x} {up}");
+            } else {
+                refused += 1;
+                assert!(all(&m) == start);
+            }
+        }
+        assert!(moved > 3000 && refused > 300, "{moved} {refused}");
+        // Past the mapped pages on either side, and a range that wraps: refused, nothing moved.
+        m.write(BASE, &start);
+        let end = BASE + LEN;
+        assert!(!m.move_direct(BASE, end - 8, 16, true));
+        assert!(!m.move_direct(end - 8, BASE, 16, false));
+        assert!(!m.move_direct(BASE, u32::MAX - 3, 16, false));
+        assert!(all(&m) == start);
+        // A watched range: the long way, which records the store.
+        m.watch(BASE, 4, false);
+        assert!(!m.move_direct(BASE, BASE + 0x100, 16, true));
+        assert!(all(&m) == start);
+    }
+
     #[test]
     fn backwards_hints_stay_in_range() {
         for page in [0u32, 0x12345000, 0xfffff000] {
             for off in 0..4096u32 {
                 let probe = page + off;
                 for data in [page, page + 48, page + 160, probe, u32::MAX] {
-                    let want = probe.checked_sub(128).filter(|&p|
-                        p > data && p / 4096 == probe / 4096 && probe % 64 >= 48);
+                    let want = probe
+                        .checked_sub(128)
+                        .filter(|&p| p > data && p / 4096 == probe / 4096 && probe % 64 >= 48);
                     assert_eq!(backwards_target(data, probe), want);
                 }
             }
         }
     }
-
 
     /// Four lanes at once are the four words one at a time: aligned, off by one, across a page and across the
     /// eight-byte halves, the sign of a zero and a NaN's bits kept.

@@ -2518,7 +2518,7 @@ fn main() {
         }
         if let Some(linea) = reloj
             .as_mut()
-            .and_then(|r| r.cuadro(frames, engine_platform::stream_hitch::thread_cpu()))
+            .and_then(|r| r.cuadro(frames, engine_core::reloj::cpu_del_juego()))
         {
             log(&linea);
         }

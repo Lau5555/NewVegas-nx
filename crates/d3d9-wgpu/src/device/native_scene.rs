@@ -58,6 +58,15 @@ impl Device {
                 return;
             }
         };
+        let cuenta = super::cuenta_escena::Operacion::nueva(match &op {
+            SceneOp::CaptureNext { .. } => "capturar",
+            SceneOp::UpdateDynamic { .. } => "actualizar",
+            SceneOp::InvalidateTemplates => "borrar todas",
+            SceneOp::RetireTemplates(_) => "retirar",
+            SceneOp::DrawBatch(_) => "dibujar",
+            SceneOp::CheckNext(_) => "comprobar",
+        });
+        let antes = self.native_templates.len();
         match op {
             SceneOp::CaptureNext {
                 template_id,
@@ -109,6 +118,9 @@ impl Device {
                 self.comprobacion.proxima = (scene.len() == 1).then_some(scene);
                 self.regs.escritos = Some(Box::new([[false; 256]; 2]));
             }
+        }
+        if let Some(c) = cuenta {
+            c.terminar(antes, self.native_templates.len());
         }
     }
 
@@ -401,7 +413,12 @@ impl Device {
             return;
         }
         if self.listed_new {
+            let cuenta = super::cuenta_escena::Operacion::nueva("preparar pipelines");
             self.prepare_listed();
+            if let Some(c) = cuenta {
+                let n = self.native_templates.len();
+                c.terminar(n, n);
+            }
         }
 
         // Take scratch by value so borrows never conflict with `&mut self` during `execute_draw`.

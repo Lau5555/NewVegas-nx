@@ -48,6 +48,53 @@ pub fn on() -> bool {
     *ON.get_or_init(|| std::env::var("NVSW_RELOJ").is_ok_and(|v| v.trim() == "1"))
 }
 
+/// El tiempo de procesador del hilo del juego al terminar su último cuadro (ns); `u64::MAX`: no se sabe.
+static CPU_JUEGO: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// El hilo del juego terminó un cuadro: anota cuánto procesador lleva usado. La llama ese hilo justo antes de
+/// devolverle el motor al anfitrión ([`crate::thread_host::end_main_frame`]). El hilo del anfitrión, que escribe las
+/// líneas, sólo espera al juego: su propio tiempo no dice nada (en la b273 daba 0,11 ms por cuadro).
+#[inline]
+pub fn anotar_juego() {
+    if on() || cfg!(test) {
+        CPU_JUEGO.store(cpu_de_este_hilo().unwrap_or(u64::MAX), Relaxed);
+    }
+}
+
+/// Lo que anotó [`anotar_juego`], para [`Reloj::cuadro`].
+pub fn cpu_del_juego() -> Option<u64> {
+    Some(CPU_JUEGO.load(Relaxed)).filter(|&n| n != u64::MAX)
+}
+
+/// El tiempo de procesador del hilo que llama (ns).
+fn cpu_de_este_hilo() -> Option<u64> {
+    #[cfg(all(target_os = "horizon", target_arch = "aarch64"))]
+    {
+        unsafe extern "C" {
+            fn svcGetInfo(out: *mut u64, id: u32, handle: u32, id1: u64) -> u32;
+        }
+        /// `InfoType_ThreadTickCount` y `CUR_THREAD_HANDLE` de libnx; `u64::MAX`: en todos los núcleos.
+        const THREAD_TICKS: u32 = 25;
+        const CUR_THREAD: u32 = 0xffff_8000;
+        let mut t = 0u64;
+        // SAFETY: consulta la cuenta del propio hilo y la deja en una variable local.
+        let ok = unsafe { svcGetInfo(&mut t, THREAD_TICKS, CUR_THREAD, u64::MAX) } == 0;
+        ok.then(|| (u128::from(t) * 625 / 12) as u64)
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        crate::thread_cpu::own_clock().map(|c| c.0)
+    }
+    #[cfg(not(any(
+        all(target_os = "horizon", target_arch = "aarch64"),
+        target_os = "linux",
+        target_os = "macos"
+    )))]
+    {
+        None
+    }
+}
+
 fn ahora() -> u64 {
     static INICIO: OnceLock<Instant> = OnceLock::new();
     INICIO.get_or_init(Instant::now).elapsed().as_nanos() as u64
@@ -205,7 +252,7 @@ impl Partes {
     }
 }
 
-/// El reloj de una partida: lo lleva el bucle del hilo principal.
+/// El reloj de una partida: lo lleva el bucle del anfitrión.
 #[derive(Default)]
 pub struct Reloj {
     antes: Option<Lectura>,
@@ -220,7 +267,7 @@ impl Reloj {
         on().then(Reloj::default)
     }
 
-    /// Terminó el cuadro `numero`: `cpu` es el tiempo de procesador del hilo hasta ahora (ns). Devuelve lo que haya
+    /// Terminó el cuadro `numero`: `cpu` es el tiempo de procesador del hilo del juego hasta ahora (ns, [`cpu_del_juego`]). Devuelve lo que haya
     /// para escribir, casi siempre nada.
     pub fn cuadro(&mut self, numero: u64, cpu: Option<u64>) -> Option<String> {
         self.con(

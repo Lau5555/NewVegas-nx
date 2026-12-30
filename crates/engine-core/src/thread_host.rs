@@ -1498,6 +1498,7 @@ pub fn end_main_frame(e: &mut Engine) -> bool {
     // Real threads: the kernel lock goes to the host while main waits for its next frame
     // ([`finish_main_frame`] takes it, [`begin_main_frame`] gives it back).
     let held = e.real.as_ref().map(|r| r.release_kernel());
+    crate::reloj::anotar_juego();
     crate::profile::set_phase(crate::profile::Phase::Switch);
     MAIN_COROUTINE.with(|c| {
         let c = c.borrow();
@@ -1671,6 +1672,40 @@ mod main_thread_tests {
         assert_eq!(run_main_frame(&mut e, &mut main), MainTurn::Finished(7));
         // Outside the coroutine a frame's end doesn't wait.
         assert!(!end_main_frame(&mut e));
+    }
+
+    /// `NVSW_RELOJ` reads the processor time of the thread that runs the game, not of the host's, which only waits.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_frame_clock_reads_the_games_own_thread() {
+        const MS: u64 = 1_000_000;
+        fn busy(e: &mut Engine, _: &[u32]) -> crate::Ret {
+            loop {
+                let own = || crate::thread_cpu::own_clock().map_or(0, |c| c.0);
+                let from = own();
+                while own() - from < 20 * MS {
+                    std::hint::spin_loop();
+                }
+                assert!(end_main_frame(e));
+            }
+        }
+        let host = || crate::thread_cpu::own_clock().map_or(0, |c| c.0);
+        let mut e = Engine::new();
+        e.register(0x0040_0000, busy);
+        let mut main = start_main_thread(0x0040_0000, vec![]);
+        // The note is one for the process: another test's frame may land on it, so a few tries.
+        let read = (0..8).any(|_| {
+            assert_eq!(run_main_frame(&mut e, &mut main), MainTurn::Frame);
+            let before = crate::reloj::cpu_del_juego().unwrap_or(0);
+            let host_before = host();
+            assert_eq!(run_main_frame(&mut e, &mut main), MainTurn::Frame);
+            let game = crate::reloj::cpu_del_juego()
+                .unwrap_or(0)
+                .saturating_sub(before);
+            let waited = host() - host_before;
+            (20 * MS..40 * MS).contains(&game) && waited < 10 * MS
+        });
+        assert!(read, "the note follows the game's thread");
     }
 
     /// A frame handed over with `begin_main_frame` runs while the host goes on; the finish waits

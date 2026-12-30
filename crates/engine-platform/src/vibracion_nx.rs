@@ -24,7 +24,12 @@ fn vigente(motores: &AtomicU64, reloj: impl FnOnce() -> u32) -> u32 {
     let _ = motores.compare_exchange(orden, 0, Ordering::AcqRel, Ordering::Acquire);
     0
 }
+// Los tres bits bajos son el estilo de salida. El resto distingue reconexiones
+// al mismo estilo entre dos vueltas del emisor de 20 ms.
+const ESTILO: u32 = 7;
 static TIPO: AtomicU32 = AtomicU32::new(0);
+// Diagnóstico de la última muestra, sin E/S en nv-pad. Sólo se leen No1 y Handheld.
+static MUESTRA: AtomicU64 = AtomicU64::new(0);
 static HILO: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 const SALIR: u32 = u32::MAX;
 
@@ -35,19 +40,47 @@ unsafe extern "C" {
 }
 
 pub fn publicar(v: [u8; 4]) {
-    if matches!(TIPO.load(Ordering::Acquire), 1 | 4) {
+    if matches!(TIPO.load(Ordering::Acquire) & ESTILO, 1 | 4) {
         let orden = (u64::from(ahora_ms()) << 32) | u64::from(u32::from_le_bytes(v));
         MOTORES.store(orden, Ordering::Release);
     }
 }
 
-pub fn mando(estilo: u32) {
-    let tipo = if matches!(estilo, 1 | 4) { estilo } else { 0 };
-    let previo = TIPO.load(Ordering::Acquire);
-    if tipo != previo && previo != SALIR {
-        MOTORES.store(0, Ordering::Release);
-        let _ = TIPO.compare_exchange(previo, tipo, Ordering::AcqRel, Ordering::Acquire);
+fn externo(ids: u8, estilos: u32) -> u32 {
+    // padUpdate suma Handheld (2) aunque No1 también esté conectado.
+    // Descartar estilos ambiguos o no soportados en vez de pasarlos a HID.
+    match estilos & !2 {
+        tipo @ (1 | 4) if ids & 1 != 0 => tipo,
+        _ => 0,
     }
+}
+
+fn siguiente(previo: u32, tipo: u32) -> u32 {
+    if previo == SALIR || previo & ESTILO == tipo {
+        previo
+    } else {
+        (previo & !ESTILO).wrapping_add(8) | tipo
+    }
+}
+
+pub fn mando(ids: u8, integrado: bool, estilos: u32, habilitado: bool) {
+    let tipo = if habilitado { externo(ids, estilos) } else { 0 };
+    let previo = TIPO.load(Ordering::Acquire);
+    let nuevo = siguiente(previo, tipo);
+    if nuevo != previo {
+        MOTORES.store(0, Ordering::Release);
+        let _ = TIPO.compare_exchange(previo, nuevo, Ordering::AcqRel, Ordering::Acquire);
+    }
+    let muestra =
+        (1u64 << 63) | (u64::from(integrado) << 40) | (u64::from(ids) << 32) | u64::from(estilos);
+    MUESTRA.store(muestra, Ordering::Release);
+}
+
+#[cfg(target_os = "horizon")]
+use crate::log_mark;
+#[cfg(not(target_os = "horizon"))]
+fn log_mark(linea: &str) {
+    eprintln!("{linea}");
 }
 
 extern "C" fn cerrar() {
@@ -61,17 +94,21 @@ extern "C" fn cerrar() {
 
 pub fn iniciar() -> bool {
     if std::env::var("NVSW_VIBRACION").as_deref() != Ok("1") {
+        log_mark("[vibracion] desactivada por entorno");
         return false;
     }
     let Ok(mut hilo) = HILO.lock() else {
+        log_mark("[vibracion] fallo al tomar el bloqueo");
         return false;
     };
     if unsafe { atexit(cerrar) } != 0 {
+        log_mark("[vibracion] fallo al registrar el cierre");
         return false;
     }
     *hilo = std::thread::Builder::new()
         .name("nv-rumble".into())
         .spawn(ejecutar)
+        .map_err(|e| log_mark(&format!("[vibracion] fallo al iniciar hilo {e}")))
         .ok();
     hilo.is_some()
 }
@@ -85,17 +122,31 @@ fn valor(v: u32) -> [f32; 4] {
     ]
 }
 
+fn fallo(avisado: &mut bool, operacion: &str, estilo: u32, rc: u32) {
+    if !*avisado && TIPO.load(Ordering::Acquire) != SALIR {
+        *avisado = true;
+        log_mark(&format!(
+            "[vibracion] fallo {operacion} estilo={estilo} rc={rc:#010x}"
+        ));
+    }
+}
+
 fn ejecutar() {
+    let mut muestra = 0;
+    let mut avisado = false;
     let mut tipo = 0;
     let mut anterior = 0;
     let mut handles = [0u32; 2];
     loop {
         std::thread::sleep(Duration::from_millis(20));
+        let actual = MUESTRA.load(Ordering::Acquire);
         let destino = TIPO.load(Ordering::Acquire);
         if tipo != destino {
             if anterior != 0 {
-                unsafe {
-                    hidSendVibrationValues(handles.as_ptr(), [valor(0); 2].as_ptr(), 2);
+                let rc =
+                    unsafe { hidSendVibrationValues(handles.as_ptr(), [valor(0); 2].as_ptr(), 2) };
+                if rc != 0 {
+                    fallo(&mut avisado, "parar", tipo & ESTILO, rc);
                 }
             }
             tipo = 0;
@@ -103,27 +154,48 @@ fn ejecutar() {
             if destino == SALIR {
                 return;
             }
-            if destino == 0 {
+        }
+        if actual != muestra && destino != SALIR {
+            muestra = actual;
+            avisado = false;
+            let ids = (actual >> 32) as u8;
+            let integrado = (actual >> 40) & 1;
+            let estilos = actual as u32;
+            log_mark(&format!(
+                "[vibracion] activa ids={ids:#x} handheld={integrado} estilos={estilos:#x} externo={} destino={}",
+                externo(ids, estilos),
+                destino & ESTILO
+            ));
+        }
+        if tipo != destino {
+            let estilo = destino & ESTILO;
+            if estilo == 0 {
+                tipo = destino;
                 continue;
             }
             // No1, sólo Pro Controller o Joy-Con dobles. No seleccionar el mando integrado.
-            if unsafe { hidInitializeVibrationDevices(handles.as_mut_ptr(), 2, 0, destino) } != 0 {
+            let rc = unsafe { hidInitializeVibrationDevices(handles.as_mut_ptr(), 2, 0, estilo) };
+            if rc != 0 {
+                fallo(&mut avisado, "iniciar", estilo, rc);
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
             tipo = destino;
         }
-        if tipo == 0 {
+        if tipo & ESTILO == 0 {
             continue;
         }
         let v = vigente(&MOTORES, ahora_ms);
         if v != anterior && TIPO.load(Ordering::Acquire) == tipo {
-            if unsafe { hidSendVibrationValues(handles.as_ptr(), [valor(v); 2].as_ptr(), 2) } == 0 {
+            let rc = unsafe { hidSendVibrationValues(handles.as_ptr(), [valor(v); 2].as_ptr(), 2) };
+            if rc == 0 {
+                avisado = false;
                 anterior = v;
             } else {
                 unsafe {
                     hidSendVibrationValues(handles.as_ptr(), [valor(0); 2].as_ptr(), 2);
                 }
+                fallo(&mut avisado, "enviar", tipo & ESTILO, rc);
                 tipo = 0;
                 anterior = 0;
                 std::thread::sleep(Duration::from_millis(200));
@@ -160,4 +232,47 @@ fn una_orden_nueva_no_se_borra_al_vencer_la_anterior() {
     });
     assert_eq!(v, 0);
     assert_eq!(vigente(&orden, || 2001), 7);
+}
+
+#[cfg(test)]
+#[test]
+fn seleccion_y_cambios_de_mando() {
+    let casos = [
+        (0, 2, 0), // Lite sola o Joy-Con acoplados
+        (1, 6, 4), // Lite con par separado
+        (1, 4, 4),
+        (1, 1, 1),
+        (1, 3, 1),
+        (1, 8, 0),
+        (1, 16, 0),
+        (1, 10, 0),
+        (1, 18, 0),
+        (0, 0, 0),
+        (0, 4, 0),
+        (2, 1, 0),
+        (1, 5, 0),
+        (1, 0x104, 0),
+    ];
+    for (ids, estilos, esperado) in casos {
+        let tipo = externo(ids, estilos);
+        assert_eq!(tipo, esperado, "ids={ids} estilos={estilos}");
+        for (_, _, anterior) in casos {
+            let nuevo = siguiente(anterior, tipo);
+            assert_eq!(nuevo & ESTILO, esperado);
+            assert_eq!(nuevo == anterior, anterior == esperado);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn reconexion_rapida_y_cierre() {
+    for tipo in [1, 4] {
+        let activo = siguiente(0, tipo);
+        let vuelta = siguiente(siguiente(activo, 0), tipo);
+        assert_ne!(activo, vuelta);
+        assert_eq!(vuelta & ESTILO, tipo);
+        assert_eq!(siguiente(SALIR, tipo), SALIR);
+        assert_eq!(siguiente(u32::MAX & !ESTILO, tipo), tipo);
+    }
 }

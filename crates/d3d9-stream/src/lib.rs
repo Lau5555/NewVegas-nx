@@ -42,6 +42,7 @@ pub mod wire;
 pub use cmd::{Backend, Cmd, Data, Handle, Native, Rect, Reply, Rows};
 pub mod native;
 pub mod scene;
+pub mod vejez;
 pub use digest::{DrawSnapshot, StateDigest};
 pub use kept::Kept;
 pub use runner::{stop_render_at_exit, CutWaiter, RenderStop, Settings, Slot, Stream, IDLE_POLL};

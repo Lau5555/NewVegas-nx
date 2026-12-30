@@ -331,6 +331,9 @@ Falta, en la próxima build: que el registro no diga `runs as a test`, que la p�
 
 - **PGO (b257, 25/12):** misma versión con y sin perfil, ABBA, dos pasadas: celdas −0,1 % y +0,7 % a favor de la normal; casa, salón y Wrangler entre −1,2 % y +2,5 % para PGO, todo dentro del ruido. La ruta de peleas se
   canceló por pedido del usuario: ahí no hay dato. Rama `local/switch-b257-pgo`.
+- **PGO con O3 y ThinLTO juntos (0.283, 30/12), sin límite de 30, ABBA contra la b275:** exterior girando +3,5 % en las dos pasadas (99 % de 45,0 a
+  37,6 ms, pero peor cuadro de 60 a 73 ms); quieto adentro y afuera, dentro del ruido. En pelea, a igual cantidad de dibujos, igual (1.500 a 1.750 dibujos:
+  69,8 ms la normal y 69,3 la de PGO; con 1.750 a 2.000, 75,7 contra 79,6). Memoria libre mínima 868 MiB contra 943, y el NRO pasa de 125 a 175 MB. No se adopta.
 
 `HAVOK:fMaxTime=0.0333` (−11 a −23 %) · `bTaskletActorSceneGraphUpdates` y `NV_PAR_BONES` (sin ganancia clara) · `NVSW_SHADERS_JUNTOS=0` (igual) · `NVSW_PRIORIDADES` para el hilo de dibujo (pelea y celdas, igual) · partículas en otro hilo (`bUseThreadedParticleSystem`, 22,40 contra 22,40 FPS) · `NVSW_BARRERA_LIGERA=1` (celdas, +0,3 %, ruido) · mover trabajo del hilo 32 al 31
 antes del paso (ya está repartido) · bajar gráficos o animar menos seguido a los personajes lejanos (decisión del usuario).

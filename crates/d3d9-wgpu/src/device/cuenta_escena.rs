@@ -59,11 +59,25 @@ impl Operacion {
     }
 }
 
+/// What the thread's core did meanwhile: idle while the thread did not run, the thread was waiting for something;
+/// busy, other threads had the core.
+fn nucleo(antes: Option<(u32, u64)>, ahora: Option<(u32, u64)>) -> String {
+    match (antes, ahora) {
+        (Some((a, t0)), Some((b, t1))) if a == b => {
+            format!("núcleo {a} libre {:.1} ms", t1.saturating_sub(t0) as f64 / 1e6)
+        }
+        (Some((a, _)), Some((b, _))) => format!("pasó del núcleo {a} al {b}"),
+        _ => "núcleo sin dato".to_owned(),
+    }
+}
+
 /// One `Scene`'s times.
 pub(super) struct Cuenta {
     umbral: u64,
     inicio: u64,
     cpu: Option<u64>,
+    /// The core it started on and that core's idle time ([`hitch::core_idle`]).
+    nucleo: Option<(u32, u64)>,
     marca: u64,
     dibujos: u32,
     preparar: u64,
@@ -77,7 +91,9 @@ impl Cuenta {
     /// Starts a `Scene`'s count; `None` when the option is off.
     pub(super) fn nueva() -> Option<Self> {
         let umbral = encendido()?;
-        Some(Self::desde(umbral, hitch::mark(), hitch::thread_cpu()))
+        let mut c = Self::desde(umbral, hitch::mark(), hitch::thread_cpu());
+        c.nucleo = hitch::core_idle();
+        Some(c)
     }
 
     fn desde(umbral: u64, inicio: u64, cpu: Option<u64>) -> Self {
@@ -85,6 +101,7 @@ impl Cuenta {
             umbral,
             inicio,
             cpu,
+            nucleo: None,
             marca: inicio,
             dibujos: 0,
             preparar: 0,
@@ -123,8 +140,8 @@ impl Cuenta {
         }
     }
 
-    /// The `Scene` is over: its line, when it took long enough.
-    pub(super) fn terminar(self) {
+    /// The `Scene` of frame `cuadro` is over: its line, when it took long enough.
+    pub(super) fn terminar(self, cuadro: u64) {
         static ESCRITAS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let ahora = hitch::mark();
         if ahora.saturating_sub(self.inicio) < self.umbral
@@ -136,7 +153,8 @@ impl Cuenta {
             .cpu
             .and_then(|c| Some(hitch::thread_cpu()?.saturating_sub(c)));
         if let Some(linea) = self.linea(ahora, cpu) {
-            eprintln!("{linea}");
+            let nucleo = nucleo(self.nucleo, hitch::core_idle());
+            eprintln!("{linea}; cuadro {cuadro}, {nucleo}");
         }
     }
 
@@ -182,6 +200,13 @@ mod tests {
             assert_eq!(umbral(t), None, "{t:?}");
         }
         assert_eq!(umbral(Some(" 100 ")), Some(100_000_000));
+    }
+
+    #[test]
+    fn the_core_is_only_compared_with_itself() {
+        assert_eq!(nucleo(Some((1, 5_000_000)), Some((1, 105_000_000))), "núcleo 1 libre 100.0 ms");
+        assert_eq!(nucleo(Some((1, 5)), Some((2, 9))), "pasó del núcleo 1 al 2");
+        assert_eq!(nucleo(None, Some((2, 9))), "núcleo sin dato");
     }
 
     #[test]

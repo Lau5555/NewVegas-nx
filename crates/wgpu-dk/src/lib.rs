@@ -32,6 +32,7 @@ mod hdr_limpio;
 mod memoria;
 mod nativo;
 mod objetos;
+pub mod esperas;
 #[cfg(target_os = "horizon")]
 pub mod overlay;
 mod paquete;
@@ -180,6 +181,43 @@ pub(crate) mod stats {
 /// Las cuentas (veces, nanosegundos) desde la última llamada.
 pub fn take_stats() -> [(u64, u64); STAT_NAMES.len()] {
     std::array::from_fn(|i| (stats::CUENTA[i].swap(0, Ordering::Relaxed), stats::NS[i].swap(0, Ordering::Relaxed)))
+}
+
+/// b279, `NVSW_ESPERAS=1`: qué esperó el hilo de la cola al presentar y al enviar desde la última llamada (tiempos en ns).
+/// El orden es el de `esp_*` en `native/bridge.c`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Esperas {
+    pub presentes: u64,
+    pub presente_candado: u64,
+    pub presente_imagen: u64,
+    pub presente_valla: u64,
+    pub presente_valla_max: u64,
+    pub presente_vallas: u64,
+    /// Vallas que no pasaron en su plazo.
+    pub presente_sin_pasar: u64,
+    pub presente_cpu: u64,
+    pub envios: u64,
+    pub envio_lugar: u64,
+    pub envio_lugar_max: u64,
+    pub envio_candado: u64,
+    pub envio_total: u64,
+    pub envio_cpu: u64,
+    /// Procesador del hilo de la cola entre presentes.
+    pub hilo_cpu: u64,
+}
+
+/// `None` con la opción apagada o fuera de la consola.
+pub fn tomar_esperas() -> Option<Esperas> {
+    #[cfg(target_os = "horizon")]
+    {
+        let mut e = Esperas::default();
+        // SAFETY: `Esperas` son los quince u64 que escribe el puente, en su orden.
+        let hay = unsafe { ffi::dkp_wait_stats((&raw mut e).cast()) };
+        hay.then_some(e)
+    }
+    #[cfg(not(target_os = "horizon"))]
+    None
 }
 
 /// Del puente anterior: no hay pozo de chunks ni candado de envío en este backend.

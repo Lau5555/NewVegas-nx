@@ -676,6 +676,8 @@ struct Perf {
     espera: std::time::Duration,
     /// Bloque 92: las cuentas de `d3d9_stream::hitch` al empezar la ventana (son acumuladas).
     hitch: [u64; hitch::COUNTS],
+    /// b279: el procesador usado por este hilo al empezar la ventana, con `NVSW_ESPERAS=1`.
+    cpu: Option<u64>,
     /// Bloque 77: `perf.txt` abierto una vez y nunca cerrado (como `latido.txt`). Hasta el 76 se
     /// abría y cerraba en cada línea desde el hilo principal, en medio de `present`: abrir un
     /// archivo de la SD puede quedarse esperando si la tarjeta se traba (los ports de renut y
@@ -704,6 +706,7 @@ impl Default for Perf {
                 hitch::set_on(true);
                 hitch::snapshot()
             },
+            cpu: None,
             archivo: None,
             escritura: std::time::Duration::ZERO,
         }
@@ -12794,6 +12797,16 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     line.trim_end_matches('\n'),
                     self.perf.escritura.as_secs_f64() * 1000.0
                 );
+                #[cfg(target_os = "horizon")]
+                let line = match wgpu_deko3d::tomar_esperas() {
+                    Some(e) => {
+                        let cpu = hitch::thread_cpu();
+                        let antes = std::mem::replace(&mut self.perf.cpu, cpu);
+                        let render = cpu.zip(antes).map(|(a, b)| a.saturating_sub(b));
+                        line + &wgpu_deko3d::esperas::linea(&e, render, frames)
+                    }
+                    None => line,
+                };
                 let antes_de_escribir = std::time::Instant::now();
                 if self.perf.archivo.is_none() {
                     self.perf.archivo = std::fs::OpenOptions::new()

@@ -457,6 +457,30 @@ pub fn thread_cpu() -> Option<u64> {
     }
 }
 
+/// This thread's core and the time that core has been idle (ns): what a thread that is not running left its core doing.
+/// The kernel only tells the current core's. `None` where there is no such count.
+pub fn core_idle() -> Option<(u32, u64)> {
+    #[cfg(all(target_os = "horizon", target_arch = "aarch64"))]
+    {
+        unsafe extern "C" {
+            fn svcGetInfo(out: *mut u64, id: u32, handle: u32, id1: u64) -> u32;
+            fn svcGetCurrentProcessorNumber() -> u32;
+        }
+        /// libnx's `InfoType_IdleTickCount`, asked without a handle; `u64::MAX`: the current core.
+        const IDLE_TICKS: u32 = 10;
+        let mut t = 0u64;
+        // SAFETY: queries of the current core into a local.
+        let (core, ok) = unsafe {
+            (svcGetCurrentProcessorNumber(), svcGetInfo(&mut t, IDLE_TICKS, 0, u64::MAX) == 0)
+        };
+        ok.then(|| (core, (u128::from(t) * 625 / 12) as u64))
+    }
+    #[cfg(not(all(target_os = "horizon", target_arch = "aarch64")))]
+    {
+        None
+    }
+}
+
 /// The line of a chunk that took `ns`, `cpu` of them running: with little of it running the thread was waiting or
 /// did not have its core; with nearly all of it, it was working. `None` below [`SLOW_CHUNK_NS`].
 pub fn slow_chunk(ns: u64, cpu: Option<u64>, longest: (&str, u64)) -> Option<String> {

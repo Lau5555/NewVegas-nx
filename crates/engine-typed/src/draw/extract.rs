@@ -831,6 +831,9 @@ struct ExtractState {
     /// `miss_reasons`).
     skin_routes: [SkinStat; SKIN_ROUTES.len()],
     skin_misses: [u64; 6],
+    /// Switch (b279): the rigid draws refused for their light's changes, those whose last template still matched, and
+    /// how many of these are of a pass in [`PASADAS_DUDOSAS`]. Counted only with the statistics on.
+    rigidos: [u64; 3],
     /// Switch (b278): the operations of [`submit_op`] the renderer didn't take, from the start.
     ops_lost: u64,
 }
@@ -920,6 +923,7 @@ impl Default for ExtractState {
             skins_followed: 0,
             skin_routes: [SkinStat::default(); SKIN_ROUTES.len()],
             skin_misses: [0; 6],
+            rigidos: [0; 3],
             ops_lost: 0,
         }
     }
@@ -1199,6 +1203,9 @@ thread_local! {
     static STATE: RefCell<ExtractState> = RefCell::new(ExtractState::default());
 }
 
+/// Switch (b279): the passes whose templates left light registers unlike the reference's in the b278's image check.
+const PASADAS_DUDOSAS: [u32; 5] = [0x0c9, 0x0cd, 0x132, 0x248, 0x24a];
+
 #[inline(always)]
 fn stats_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -1389,6 +1396,7 @@ pub fn end_world(e: &mut Engine) {
                 std::mem::take(&mut st.skin_routes),
                 std::mem::take(&mut st.skin_misses),
                 st.ops_lost,
+                std::mem::take(&mut st.rigidos),
             );
             st.property_changes = [0; PROPERTY_FIELDS.len()];
             st.stats_by_vtable.clear();
@@ -1439,6 +1447,12 @@ pub fn end_world(e: &mut Engine) {
         );
         // (The whole window's, not a frame's: a refused one isn't tried again for 300 frames.)
         let _ = write!(t, "\n  capturas con piel en la ventana: {}", skins.0);
+        let _ = write!(
+            t,
+            "\n  rígidos frenados por luz inestable en la ventana: {}; con la última plantilla todavía igual: {} ({} en \
+             pasadas dudosas)",
+            skins.5[0], skins.5[1], skins.5[2]
+        );
         let _ = write!(
             t,
             "; por: nuevo {} hdr {} luz {} propiedad {} malla {}; órdenes perdidas {}",
@@ -2003,8 +2017,11 @@ where
         };
 
         let frame = st.frame_count;
+        // Switch (b279): with the statistics on, a refused rigid draw goes on to the checks below, only to count it.
+        let mut contar = false;
         if let Some(&(count, until)) = st.unstable.get(&key) {
-            if count >= REFUSED && until > frame {
+            contar = stats_on() && skinned.is_none() && count > REFUSED && until > frame;
+            if count >= REFUSED && until > frame && !contar {
                 return Probe::Ineligible(if skinned.is_some() && count == REFUSED {
                     "piel: rechazada"
                 } else if skinned.is_some() {
@@ -2060,6 +2077,8 @@ where
             {
                 Some(3)
             }
+            // Nothing is drawn from it nor marked as used.
+            Some(_) if contar => None,
             Some(c) => {
                 c.usado = frame;
                 let template_id = c.template_id;
@@ -2207,6 +2226,14 @@ where
                     *count += u64::from(changed);
                 }
             }
+        }
+        if contar {
+            st.rigidos[0] += 1;
+            if miss_reason.is_none() {
+                st.rigidos[1] += 1;
+                st.rigidos[2] += u64::from(PASADAS_DUDOSAS.contains(&pass_type));
+            }
+            return Probe::Ineligible("luz inestable");
         }
         if miss_reason == Some(3) {
             if stats_on() {

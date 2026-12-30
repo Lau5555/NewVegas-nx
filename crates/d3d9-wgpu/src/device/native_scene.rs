@@ -570,7 +570,7 @@ impl Device {
             c.escena(cpu_inicial, d3d9_stream::hitch::thread_cpu());
         }
         if let Some(c) = cuenta {
-            c.terminar();
+            c.terminar(self.presents);
         }
 
         // Restore Device::regs cleanly so Device::st and subsequent reference draws stay exact.

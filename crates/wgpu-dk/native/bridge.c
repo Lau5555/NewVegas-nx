@@ -116,6 +116,51 @@ void dkp_bind_stats(uint64_t *out) {
     for (int i = 0; i < 3; ++i)
         out[i] = __atomic_load_n(&bind_diff_stats[i], __ATOMIC_RELAXED);
 }
+// b279: `NVSW_ESPERAS=1`, what the queue thread waits for in dkp_present and dkp_submit (off: no clock is read).
+// Times in ticks until dkp_wait_stats; the order is `Esperas`' in lib.rs.
+enum { esp_presentes, esp_p_candado, esp_p_imagen, esp_p_valla, esp_p_valla_max, esp_p_vallas, esp_p_sin_pasar,
+       esp_p_cpu, esp_envios, esp_e_lugar, esp_e_lugar_max, esp_e_candado, esp_e_total, esp_e_cpu, esp_hilo_cpu,
+       esp_count };
+static uint64_t esp[esp_count];
+static int esp_state = -1; // -1: not read yet; 0 off; 1 on
+static bool esp_on(void) {
+    int s = __atomic_load_n(&esp_state, __ATOMIC_RELAXED);
+    if (s < 0) {
+        const char *v = getenv("NVSW_ESPERAS");
+        s = v && v[0] == '1' && v[1] == 0;
+        __atomic_store_n(&esp_state, s, __ATOMIC_RELAXED);
+    }
+    return s != 0;
+}
+static inline uint64_t esp_now(bool on) {
+    return on ? armGetSystemTick() : 0;
+}
+// This thread's processor time in ticks, on every core (InfoType_ThreadTickCount, 13.0.0 on); 0: no such count.
+static uint64_t esp_cpu(bool on) {
+    uint64_t t = 0;
+    if (!on || R_FAILED(svcGetInfo(&t, 25, CUR_THREAD_HANDLE, UINT64_MAX)))
+        return 0;
+    return t;
+}
+static void esp_add(int i, uint64_t n) {
+    __atomic_fetch_add(&esp[i], n, __ATOMIC_RELAXED);
+}
+// Only the queue thread writes a maximum; a reset that crosses it loses one sample.
+static void esp_top(int i, uint64_t n) {
+    if (n > __atomic_load_n(&esp[i], __ATOMIC_RELAXED))
+        __atomic_store_n(&esp[i], n, __ATOMIC_RELAXED);
+}
+// The counts since the last call, times in ns; false with the option off.
+bool dkp_wait_stats(uint64_t *out) {
+    if (!esp_on())
+        return false;
+    for (int i = 0; i < esp_count; ++i) {
+        const uint64_t n = __atomic_exchange_n(&esp[i], 0, __ATOMIC_RELAXED);
+        const bool plain = i == esp_presentes || i == esp_p_vallas || i == esp_p_sin_pasar || i == esp_envios;
+        out[i] = plain ? n : armTicksToNs(n);
+    }
+    return true;
+}
 #define bind_count(i) __atomic_fetch_add(&bind_diff_stats[i], 1, __ATOMIC_RELAXED)
 
 // What the backend holds now: blocks made and not destroyed, and their bytes (a parked block still
@@ -1982,9 +2027,14 @@ bool dkp_submit(void *ptr, const void *const *commands, size_t count, void *fenc
         return false;
 
     uint64_t started = armGetSystemTick();
+    const bool timed = esp_on();
+    const uint64_t cpu = esp_cpu(timed);
     if (gpu_wait_unlocked)
         wait_room_unlocked(ctx, gpfifo_batch_entries);
+    const uint64_t before_lock = esp_now(timed);
+    uint64_t room = timed ? before_lock - started : 0;
     mutexLock(&ctx->queue_lock);
+    const uint64_t locked = esp_now(timed);
     bool ok = false;
     PendingFence *pending = NULL;
     bool attached = false;
@@ -2004,7 +2054,9 @@ bool dkp_submit(void *ptr, const void *const *commands, size_t count, void *fenc
     pending->value = value;
     // Segments go to the queue in batches of at most gpfifo_batch_entries gpfifo entries, each
     // started once the ring has room for a whole batch.
-    if (!make_room_locked(ctx, gpfifo_batch_entries))
+    bool made = make_room_locked(ctx, gpfifo_batch_entries);
+    room += esp_now(timed) - locked;
+    if (!made)
         goto done;
     uint32_t batched = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -2013,7 +2065,12 @@ bool dkp_submit(void *ptr, const void *const *commands, size_t count, void *fenc
             // The queue adds an entry or two of its own per list.
             const uint32_t entries = cmd->list_entries[j] + 2;
             if (batched && batched + entries > gpfifo_batch_entries) {
-                if (!kick_locked(ctx, batched) || !make_room_locked(ctx, gpfifo_batch_entries))
+                if (!kick_locked(ctx, batched))
+                    goto done;
+                const uint64_t asked = esp_now(timed);
+                made = make_room_locked(ctx, gpfifo_batch_entries);
+                room += esp_now(timed) - asked;
+                if (!made)
                     goto done;
                 batched = 0;
             }
@@ -2044,6 +2101,14 @@ done:
         lose_queue_locked(ctx);
     mutexUnlock(&ctx->queue_lock);
     stat_end(stat_submit, started);
+    if (timed) {
+        esp_add(esp_envios, 1);
+        esp_add(esp_e_lugar, room);
+        esp_top(esp_e_lugar_max, room);
+        esp_add(esp_e_candado, locked - before_lock);
+        esp_add(esp_e_total, armGetSystemTick() - started);
+        esp_add(esp_e_cpu, esp_cpu(true) - cpu);
+    }
     return ok;
 }
 
@@ -2641,7 +2706,10 @@ bool dkp_present(void *ptr, int slot) {
     if (!swapchain || slot < 0)
         return false;
     Context *ctx = swapchain->ctx;
+    const bool timed = esp_on();
+    const uint64_t cpu = esp_cpu(timed), t0 = esp_now(timed);
     mutexLock(&ctx->queue_lock);
+    const uint64_t t1 = esp_now(timed);
     bool ok = queue_healthy_locked(ctx);
     bool wait = false;
     DkFence earlier;
@@ -2650,6 +2718,7 @@ bool dkp_present(void *ptr, int slot) {
         dkQueuePresentImage(ctx->queue, swapchain->native, slot);
         ok = queue_healthy_locked(ctx);
     }
+    const uint64_t t2 = esp_now(timed);
     if (ok && frames_paced) {
         // The frame's last kickoff says when the GPU is past it; none left: it already is.
         const uint32_t at = ctx->frames_presented % 4;
@@ -2665,7 +2734,27 @@ bool dkp_present(void *ptr, int slot) {
     }
     mutexUnlock(&ctx->queue_lock);
     // Without the lock, as wait_room_unlocked (a DkFence is a value). A GPU that takes longer only loses the pace.
+    const uint64_t t3 = esp_now(timed);
+    DkResult passed = DkResult_Success;
     if (wait)
-        dkFenceWait(&earlier, 250000000);
+        passed = dkFenceWait(&earlier, 250000000);
+    if (timed) {
+        const uint64_t t4 = armGetSystemTick(), after = esp_cpu(true);
+        esp_add(esp_presentes, 1);
+        esp_add(esp_p_candado, t1 - t0);
+        esp_add(esp_p_imagen, t2 - t1);
+        if (wait) {
+            esp_add(esp_p_valla, t4 - t3);
+            esp_top(esp_p_valla_max, t4 - t3);
+            esp_add(esp_p_vallas, 1);
+            esp_add(esp_p_sin_pasar, passed != DkResult_Success);
+        }
+        esp_add(esp_p_cpu, after - cpu);
+        // Everything the thread ran since its last present, this one included.
+        static uint64_t thread_before;
+        if (thread_before)
+            esp_add(esp_hilo_cpu, after - thread_before);
+        thread_before = after;
+    }
     return ok;
 }

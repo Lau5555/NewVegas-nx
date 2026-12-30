@@ -221,6 +221,8 @@ unsafe extern "C" {
     pub fn dkp_chunk_pool_limit() -> u32;
     pub fn dkp_submit_unlocked() -> bool;
     pub fn dkp_stats(out: *mut u64);
+    /// b279: [`crate::Esperas`]; `false` con `NVSW_ESPERAS` apagada.
+    pub fn dkp_wait_stats(out: *mut u64) -> bool;
     /// Plan 6b, E4b: atados, el mismo pipeline otra vez, pipeline nuevo con los mismos shaders.
     pub fn dkp_barrier_stats(out: *mut u64);
     pub fn dkp_bind_stats(out: *mut u64);

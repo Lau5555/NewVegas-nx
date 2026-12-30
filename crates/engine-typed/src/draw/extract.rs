@@ -831,15 +831,25 @@ struct ExtractState {
     /// `miss_reasons`).
     skin_routes: [SkinStat; SKIN_ROUTES.len()],
     skin_misses: [u64; 6],
+    /// Switch (b278): the operations of [`submit_op`] the renderer didn't take, from the start.
+    ops_lost: u64,
 }
 
 /// Switch (b278): how a skinned draw went, for the statistics: from its templates, captured, captured in vain, or the
 /// plain way.
-const SKIN_ROUTES: [&str; 4] = ["plantilla", "captura", "captura rechazada", "de siempre"];
+const SKIN_ROUTES: [&str; 5] = [
+    "plantilla",
+    "captura",
+    "captura rechazada",
+    "de siempre",
+    "control",
+];
 const SKIN_HIT: usize = 0;
 const SKIN_CAPTURED: usize = 1;
 const SKIN_REFUSED: usize = 2;
 const SKIN_PLAIN: usize = 3;
+/// Compared with its templates (`NVSW_ESCENA_COMPROBAR`), drawn the plain way.
+const SKIN_CHECK: usize = 4;
 
 /// The draws of a route, their partitions (0 where they aren't known) and their time.
 #[derive(Clone, Copy, Default)]
@@ -910,6 +920,7 @@ impl Default for ExtractState {
             skins_followed: 0,
             skin_routes: [SkinStat::default(); SKIN_ROUTES.len()],
             skin_misses: [0; 6],
+            ops_lost: 0,
         }
     }
 }
@@ -1377,6 +1388,7 @@ pub fn end_world(e: &mut Engine) {
                 refusals,
                 std::mem::take(&mut st.skin_routes),
                 std::mem::take(&mut st.skin_misses),
+                st.ops_lost,
             );
             st.property_changes = [0; PROPERTY_FIELDS.len()];
             st.stats_by_vtable.clear();
@@ -1429,8 +1441,8 @@ pub fn end_world(e: &mut Engine) {
         let _ = write!(t, "\n  capturas con piel en la ventana: {}", skins.0);
         let _ = write!(
             t,
-            "; por: nuevo {} hdr {} luz {} propiedad {} malla {}",
-            skins.3[0], skins.3[2], skins.3[3], skins.3[4], skins.3[5]
+            "; por: nuevo {} hdr {} luz {} propiedad {} malla {}; órdenes perdidas {}",
+            skins.3[0], skins.3[2], skins.3[3], skins.3[4], skins.3[5], skins.4
         );
         for (route, stat) in SKIN_ROUTES.iter().zip(skins.2) {
             let _ = write!(
@@ -2101,7 +2113,6 @@ where
                         .push((alpha_row.register | ONLY_ALPHA, row));
                 }
                 if let (Some(draw), Some(registers)) = (skinned, c_skin) {
-                    st.skins_followed += 1;
                     let mut check = false;
                     if check_every() != 0 {
                         st.check_count += 1;
@@ -2113,6 +2124,7 @@ where
                     if !fits {
                         return Probe::Ineligible("piel: huesos");
                     }
+                    st.skins_followed += 1;
                     return Probe::Skinned(Box::new(SkinHit {
                         registers,
                         template_id,
@@ -2175,7 +2187,6 @@ where
         if let Some(reason) = miss_reason {
             if stats_on() {
                 st.miss_reasons[reason] += 1;
-                st.skin_misses[reason] += u64::from(skinned.is_some());
                 let changed = match st.cache.get(&key) {
                     Some(c) if reason == 4 => [
                         c.shader_prop != shader_prop,
@@ -2234,6 +2245,9 @@ where
                 *entry = (u64::MAX, frame + 300);
                 return Probe::Ineligible("luz inestable");
             }
+        }
+        if let (Some(reason), true) = (miss_reason, skinned.is_some() && stats_on()) {
+            st.skin_misses[reason] += 1;
         }
         Probe::Cold {
             key,
@@ -2369,6 +2383,9 @@ where
                     e,
                     &SceneOp::CheckNext(Box::new(ExtractedScene::with_capacity(0))),
                 );
+                if let Some(start) = t0 {
+                    record_skin(skinned.as_ref(), SKIN_CHECK, start);
+                }
                 return true;
             }
             if e.global::<u32>(CURRENT_SHADER) != 0 {
@@ -2761,7 +2778,8 @@ fn submit_op(e: &mut Engine, op: &SceneOp) {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         op.encode_into(&mut st.encode_buf);
-        let _ = native_renderer::submit_scene(e, &st.encode_buf);
+        let sent = native_renderer::submit_scene(e, &st.encode_buf);
+        st.ops_lost += u64::from(!sent);
     });
 }
 

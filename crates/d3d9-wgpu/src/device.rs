@@ -6347,14 +6347,19 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 if self.capture_next.is_some() {
                     self.maybe_capture_template(&p);
                 }
-                if self.comprobacion.espera() {
+                let comprobado = self.comprobacion.espera();
+                if comprobado {
                     self.comprobar_plantilla(&p);
                 }
+                let antes = self.skipped;
                 self.execute_draw(&p, up.map(|u| u.0), None, false);
+                if comprobado && self.skipped != antes {
+                    self.comprobacion.descartado();
+                }
             }
             None => {
                 self.skipped += 1;
-                self.comprobacion.omitido();
+                self.plantilla_omitida();
             }
         }
     }

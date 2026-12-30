@@ -206,8 +206,19 @@ impl Device {
             self.regs.escritos = escritos;
         } else {
             self.comprobacion.sobrantes += 1;
+            self.comprobacion.corrida = true;
         }
         self.comprobacion.proxima = Some(scene);
+    }
+
+    /// The plain way skipped the draw that was due: its bones aren't the next one's.
+    pub(super) fn plantilla_omitida(&mut self) {
+        let k = self.comprobacion.siguiente;
+        self.comprobacion.omitido();
+        if let (Some(scene), Some(escritos)) = (&self.comprobacion.proxima, &mut self.regs.escritos)
+        {
+            olvidar_filas(scene, k, &mut escritos[0]);
+        }
     }
 
     /// Compares `p` with draw `k` of `scene`: the constants its shaders name, its textures, buffers and states.
@@ -405,9 +416,6 @@ impl Device {
             if distinto {
                 c.anotar(pasada, nombre.into(), [0.0; 4], [1.0; 4]);
             }
-        }
-        if c.vistos % 2000 == 0 {
-            c.decir();
         }
     }
 
@@ -609,6 +617,18 @@ pub(super) struct Comprobacion {
     faltantes: u64,
     omitidos: u64,
     sin_plantilla: u64,
+    /// Los que se compararon y después no se dibujaron.
+    descartados: u64,
+    /// Las series (un `CheckNext` cada una), las de varias partes con las que pedían, y las que no llegaron enteras.
+    series: u64,
+    con_partes: u64,
+    pedidas: u64,
+    incompletas: u64,
+    /// La serie en marcha: si perdió la cuenta de sus partes, y lo que difiere hasta ahora.
+    corrida: bool,
+    serie: Vec<(u16, String, [f32; 4], [f32; 4])>,
+    /// `vistos` y `series` del último informe.
+    dicho: (u64, u64),
     vistos: u64,
     filas: std::collections::BTreeMap<(u16, String), Diferencia>,
 }
@@ -631,17 +651,55 @@ impl Comprobacion {
     /// Empieza con `proxima`, o termina sin ella.
     fn armar(&mut self, proxima: Option<Box<ExtractedScene>>) {
         if let Some(antes) = std::mem::replace(&mut self.proxima, proxima) {
-            self.faltantes += antes.len().saturating_sub(self.siguiente) as u64;
+            self.cerrar(antes.len());
         }
         self.siguiente = 0;
     }
 
-    /// El camino de siempre omitió el dibujo que tocaba.
-    pub(super) fn omitido(&mut self) {
-        if self.proxima.is_some() {
-            self.siguiente += 1;
-            self.omitidos += 1;
+    /// Termina la serie de `pedidas` dibujos. Si alguno faltó o sobró, los demás pueden estar comparados con la
+    /// parte de al lado: lo que difiere se anota aparte.
+    fn cerrar(&mut self, pedidas: usize) {
+        let faltan = pedidas.saturating_sub(self.siguiente) as u64;
+        self.faltantes += faltan;
+        self.series += 1;
+        if pedidas > 1 {
+            self.con_partes += 1;
+            self.pedidas += pedidas as u64;
         }
+        let incompleta = std::mem::take(&mut self.corrida) || faltan > 0;
+        self.incompletas += u64::from(incompleta);
+        for (pasada, que, plantilla, real) in std::mem::take(&mut self.serie) {
+            let que = if incompleta {
+                format!("{que} (serie incompleta)")
+            } else {
+                que
+            };
+            self.sumar(pasada, que, plantilla, real);
+        }
+        // Por series también: si nada llega a compararse, `vistos` no avanza.
+        if self.vistos - self.dicho.0 >= 2000 || self.series - self.dicho.1 >= 500 {
+            self.dicho = (self.vistos, self.series);
+            self.decir();
+        }
+    }
+
+    /// El camino de siempre omitió el dibujo que tocaba.
+    fn omitido(&mut self) {
+        let Some(scene) = &self.proxima else {
+            return;
+        };
+        if self.siguiente < scene.len() {
+            self.omitidos += 1;
+        } else {
+            self.sobrantes += 1;
+        }
+        self.siguiente += 1;
+        self.corrida = true;
+    }
+
+    /// El dibujo recién comparado no llegó a dibujarse.
+    pub(super) fn descartado(&mut self) {
+        self.descartados += 1;
     }
 
     fn anotar(&mut self, pasada: u16, que: String, plantilla: [f32; 4], real: [f32; 4]) {
@@ -650,6 +708,10 @@ impl Comprobacion {
         } else {
             que
         };
+        self.serie.push((pasada, que, plantilla, real));
+    }
+
+    fn sumar(&mut self, pasada: u16, que: String, plantilla: [f32; 4], real: [f32; 4]) {
         let d = self.filas.entry((pasada, que)).or_default();
         let cuanto = (plantilla.iter().zip(&real))
             .map(|(a, b)| (a - b).abs() / a.abs().max(b.abs()).max(1e-3))
@@ -683,6 +745,11 @@ impl Comprobacion {
             t,
             "\n  partes: {} después de la primera; {} de más, {} sin llegar, {} omitidas, {} sin plantilla",
             self.otras_partes, self.sobrantes, self.faltantes, self.omitidos, self.sin_plantilla
+        );
+        let _ = write!(
+            t,
+            "\n  series: {}, {} con varias partes ({} pedidas); {} incompletas; {} comparados sin dibujar",
+            self.series, self.con_partes, self.pedidas, self.incompletas, self.descartados
         );
         crate::say(&t);
     }
@@ -1423,5 +1490,24 @@ mod tests {
         c.armar(None);
         assert!(!c.espera());
         assert_eq!((c.omitidos, c.faltantes, c.siguiente), (1, 1, 0));
+        assert_eq!((c.series, c.pedidas, c.incompletas), (1, 2, 1));
+    }
+
+    #[test]
+    fn el_control_separa_las_series_incompletas() {
+        let mut c = Comprobacion::default();
+        for llegan in [2, 1, 3] {
+            c.armar(Some(Box::new(dos_partes())));
+            c.anotar(3, "x".into(), [0.0; 4], [1.0; 4]);
+            c.siguiente = llegan.min(2);
+            if llegan > 2 {
+                c.omitido();
+            }
+            c.armar(None);
+        }
+        let veces = |que: &str| c.filas[&(3, que.to_string())].veces;
+        assert_eq!((veces("x"), veces("x (serie incompleta)")), (1, 2));
+        assert_eq!((c.faltantes, c.sobrantes, c.omitidos), (1, 1, 0));
+        assert!(!c.corrida && c.serie.is_empty());
     }
 }

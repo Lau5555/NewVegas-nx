@@ -1171,7 +1171,10 @@ pub fn stats_menu_update_healing_mode(e: &mut Engine, this: Ptr) {
     let limb = mode != 0;
     let healing = field(e, at, HEALING_TILE);
     if healing != 0 && e.call(MANAGER_STATE_TEST, &args![]).bool() {
-        tile_set_int(e, healing, button, if limb { 0xa } else { 0xb });
+        // b275 (bloque 82): `text_box.xml` recorta el atlas desde `&default_accept;` (9): 9 es la
+        // letra A y 0xc la Y, las que tiene la Switch en el lugar de la B y la X de Xbox. La acción
+        // va por el botón, no por este número.
+        tile_set_int(e, healing, button, if limb { 9 } else { 0xc });
         let setting = if limb {
             LIMB_MODE_SETTING
         } else {

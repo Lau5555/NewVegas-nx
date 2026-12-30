@@ -59,6 +59,8 @@ fn pad() -> PadState {
 /// An engine with a 16-byte state and a 4-byte vibration in its memory, each filled with `0xaa`.
 fn engine() -> (Engine, u32, u32) {
     let mut e = Engine::new();
+    e.mem.map(RUMBLE_SETTING & !0xfff, 0x1000);
+    e.mem.write(RUMBLE_SETTING, &[1]);
     let state = e.mem.alloc(16);
     e.mem.write(state, &[0xaa; 16]);
     let vibration = e.mem.alloc(4);
@@ -238,6 +240,7 @@ fn a_pad_pulled_out_and_plugged_in_again() {
 #[test]
 fn rumble_reaches_the_pad() {
     let (mut e, _, vibration) = engine();
+    e.mem.write(RUMBLE_SETTING, &[1]);
     e.mem.write(vibration, &[0xff, 0x7f, 0x01, 0x80]);
     let fake = Fake::default();
     fake.0.lock().unwrap().pads[1] = Some(pad());
@@ -261,6 +264,15 @@ fn rumble_reaches_the_pad() {
         fake.0.lock().unwrap().vibrations,
         vec![(1, [0xff, 0x7f, 0x01, 0x80]), (1, [0; 4])]
     );
+    // b275: con la opción del juego apagada llegan ceros, y la memoria del juego no cambia.
+    e.mem.write(RUMBLE_SETTING, &[0]);
+    e.mem.write(vibration, &[0xff; 4]);
+    assert_eq!(
+        xinput_set_state(&mut e, 1, Ptr::new(vibration)),
+        ERROR_SUCCESS
+    );
+    assert_eq!(fake.0.lock().unwrap().vibrations.last(), Some(&(1, [0; 4])));
+    assert_eq!(e.mem.bytes(vibration, 4), vec![0xff; 4]);
     // Taking the source away is "no pad" again.
     set_source(&mut e, None);
     assert_eq!(
@@ -659,6 +671,8 @@ fn only_the_games_poll_uses_up_a_short_press() {
     }
     let mut e = Engine::new();
     e.mem.map(GAME_PAD_STATE & !0xfff, 0x1000);
+    e.mem.map(RUMBLE_SETTING & !0xfff, 0x1000);
+    e.mem.write(RUMBLE_SETTING, &[1]);
     e.mem.map(0x2_0000, 0x1000);
     install_system(&mut e, Some((Toque(true), "test")), Vec::new());
     assert_eq!(xinput_get_state(&mut e, 0, Ptr::new(0x2_0000)), ERROR_SUCCESS);

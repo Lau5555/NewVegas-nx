@@ -844,6 +844,8 @@ fn parse_xml(
 ) -> bool {
     let mut state = 0;
     let mut trait_id = 0;
+    // b275: el texto que sigue es el de un `<sub>`.
+    let mut in_sub = false;
     let mut index: u32 = 0;
     let mut used: u32 = 0;
     let mut line: i32 = 1;
@@ -884,6 +886,7 @@ fn parse_xml(
                     closing = true;
                 } else if ends_tag(e) {
                     if !tag_empty {
+                        in_sub = !closing && e.mem.cstr(tag).eq_ignore_ascii_case(b"sub");
                         add_pair(e, storage, i32::from(closing), tag, line, 0);
                     } else if !after_word {
                         xml_error(e, path, line, MSG_EMPTY_TAG_NAME);
@@ -895,6 +898,7 @@ fn parse_xml(
                     line += 1;
                 } else if c <= 0x20 {
                     if !tag_empty {
+                        in_sub = !closing && e.mem.cstr(tag).eq_ignore_ascii_case(b"sub");
                         add_pair(e, storage, i32::from(closing), tag, line, 0);
                         used = 0;
                         after_word = true;
@@ -1015,6 +1019,12 @@ fn parse_xml(
                                 last = last.wrapping_sub(1);
                             }
                             e.mem.set_u8(text + last + 1, 0);
+                            // b275: en las plantillas de los botones `<sub> &xbuttona; </sub>` no es una
+                            // letra, es la base del índice del ícono. Con la «A» puesta en la posición de
+                            // la «B» (bloque 82) la base se corría y el último botón quedaba sin ícono.
+                            if in_sub && e.mem.cstr(text).eq_ignore_ascii_case(b"&xbuttona;") {
+                                e.mem.write(text, b"9\0");
+                            }
                             if e.mem.i8(text) == i8::from_ne_bytes(b'&'.to_ne_bytes()) {
                                 if e.mem.i8(text + 1) == i8::from_ne_bytes(b'-'.to_ne_bytes()) {
                                     let known = typed_call!(

@@ -54,7 +54,6 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "Startup cache",
     ),
     ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
-    ("NVSW_VIBRACION", "Vibracion externa", "External rumble"),
     ("NVSW_RAYOS_PRFM", "Havok: anticipar rayos", "Havok: ray prefetch"),
     ("NVSW_EJES_FIJOS", "Havok: ejes fijos", "Havok: fixed axes"),
     ("NVSW_VELOCIDADES_PAR", "Havok: velocidades", "Havok: pair velocity"),
@@ -100,6 +99,10 @@ fn parse(text: &str) -> Option<[bool; N]> {
     let mut flags = [false; N];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (key, off) = line.strip_suffix("=0").map_or((line, false), |k| (k, true));
+        // b275: la vibracion la manda la opcion del juego; la linea de un archivo viejo no molesta.
+        if key == "NVSW_VIBRACION" {
+            continue;
+        }
         let i = OPTIONS.iter().position(|o| o.0 == key)?;
         if off != on_by_default(i) {
             return None;
@@ -288,9 +291,13 @@ mod tests {
     fn memory_fix_stays_on_unless_turned_off() {
         let i = OPTIONS.iter().position(|o| o.0 == "NVSW_TROZOS").unwrap();
         // Un archivo de la b271, que no la nombra, no la apaga.
-        assert!(!parse("NVSW_VIBRACION\n").unwrap()[i]);
+        assert!(!parse("NVSW_RETORNO\n").unwrap()[i]);
         assert!(parse("NVSW_TROZOS\n").is_none());
-        assert!(parse("NVSW_VIBRACION=0\n").is_none());
+        assert!(parse("NVSW_RETORNO=0\n").is_none());
+        // La opcion que se saco en la b275: se ignora y el resto del archivo vale.
+        let viejo = parse("NVSW_VIBRACION\nNVSW_RETORNO\n").unwrap();
+        assert_eq!(Some(viejo), parse("NVSW_RETORNO\n"));
+        assert_eq!(encode(&viejo), "NVSW_RETORNO\n");
         let mut p = Panel { row: i, ..Panel::default() };
         let mut keys = [false; 11];
         keys[4] = true;
@@ -305,10 +312,10 @@ mod tests {
         let keys = super::super::SWITCH_OPTIONS;
         let at = |k: &str| OPTIONS.iter().position(|o| o.0 == k).unwrap();
         let mut p = Panel::default();
-        p.saved[at("NVSW_VIBRACION")] = true;
+        p.saved[at("NVSW_RETORNO")] = true;
         assert!(!p.enable(&keys, |_| false) && p.failed && !p.saved[at(keys[0])]);
         assert!(p.enable(&keys, |s| parse(s).is_some()) && !p.failed);
-        assert!(keys.iter().all(|k| p.saved[at(k)]) && p.saved[at("NVSW_VIBRACION")]);
+        assert!(keys.iter().all(|k| p.saved[at(k)]) && p.saved[at("NVSW_RETORNO")]);
         assert_eq!(p.changed().len(), 3);
         // Ya encendidas: no se vuelve a escribir la tarjeta.
         assert!(p.enable(&keys, |_| panic!()));

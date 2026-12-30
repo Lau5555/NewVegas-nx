@@ -1032,7 +1032,8 @@ pub fn stats_menu_update_healing_mode(e: &mut Engine, this: Ptr) {
     }
     let limb = |e: &Engine| e.mem.u8(this.addr() + 0x2a0) != 0;
     if e.mem.u32(this.addr() + 0xb4) != 0 && e.call(FLAG_004B71D0, &args![]).bool() {
-        let button = if limb(e) { 0xa } else { 0xb };
+        // b275: las letras de la Switch en ese lugar (A y Y), como `stats_menu_update_healing_mode`.
+        let button = if limb(e) { 9 } else { 0xc };
         let id: u32 = e.global(XBOX_BUTTON_TRAIT_011DAD7C);
         let healing = e.mem.u32(this.addr() + 0xb4);
         set_int(e, healing, id, button);

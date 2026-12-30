@@ -291,7 +291,7 @@ impl Estado {
             let texto = self.texto(e, "Toggle");
             set_string(e, alternar, texto);
             let icono = self.rasgo(e, "_xbox_button");
-            set_int(e, alternar, icono, 9); // A
+            set_int(e, alternar, icono, 0xa); // la A de Xbox: en la Switch, la B
             if una_vez(e, alternar) {
                 // Un lugar arriba de «Move down».
                 let y = self.rasgo(e, "_y");

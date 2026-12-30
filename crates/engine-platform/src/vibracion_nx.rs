@@ -93,7 +93,8 @@ extern "C" fn cerrar() {
 }
 
 pub fn iniciar() -> bool {
-    if std::env::var("NVSW_VIBRACION").as_deref() != Ok("1") {
+    // b275: siempre lista; si vibra o no lo decide la opción del juego (`xinput::RUMBLE_SETTING`).
+    if std::env::var("NVSW_VIBRACION").as_deref() == Ok("0") {
         log_mark("[vibracion] desactivada por entorno");
         return false;
     }

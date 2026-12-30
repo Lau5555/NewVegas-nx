@@ -306,7 +306,7 @@ fn soltar_reserva() {
 /// El bloque de `scripts/patch.py` con el que se compiló: `log.txt` dice cuál corre, para no
 /// mirar la corrida de un build viejo creyendo que es la última.
 #[cfg(target_os = "horizon")]
-const PARCHE: u32 = 272;
+const PARCHE: u32 = 275;
 
 /// Bloque 73: la memoria de transferencia de nvdrv (`__nx_nv_transfermem_size`, weak en libnx con
 /// 8 MiB). nvservices guarda ahí lo de cada handle de nvmap, y deko3d hace un `DkMemBlock` por
@@ -2285,11 +2285,15 @@ fn main() {
     let data = data_folder();
     log(&format!("[nvhost] Data: {}", data.display()));
     preparar_mods(&data);
-    // Bloque 80: los íconos de los botones con las letras de la Switch (A↔B, X↔Y), antes de que el
-    // juego cree la primera textura.
-    match host::cambiar_iconos_del_mando(&data, log) {
-        Ok(n) => log(&format!("[nvhost] bloque 80: {n} íconos del mando listos para cambiar (A<->B, X<->Y)")),
-        Err(e) => log(&format!("[nvhost] bloque 80: los íconos quedan como Xbox: {e}")),
+    // b275: los símbolos de la Switch (L, R, ZL, ZR, +, − y las palancas), antes de que el juego
+    // cree la primera textura. `NVSW_SIMBOLOS=0` deja los de Xbox.
+    if std::env::var("NVSW_SIMBOLOS").is_ok_and(|v| v.trim() == "0") {
+        log("[nvhost] símbolos: apagados con NVSW_SIMBOLOS=0");
+    } else {
+        match host::cambiar_iconos_del_mando(&data, log) {
+            Ok(n) => log(&format!("[nvhost] símbolos de la Switch: {n} texturas listas para cambiar")),
+            Err(e) => log(&format!("[nvhost] símbolos: quedan los de Xbox: {e}")),
+        }
     }
     // La elección de arreglos del jugador: la de fábrica (`vanilla`), que es la que usa
     // `Host::start`; leer el Fallout.ini del jugador es un paso aparte.

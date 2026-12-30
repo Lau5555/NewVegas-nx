@@ -510,7 +510,13 @@ pub fn xinput_get_state(e: &mut Engine, user: u32, state: Ptr) -> u32 {
         }
         state!(e).pads.guardados = (result == ERROR_SUCCESS).then(|| sticks_of(&bytes));
         #[cfg(target_os = "horizon")]
-        d3d9_wgpu::pad_timing::guardado();
+        {
+            d3d9_wgpu::pad_timing::guardado();
+            // b275: apagar la opción con el mando vibrando lo corta ya, sin esperar al juego.
+            if e.mem.u8(RUMBLE_SETTING) == 0 {
+                crate::vibracion_nx::publicar([0; 4]);
+            }
+        }
     }
     result
 }
@@ -556,9 +562,15 @@ pub fn xinput_set_state(e: &mut Engine, user: u32, vibration: Ptr) -> u32 {
         return ERROR_DEVICE_NOT_CONNECTED;
     };
     let mut speeds = [0u8; 4];
-    speeds.copy_from_slice(&e.mem.bytes(vibration.addr(), 4));
+    if e.mem.u8(RUMBLE_SETTING) != 0 {
+        speeds.copy_from_slice(&e.mem.bytes(vibration.addr(), 4));
+    }
     source.set_state(user, &speeds)
 }
+
+/// El valor de `bGamePadRumble`, la opción de vibración del menú del juego. b275: es la única llave;
+/// apagada, al mando le llegan ceros.
+const RUMBLE_SETTING: u32 = 0x011e_0854;
 
 #[cfg(test)]
 mod tests;

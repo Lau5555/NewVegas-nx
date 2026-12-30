@@ -39,6 +39,7 @@ pub mod cell_entry_wait;
 pub mod cell_offsets;
 pub mod crash_fixes;
 pub mod direct_files;
+pub mod simbolos;
 pub mod draw_thread;
 pub mod fader_cover;
 pub mod first_profile;
@@ -84,58 +85,63 @@ pub use engine_platform::d3d9device::constant_span;
 #[cfg(target_os = "horizon")]
 pub use engine::engine_typed::culling::compact as cull_compact;
 
-/// Bloque 80: los íconos de los botones con las letras de la Switch. Los botones van por posición
-/// (abajo = A de Xbox, derecha = B, izquierda = X, arriba = Y), así que en la posición de la «A»
-/// de Xbox está la B de la Switch: los íconos A↔B y X↔Y (y sus `glow_`) se intercambian al crear
-/// la textura. Se leen de `Fallout - Textures2.bsa` del `data` (sólo lectura). `decir` recibe una
-/// línea por cambio (las primeras 40). Devuelve cuántos pares quedaron instalados.
+/// b275: los íconos de los botones que no son letras (LB, RB, LT, RT, las palancas, START y BACK)
+/// pasan a ser los de la Switch, dibujados por el port ([`simbolos`]), en el atlas de los menús y en
+/// los archivos sueltos. Las letras se eligen al leer los menús (bloque 82): acá no se tocan, para
+/// no invertirlas dos veces. Se lee `Fallout - Textures2.bsa` del `data` (sólo lectura) y se cambia
+/// la textura, idéntica byte a byte, cuando el juego la crea. `decir` recibe una línea por cambio
+/// (las primeras 40). Devuelve cuántas texturas quedaron listas.
 pub fn cambiar_iconos_del_mando(data: &std::path::Path, decir: fn(&str)) -> Result<usize, String> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
     let ruta = data.join("Fallout - Textures2.bsa");
     let archivo = bsa::Archive::open(&ruta).map_err(|e| format!("{}: {e}", ruta.display()))?;
-    let leer = |nombre: &str| -> Result<Vec<u8>, String> {
-        let camino = format!("textures/interface/shared/button/{nombre}.dds");
+    let leer = |camino: &str| -> Result<Vec<u8>, String> {
         let entrada = archivo
-            .find(&camino)
+            .find(camino)
             .ok_or_else(|| format!("{camino}: no está en el BSA"))?;
         archivo.read(entrada).map_err(|e| format!("{camino}: {e}"))
     };
-    let mut pares: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
+    // (nombre, DDS del juego, DDS cambiado)
+    let mut cambios: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
+    let dds = leer("textures/interface/interfaceshared0.dds")?;
+    let tai = leer("textures/interface/interfaceshared.tai")?;
+    match simbolos::atlas("interfaceshared0.dds", &dds, &String::from_utf8_lossy(&tai)) {
+        Some((nuevo, n)) => cambios.push((format!("atlas de los menús, {n} celdas"), dds, nuevo)),
+        None => decir("[nvhost] símbolos: el atlas de los menús no es el esperado, queda igual"),
+    }
     for prefijo in ["general_button_", "glow_general_button_"] {
-        for (de, a) in [("a", "b"), ("b", "a"), ("x", "y"), ("y", "x")] {
-            let origen = leer(&format!("{prefijo}{de}"))?;
-            let destino = leer(&format!("{prefijo}{a}"))?;
-            pares.push((format!("{prefijo}{de} -> {prefijo}{a}"), origen, destino));
+        for cual in simbolos::NOMBRES {
+            let nombre = format!("{prefijo}{cual}");
+            // No todos tienen archivo suelto.
+            let Ok(dds) = leer(&format!("textures/interface/shared/button/{nombre}.dds")) else {
+                continue;
+            };
+            if let Some(nuevo) = simbolos::suelto(&nombre, &dds) {
+                cambios.push((nombre, dds, nuevo));
+            }
         }
     }
-    let cuantos = pares.len();
-    // Bloque 81: los mismos pares con el nivel solo (sin los 128 B de encabezado del DDS: los ocho
-    // íconos son 64x64 DXT5 sin mips, 4.224 B = 128 + 4.096), que es lo que recibe `upload_surface`
-    // cuando el juego sube la textura con `LockRect`.
-    let niveles: Vec<(String, Vec<u8>, Vec<u8>)> = pares
-        .iter()
-        .filter_map(|(nombre, origen, destino)| {
-            let nivel = origen.get(128..)?;
-            let otro = destino.get(128..)?;
-            Some((nombre.clone(), nivel.to_vec(), otro.to_vec()))
-        })
-        .collect();
-    let dichos_niveles = std::sync::atomic::AtomicU32::new(0);
+    let cuantos = cambios.len();
+    let cambios = Arc::new(cambios);
+    let dichos = Arc::new(AtomicU32::new(0));
+    let decir_uno = move |nombre: &str| {
+        if dichos.fetch_add(1, Ordering::Relaxed) < 40 {
+            decir(&format!("[nvhost] símbolos: {nombre}"));
+        }
+    };
+    // El nivel solo, sin los 128 B de encabezado: lo que recibe `upload_surface` cuando el juego
+    // sube la textura con `LockRect`.
+    let (niveles, decir_nivel) = (cambios.clone(), decir_uno.clone());
     d3d9_wgpu::cambiar_niveles(Box::new(move |bytes: &[u8]| {
-        let (nombre, _, destino) = niveles
-            .iter()
-            .find(|(_, origen, _)| origen.as_slice() == bytes)?;
-        if dichos_niveles.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
-            decir(&format!("[nvhost] bloque 81: ícono {nombre}"));
-        }
-        Some(destino.clone())
+        let (nombre, _, nuevo) = niveles.iter().find(|(_, viejo, _)| viejo[128..] == *bytes)?;
+        decir_nivel(nombre);
+        Some(nuevo[128..].to_vec())
     }));
-    let dichos = std::sync::atomic::AtomicU32::new(0);
     engine_platform::d3dx::cambiar_texturas(Box::new(move |bytes: &[u8]| {
-        let (nombre, _, destino) = pares.iter().find(|(_, origen, _)| origen.as_slice() == bytes)?;
-        if dichos.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
-            decir(&format!("[nvhost] bloque 80: ícono {nombre}"));
-        }
-        Some(destino.clone())
+        let (nombre, _, nuevo) = cambios.iter().find(|(_, viejo, _)| viejo.as_slice() == bytes)?;
+        decir_uno(nombre);
+        Some(nuevo.clone())
     }));
     Ok(cuantos)
 }

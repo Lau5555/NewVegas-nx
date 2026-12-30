@@ -12,6 +12,7 @@
 
 mod cabeceras;
 mod constantes;
+mod cuenta_directo;
 mod cuenta_escena;
 mod fondo;
 mod native;
@@ -1747,6 +1748,7 @@ pub struct Device {
     oom: Arc<AtomicU64>,
     oom_said: u64,
     pub(crate) draws: u64,
+    directo: Option<Box<cuenta_directo::Cuenta>>,
     tipos: Option<Box<tipos_dibujo::Cuenta>>,
     pub(crate) skipped: u64,
     /// Draws' samples of render-target textures not drawn into in their present (the periodic
@@ -2636,6 +2638,7 @@ impl Device {
             errors,
             oom,
             oom_said: 0,
+            directo: cuenta_directo::Cuenta::desde_entorno(),
             tipos: tipos_dibujo::Cuenta::desde_entorno(),
             draws: 0,
             skipped: 0,
@@ -4395,6 +4398,9 @@ impl Device {
 
     fn end_pass(&mut self) {
         self.emit_held();
+        if let Some(c) = &mut self.directo {
+            c.cortar();
+        }
         self.pass = None;
         self.pass_targets = None;
         if let (Some((i, true)), 0, Some(t)) =
@@ -5169,6 +5175,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             }],
         });
         self.begin_pass(None);
+        if let Some(c) = &mut self.directo {
+            c.cortar();
+        }
         // The clear's own pipeline, group, viewport and scissor: the next draw sets its own.
         self.binds = PassBinds::default();
         let pass = self.pass.as_mut().expect("a pass is open");
@@ -5775,6 +5784,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         if self.held.is_empty() && self.held_after.is_empty() {
             return;
         }
+        if let Some(c) = &mut self.directo {
+            c.cortar();
+        }
         let mut held = std::mem::take(&mut self.held);
         let after = std::mem::take(&mut self.held_after);
         self.held_index.clear();
@@ -6327,7 +6339,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 if self.comprobacion.espera() {
                     self.comprobar_plantilla(&p);
                 }
-                self.execute_draw(&p, up.map(|u| u.0), None);
+                self.execute_draw(&p, up.map(|u| u.0), None, false);
             }
             None => self.skipped += 1,
         }
@@ -6546,7 +6558,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
 
     /// The executor's draw: `p` drawn (`up`: the vertices of a draw that passed them by address,
     /// copied into the batch's vertex ring). See [`packet`] for what it reads besides the packet.
-    fn execute_draw(&mut self, p: &DrawPacket, up: Option<&[u8]>, pasada: Option<u16>) {
+    fn execute_draw(&mut self, p: &DrawPacket, up: Option<&[u8]>, pasada: Option<u16>, plantilla: bool) {
         let DrawRecord {
             vs,
             ps,
@@ -6961,6 +6973,8 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         // Each of the pass's settings is sent only when it differs from what the pass has (the
         // packet's viewport: [`Device::draw_packet`]).
         // Held: its list and place; else given now: its instance (its draw table entry's number).
+        // Marcar las órdenes realmente emitidas, sin repetir comparaciones de recursos.
+        let mut cambios = cuenta_directo::Cambios::default();
         let (held, instance) = if hold || after {
             let state = self.draw_digests.is_some().then(|| {
                 self.pass_state_hash(
@@ -7022,6 +7036,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             let b = &mut self.binds;
             let pass = self.pass.as_mut().expect("a pass is open");
             if let Some((q, i)) = &draw_span {
+                cambios.marca = true;
                 pass.write_timestamp(q, *i);
             }
             let pipeline = &self
@@ -7031,6 +7046,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 .expect("the draw's pipeline, checked above")
                 .0;
             if b.pipeline.as_ref() != Some(pipeline) {
+                cambios.pipeline = true;
                 pass.set_pipeline(pipeline);
                 b.pipeline = Some(pipeline.clone());
             }
@@ -7039,6 +7055,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             // its number is the draw's instance.
             let instance = match self.storage_regs_gpu.as_ref().filter(|_| self.storage_regs) {
                 Some(s) => {
+                    cambios.storage = true;
                     if b.blocks != Some(STORAGE_BLOCKS) {
                         pass.set_bind_group(0, &s.group, &[]);
                         b.blocks = Some(STORAGE_BLOCKS);
@@ -7051,6 +7068,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 }
                 None => {
                     if b.blocks != Some(blocks) {
+                        cambios.anillo = true;
                         pass.set_bind_group(0, &self.ring_group, &blocks);
                         b.blocks = Some(blocks);
                     }
@@ -7060,6 +7078,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             for (k, (_, group)) in self.last_groups.iter().enumerate() {
                 let group = group.as_ref().expect("the draw's groups, set above");
                 if b.groups[k].as_ref() != Some(group) {
+                    cambios.intermedia = true;
                     pass.set_bind_group(1 + k as u32, group, &[]);
                     b.groups[k] = Some(group.clone());
                 }
@@ -7072,6 +7091,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     .and_then(|s| s.light.as_ref().map(|o| (*o, s.gpu.light_group().clone())))
                 {
                     if b.light != Some(offset) {
+                        cambios.intermedia = true;
                         pass.set_bind_group(3, &group, &[offset]);
                         b.light = Some(offset);
                     }
@@ -7079,18 +7099,22 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             }
             if b.viewport != Some(viewport) {
                 let f = viewport.map(f32::from_bits);
+                cambios.intermedia = true;
                 pass.set_viewport(f[0], f[1], f[2], f[3], f[4], f[5]);
                 b.viewport = Some(viewport);
             }
             if b.scissor != Some(scissor) {
+                cambios.intermedia = true;
                 pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
                 b.scissor = Some(scissor);
             }
             if b.stencil != Some(stencil_ref) {
+                cambios.intermedia = true;
                 pass.set_stencil_reference(stencil_ref);
                 b.stencil = Some(stencil_ref);
             }
             if b.blend != Some(bf) {
+                cambios.intermedia = true;
                 pass.set_blend_constant(blend_colour(bf));
                 b.blend = Some(bf);
             }
@@ -7099,6 +7123,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     continue;
                 }
                 if let Some((buffer, offset)) = &s {
+                    cambios.intermedia = true;
                     pass.set_vertex_buffer(slot as u32, buffer.slice(*offset..));
                 }
                 b.streams[slot] = s;
@@ -7106,6 +7131,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             match index {
                 Some(new) => {
                     if let Some(i) = new {
+                        cambios.intermedia = true;
                         pass.set_index_buffer(i.0.slice(..), index_format(i.1));
                         b.index = Some(i);
                     }
@@ -7261,6 +7287,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     );
                 }
             }
+        }
+        if let Some(c) = &mut self.directo {
+            c.dibujo(plantilla, indexed, holdable, use_sun, held.is_none().then_some(cambios));
         }
         self.draws += 1;
         // Every [`SPLIT_DRAWS`] draws the open encoder goes to a finishing thread: wgpu does its
@@ -12634,6 +12663,13 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         // What the lighting thread made by now: the parts draw with it from the next frame.
         self.collect_lighting(false);
         self.presents += 1;
+        if let Some(c) = &mut self.directo {
+            if self.presents % 600 == 0 {
+                if let Some(linea) = c.resumen(self.presents) {
+                    crate::say(&linea);
+                }
+            }
+        }
         // El frame que `perf.txt` llama así, para el latido de `nvhost`.
         crate::latido::presentado(self.presents, self.draws);
         if let Some(c) = &mut self.tipos {
@@ -15624,6 +15660,9 @@ impl Drop for Device {
             frame_rate::window_device(false);
         }
         self.report_made();
+        if let Some(linea) = self.directo.as_mut().and_then(|c| c.resumen(self.presents)) {
+            crate::say(&linea);
+        }
         if let Some(c) = &mut self.pipeline_cache {
             c.save_if_due(self.presents, true);
         }

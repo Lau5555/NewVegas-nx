@@ -199,6 +199,10 @@ opt-level = 3
 codegen-units = 16
 incremental = false
 
+# Prueba de PGO (rama aparte, 30/12): ThinLTO, con todo el juego en O3 más abajo.
+[profile.release]
+lto = "thin"
+
 # A fully optimised play build (`--profile play-opt`, exe in target/play-opt/; 2026-10-28): every
 # crate at opt-level 3 as in release, without the play profiles' incremental builds (their 256
 # code-generation units a crate cost run time), and engine-core, where every call and memory
@@ -231,55 +235,55 @@ codegen-units = 1
 codegen-units = 128
 
 [profile.release.package.engine-fallout-ai]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-cell]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-env]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-facegen]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-forms]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-interface]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-magic]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-misc]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-pathfinding]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-script]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-unplaced-a]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-fallout-unplaced-b]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-gamebryo]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.engine-speedtree]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.jip]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.johnnyguitar]
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package.nvse]
-opt-level = "s"
+opt-level = 3
 
 # The playtest packages (`scripts/package-playtest.ps1`) build `--release`: engine-core as one
 # code-generation unit there too, as in play-opt, the build the frame rates are measured on

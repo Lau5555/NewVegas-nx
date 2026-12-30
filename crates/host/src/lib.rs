@@ -61,6 +61,7 @@ pub mod native_inflate;
 pub mod patch_data;
 pub mod pause_backdrop_covers;
 pub mod phys_blend;
+pub mod pipboy;
 pub mod player_high_process;
 pub mod player_move;
 pub mod quit_audio_stop;
@@ -87,7 +88,7 @@ pub use engine::engine_typed::culling::compact as cull_compact;
 
 /// b275: los íconos de los botones que no son letras (LB, RB, LT, RT, las palancas, START y BACK)
 /// pasan a ser los de la Switch, dibujados por el port ([`simbolos`]), en el atlas de los menús y en
-/// los archivos sueltos. Las letras se eligen al leer los menús (bloque 82): acá no se tocan, para
+/// los archivos sueltos; y las placas LT y RT del Pip-Boy ([`pipboy`]). Las letras se eligen al leer los menús (bloque 82): acá no se tocan, para
 /// no invertirlas dos veces. Se lee `Fallout - Textures2.bsa` del `data` (sólo lectura) y se cambia
 /// la textura, idéntica byte a byte, cuando el juego la crea. `decir` recibe una línea por cambio
 /// (las primeras 40). Devuelve cuántas texturas quedaron listas.
@@ -134,11 +135,19 @@ pub fn cambiar_iconos_del_mando(data: &std::path::Path, decir: fn(&str)) -> Resu
     // sube la textura con `LockRect`.
     let (niveles, decir_nivel) = (cambios.clone(), decir_uno.clone());
     d3d9_wgpu::cambiar_niveles(Box::new(move |bytes: &[u8]| {
+        if let Some(nuevo) = pipboy::cambiar_nivel(bytes) {
+            decir_nivel("placas ZL y ZR del Pip-Boy (un nivel)");
+            return Some(nuevo);
+        }
         let (nombre, _, nuevo) = niveles.iter().find(|(_, viejo, _)| viejo[128..] == *bytes)?;
         decir_nivel(nombre);
         Some(nuevo[128..].to_vec())
     }));
     engine_platform::d3dx::cambiar_texturas(Box::new(move |bytes: &[u8]| {
+        if let Some(nuevo) = pipboy::cambiar_dds(bytes) {
+            decir_uno("placas ZL y ZR del Pip-Boy");
+            return Some(nuevo);
+        }
         let (nombre, _, nuevo) = cambios.iter().find(|(_, viejo, _)| viejo.as_slice() == bytes)?;
         decir_uno(nombre);
         Some(nuevo.clone())

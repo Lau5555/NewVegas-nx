@@ -80,7 +80,7 @@ fn letra(p: Punto, c: char, centro: Punto) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
-fn texto(p: Punto, s: &str, centro: Punto) -> f32 {
+pub(crate) fn texto(p: Punto, s: &str, centro: Punto) -> f32 {
     let n = s.chars().count() as f32;
     let en = |i: usize| (centro.0 + (i as f32 - (n - 1.0) / 2.0) * 11.0, centro.1);
     s.chars()

@@ -964,7 +964,7 @@ pub mod panel {
     }
 
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     // El idioma es del panel. No cambia sLanguage, perfiles ni claves del motor.
@@ -1001,6 +1001,42 @@ pub mod panel {
             Err(_) => tr(
                 "Idioma solo para esta sesion",
                 "Language changed for this session only",
+            )
+            .into(),
+        });
+    }
+
+    /// b276: fuerza de la vibracion (0 suave, 1 media, 2 fuerte). Prenderla o apagarla es del juego.
+    fn vibration_path() -> PathBuf {
+        root().join("vibracion.txt")
+    }
+
+    const VIBRATION_NAMES: [&str; 3] = ["suave", "media", "fuerte"];
+
+    fn parse_vibration(text: &str) -> u8 {
+        VIBRATION_NAMES.iter().position(|n| *n == text.trim()).unwrap_or(1) as u8
+    }
+
+    fn vibration_level() -> &'static AtomicU8 {
+        static LEVEL: std::sync::OnceLock<AtomicU8> = std::sync::OnceLock::new();
+        LEVEL.get_or_init(|| {
+            AtomicU8::new(parse_vibration(&std::fs::read_to_string(vibration_path()).unwrap_or_default()))
+        })
+    }
+
+    /// El nivel elegido; `nvhost` se lo pasa al hilo de la vibracion.
+    pub fn vibration() -> u8 {
+        vibration_level().load(Ordering::Relaxed)
+    }
+
+    fn change_vibration(level: usize) {
+        vibration_level().store(level as u8, Ordering::Relaxed);
+        let result = write(&vibration_path(), &format!("{}\n", VIBRATION_NAMES[level]));
+        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match result {
+            Ok(()) => tr("Vibracion guardada", "Vibration saved").into(),
+            Err(_) => tr(
+                "Vibracion solo para esta sesion",
+                "Vibration changed for this session only",
             )
             .into(),
         });
@@ -1052,10 +1088,11 @@ pub mod panel {
         WaterBlur,
         WaterMultisample,
         Language,
+        Vibration,
     }
 
     /// Cuántas filas tiene la pestaña de gráficos.
-    const ROW_COUNT: usize = 38;
+    const ROW_COUNT: usize = 39;
     /// Cuántas líneas de la lista (filas y títulos de sección) se ven: se corre con el cursor.
     const VISIBLE_ROWS: usize = 15;
 
@@ -1098,12 +1135,14 @@ pub mod panel {
         Row::WaterBlur,
         Row::WaterMultisample,
         Row::Language,
+        Row::Vibration,
     ];
 
     /// Las filas como se ven: por secciones. El índice de cada una sigue siendo el de [`ROWS`].
     const SECTIONS: [(&str, &str, &[Row]); 6] = [
         ("GENERAL", "GENERAL", &[
             Row::Profile, Row::FrameLimit, Row::FpsCounter, Row::Preset, Row::Language,
+            Row::Vibration,
         ]),
         ("IMAGEN", "IMAGE", &[
             Row::Resolution, Row::Textures, Row::Multisample, Row::TransparencyMultisample,
@@ -1261,6 +1300,7 @@ pub mod panel {
     fn values(row: Row) -> &'static [&'static str] {
         match row {
             Row::Language => &["Espanol", "English"],
+            Row::Vibration => &["Suave", "Media", "Fuerte"],
             Row::Profile => &PROFILE,
             Row::Preset => &PRESET,
             Row::Resolution => &RESOLUTION,
@@ -1290,6 +1330,7 @@ pub mod panel {
     fn title(row: Row) -> &'static str {
         match row {
             Row::Language => "Idioma / Language",
+            Row::Vibration => tr("Vibracion", "Vibration"),
             Row::Profile => tr("Perfil rapido", "Quick profile"),
             Row::Preset => tr("Modo de motor", "Engine mode"),
             Row::Resolution => tr("Resolucion", "Resolution"),
@@ -1428,6 +1469,10 @@ pub mod panel {
                 "Idioma de este menu",
                 "Language of this menu",
             ),
+            Row::Vibration => tr(
+                "Fuerza. Se prende o apaga en el menu del juego",
+                "Strength. Turn it on or off in the game's menu",
+            ),
             Row::ActorShadows => tr(
                 "Cuantos dan sombra: afuera / adentro",
                 "How many cast shadows: outdoors / indoors",
@@ -1511,6 +1556,8 @@ pub mod panel {
             "De a uno (lento)" => "Serial (slow)",
             "Propio" => "Dedicated",
             "Hilo principal" => "Main thread",
+            "Suave" => "Soft",
+            "Fuerte" => "Strong",
             "Ninguno" => "None",
             "Sin definir" => "Unset",
             "Personalizadas" | "Personalizado" => "Custom",
@@ -1521,7 +1568,7 @@ pub mod panel {
 
     fn timing(row: Row) -> &'static str {
         match row {
-            Row::Language | Row::FrameLimit | Row::FpsCounter => tr("Inmediato", "Immediate"),
+            Row::Language | Row::Vibration | Row::FrameLimit | Row::FpsCounter => tr("Inmediato", "Immediate"),
             Row::AnimationTasks | Row::Decals => tr("Al guardar", "On save"),
             Row::Distances => tr(
                 "Al guardar, pasto al reiniciar",
@@ -3166,6 +3213,7 @@ pub mod panel {
             (values[i], custom[i]) = extra_value(extra, &prefs);
         }
         values[Row::Language as usize] = usize::from(english());
+        values[Row::Vibration as usize] = usize::from(vibration());
         Chosen {
             values,
             row: 0,
@@ -3285,6 +3333,10 @@ pub mod panel {
             chosen.values[chosen.row] = next;
             if row == Row::Language {
                 change_language(next == 1);
+                return false;
+            }
+            if row == Row::Vibration {
+                change_vibration(next);
                 return false;
             }
             if row == Row::Profile {

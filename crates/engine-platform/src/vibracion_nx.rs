@@ -1,7 +1,7 @@
 //! Un solo consumidor de HID. El juego publica las dos intensidades sin esperar al servicio.
 use std::sync::{
     Mutex, OnceLock,
-    atomic::{AtomicU32, AtomicU64, Ordering},
+    atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -114,13 +114,36 @@ pub fn iniciar() -> bool {
     hilo.is_some()
 }
 
-fn valor(v: u32) -> [f32; 4] {
-    [
-        (v & 65535) as f32 / 65535.,
-        160.,
-        (v >> 16) as f32 / 65535.,
-        320.,
-    ]
+/// b276: 0 suave, 1 media, 2 fuerte (la de la b274, tal cual la pide el juego).
+static NIVEL: AtomicU8 = AtomicU8::new(1);
+
+pub fn nivel(n: u8) {
+    NIVEL.store(n.min(2), Ordering::Relaxed);
+}
+
+fn valor(v: u32, nivel: u8) -> [f32; 4] {
+    let (grave, agudo) = ((v & 65535) as f32 / 65535., (v >> 16) as f32 / 65535.);
+    // En suave y media lo debil baja mas que lo fuerte, y las frecuencias salen de la resonancia
+    // del motor (160 y 320 Hz), donde el golpe es mas seco.
+    let (tope, bajo, alto) = match nivel {
+        0 => (0.35, 130., 260.),
+        1 => (0.6, 140., 280.),
+        _ => return [grave, 160., agudo, 320.],
+    };
+    [tope * grave * grave.sqrt(), bajo, tope * agudo * agudo.sqrt(), alto]
+}
+
+/// Sube de golpe y, salvo en fuerte, se apaga en unos 100 ms en vez de cortar en seco.
+fn paso(antes: [f32; 4], destino: [f32; 4], nivel: u8) -> [f32; 4] {
+    let baja = |a: f32, d: f32| {
+        let cola = a * 0.6;
+        if nivel >= 2 || cola <= d.max(0.02) { d } else { cola }
+    };
+    [baja(antes[0], destino[0]), destino[1], baja(antes[2], destino[2]), destino[3]]
+}
+
+fn quieto(v: [f32; 4]) -> bool {
+    v[0] == 0. && v[2] == 0.
 }
 
 fn fallo(avisado: &mut bool, operacion: &str, estilo: u32, rc: u32) {
@@ -132,26 +155,28 @@ fn fallo(avisado: &mut bool, operacion: &str, estilo: u32, rc: u32) {
     }
 }
 
+const QUIETO: [f32; 4] = [0., 160., 0., 320.];
+
 fn ejecutar() {
     let mut muestra = 0;
     let mut avisado = false;
     let mut tipo = 0;
-    let mut anterior = 0;
+    let mut anterior = QUIETO;
     let mut handles = [0u32; 2];
     loop {
         std::thread::sleep(Duration::from_millis(20));
         let actual = MUESTRA.load(Ordering::Acquire);
         let destino = TIPO.load(Ordering::Acquire);
         if tipo != destino {
-            if anterior != 0 {
+            if !quieto(anterior) {
                 let rc =
-                    unsafe { hidSendVibrationValues(handles.as_ptr(), [valor(0); 2].as_ptr(), 2) };
+                    unsafe { hidSendVibrationValues(handles.as_ptr(), [QUIETO; 2].as_ptr(), 2) };
                 if rc != 0 {
                     fallo(&mut avisado, "parar", tipo & ESTILO, rc);
                 }
             }
             tipo = 0;
-            anterior = 0;
+            anterior = QUIETO;
             if destino == SALIR {
                 return;
             }
@@ -186,19 +211,20 @@ fn ejecutar() {
         if tipo & ESTILO == 0 {
             continue;
         }
-        let v = vigente(&MOTORES, ahora_ms);
-        if v != anterior && TIPO.load(Ordering::Acquire) == tipo {
-            let rc = unsafe { hidSendVibrationValues(handles.as_ptr(), [valor(v); 2].as_ptr(), 2) };
+        let nivel = NIVEL.load(Ordering::Relaxed);
+        let v = paso(anterior, valor(vigente(&MOTORES, ahora_ms), nivel), nivel);
+        if v != anterior && !(quieto(v) && quieto(anterior)) && TIPO.load(Ordering::Acquire) == tipo {
+            let rc = unsafe { hidSendVibrationValues(handles.as_ptr(), [v; 2].as_ptr(), 2) };
             if rc == 0 {
                 avisado = false;
                 anterior = v;
             } else {
                 unsafe {
-                    hidSendVibrationValues(handles.as_ptr(), [valor(0); 2].as_ptr(), 2);
+                    hidSendVibrationValues(handles.as_ptr(), [QUIETO; 2].as_ptr(), 2);
                 }
                 fallo(&mut avisado, "enviar", tipo & ESTILO, rc);
                 tipo = 0;
-                anterior = 0;
+                anterior = QUIETO;
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
@@ -208,9 +234,33 @@ fn ejecutar() {
 #[cfg(test)]
 #[test]
 fn intensidades() {
-    assert_eq!(valor(65535), [1., 160., 0., 320.]);
-    assert_eq!(valor(0xffff0000), [0., 160., 1., 320.]);
-    assert_eq!(valor(0), [0., 160., 0., 320.]);
+    assert_eq!(valor(65535, 2), [1., 160., 0., 320.]);
+    assert_eq!(valor(0xffff0000, 2), [0., 160., 1., 320.]);
+    assert_eq!(valor(0, 2), QUIETO);
+    for n in 0..3 {
+        assert!(quieto(valor(0, n)));
+    }
+    for v in [6553, 32768, 65535] {
+        let a = [0, 1, 2].map(|n| valor(v, n)[0]);
+        assert!(a[0] < a[1] && a[1] < a[2], "{a:?}");
+    }
+    // Lo debil se achica mas que lo fuerte.
+    assert!(valor(6553, 1)[0] / valor(6553, 2)[0] < 0.25);
+}
+
+#[cfg(test)]
+#[test]
+fn se_apaga_de_a_poco_y_llega_a_cero() {
+    let fuerte = valor(u32::MAX, 1);
+    assert_eq!(paso(QUIETO, fuerte, 1), fuerte);
+    let (mut v, mut pasos) = (fuerte, 0);
+    while !quieto(v) {
+        v = paso(v, valor(0, 1), 1);
+        pasos += 1;
+        assert!(pasos <= 8);
+    }
+    assert!(pasos >= 4);
+    assert!(quieto(paso(valor(u32::MAX, 2), valor(0, 2), 2)));
 }
 
 #[cfg(test)]

@@ -2563,6 +2563,7 @@ fn main() {
         #[cfg(target_os = "horizon")]
         {
             use d3d9_wgpu::frame_rate::panel::Live;
+            engine_platform::vibracion_nx::nivel(d3d9_wgpu::frame_rate::panel::vibration());
             for cambio in d3d9_wgpu::frame_rate::panel::take_live() {
                 let (nombre, valor) = match cambio {
                     Live::Float(n, v) => (n, v.to_bits()),

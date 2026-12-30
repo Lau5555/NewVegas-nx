@@ -199,9 +199,9 @@ opt-level = 3
 codegen-units = 16
 incremental = false
 
-# Prueba de PGO (rama aparte, 30/12), entrenamiento: sin ThinLTO, con todo el juego en O3 más abajo.
+# Prueba de PGO (rama aparte, 30/12), final: ThinLTO, con todo el juego en O3 más abajo.
 [profile.release]
-lto = false
+lto = "thin"
 
 # A fully optimised play build (`--profile play-opt`, exe in target/play-opt/; 2026-10-28): every
 # crate at opt-level 3 as in release, without the play profiles' incremental builds (their 256

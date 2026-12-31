@@ -60,3 +60,24 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.
+
+## NVRS-NX selective backport from renut-nx 760533886
+
+The December 16 tree already has banjo flags and CompileBest. It does not
+include the full 9–43 series. Only the liveness and fixed-output helpers
+and the merge lookup from 41 are needed here. No post-RA reorder from 18,
+second flags word, desktop environment hooks or alternate frontend.
+
+* 44 uses Unleashed Recompiled's pre-RA pressure ordering on fragment
+  shaders. Compare up to three plans against the winning TGSI variant.
+  Keep the original if none meet the cost, register, code and scratch limits.
+* 45 assigns six dependency barriers within each block and shares barrier
+  5 for operations without a local consumer. Keep the existing first-use
+  and overwrite checks, delay calculation and block entry waits.
+* 46 shares identical texture coordinate merges and removes the extra
+  padding of the second argument group on GM107.
+
+Both switches default off. Set NVSW_UAM_FLAGS to 0x20000000 for 45 alone
+or 0x40000000 for all three. For desktop comparisons use UAM_BANJO_FLAGS
+with the same value for both uam and uam_dksh_test (0 for the port baseline).
+A fresh library or flag value selects new cache entries.

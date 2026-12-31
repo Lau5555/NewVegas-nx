@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
     }
 
     uam::init(resident);
+    if (const char* flags = std::getenv("UAM_BANJO_FLAGS"))
+        uam::setBanjoFlags(static_cast<unsigned>(std::strtoul(flags, nullptr, 0)));
     size_t same = 0, differ = 0, failed = 0, no_ref = 0, logged = 0, bytes = 0;
     double total_ms = 0, max_ms = 0;
     for (const fs::path& p : files) {

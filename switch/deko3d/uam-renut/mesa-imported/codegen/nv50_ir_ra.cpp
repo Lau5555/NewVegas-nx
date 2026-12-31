@@ -20,6 +20,7 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include "codegen/nv50_ir_renut.h"
 #include "codegen/nv50_ir.h"
 #include "codegen/nv50_ir_target.h"
 
@@ -2116,6 +2117,26 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
       size += insn->getSrc(s)->reg.size;
    if (!size)
       return;
+   // Patch 46: reuse patch 41's merge only for identical texture coordinates.
+   if ((nv50_ir_get_banjo_flags() & RenutAll) && isTextureOp(insn->op) && a == 0 &&
+       !insn->getPredicate() && !insn->src(0).isIndirect(0) && !insn->src(0).isIndirect(1)) {
+      for (Instruction *m : constrList) {
+         if (m->op != OP_MERGE || m->bb != insn->bb || m->getDef(0)->reg.size != size || !m->srcExists(b - a) ||
+             m->srcExists(b - a + 1))
+            continue;
+         bool same = true;
+         for (int s = a; same && s <= b; ++s)
+            same = m->getSrc(s - a) == insn->getSrc(s) && !insn->src(s).mod && !m->src(s - a).mod;
+         if (!same)
+            continue;
+         Value *extra[3];
+         insn->takeExtraSources(0, extra);
+         insn->moveSources(b + 1, a - b);
+         insn->setSrc(a, m->getDef(0));
+         insn->putExtraSources(0, extra);
+         return;
+      }
+   }
    LValue *lval = new_LValue(func, FILE_GPR);
    lval->reg.size = size;
 
@@ -2344,7 +2365,7 @@ RegAlloc::InsertConstraintsPass::texConstraintGM107(TexInstruction *tex)
          // level that the first arg is, not necessarily to 4. This
          // requirement has not been rigorously verified, as it has been on
          // Kepler.
-         if (n > 0 && n < 3) {
+         if (n > 0 && n < 3 && !(nv50_ir_get_banjo_flags() & RenutAll)) {
             if (tex->srcExists(n + s)) // move potential predicate out of the way
                tex->moveSources(n + s, 3 - n);
             while (n < 3)

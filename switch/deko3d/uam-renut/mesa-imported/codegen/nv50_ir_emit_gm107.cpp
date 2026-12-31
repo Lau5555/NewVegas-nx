@@ -22,6 +22,10 @@
  * Authors: Ben Skeggs <bskeggs@redhat.com>
  */
 
+#include <algorithm>
+#include <vector>
+#include <climits>
+#include "codegen/nv50_ir_renut.h"
 #include "codegen/nv50_ir_target_gm107.h"
 
 //#define GM107_DEBUG_SCHED_DATA
@@ -3924,6 +3928,7 @@ private:
    };
 
    bool insertBarriers(BasicBlock *);
+   bool giveBarriers(BasicBlock *, class BarrierHandOut *, bool);
 
    bool doesInsnWriteTo(const Instruction *insn, const Value *val) const;
    Instruction *findFirstUse(const Instruction *) const;
@@ -4358,9 +4363,96 @@ SchedDataCalculatorGM107::findFirstDef(const Instruction *bari) const
 //
 // The main idea is to avoid WaR and RaW hazards by emitting read/write
 // dependency barriers using the control codes.
+// Patch 45: choose barrier IDs. The existing dependency scan still emits waits.
+class BarrierHandOut
+{
+public:
+   struct Op { int at, use, bar, latency; };  // places in the block; use: INT_MAX if nobody waits; latency 0: a fetch
+   std::vector<Op> ops;                       // in the order they are issued
+
+   bool run()  // whether one was moved
+   {
+      const int n = int(ops.size());
+      if (n < 2 || n > 200)
+         return false;
+      for (int k = 0; k < n; ++k) {
+         events.push_back({ ops[k].at, 1, k });
+         if (ops[k].use != INT_MAX)
+            events.push_back({ ops[k].use, 0, k });
+      }
+      std::sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
+         return a.place != b.place ? a.place < b.place : a.set != b.set ? a.set < b.set : a.op < b.op;
+      });
+      int best = clocks(200) + clocks(500);
+      const int first = best;
+      for (int round = 0; round < 4; ++round) {
+         const int before = best;
+         for (Op &op : ops) {
+            int bar = op.bar;
+            for (int b = 0; b < 6; ++b) {
+               op.bar = b;
+               const int now = b == bar ? best : clocks(200) + clocks(500);
+               if (now < best) {
+                  best = now;
+                  bar = b;
+               }
+            }
+            op.bar = bar;
+         }
+         if (best == before)
+            break;
+      }
+      return best < first;
+   }
+
+private:
+   struct Event { int place, set, op; };
+   std::vector<Event> events;
+
+   int clocks(int fetch) const  // of one warp through the block, an instruction taking two
+   {
+      int waited = 0, ready[6] = {};
+      for (const Event &e : events) {
+         const Op &op = ops[e.op];
+         const int now = e.place * 2 + waited;
+         if (e.set)
+            ready[op.bar] = MAX2(ready[op.bar], now + (op.latency ? op.latency : fetch));
+         else
+            waited += MAX2(0, ready[op.bar] - now);
+      }
+      return waited;
+   }
+};
+
 bool
 SchedDataCalculatorGM107::insertBarriers(BasicBlock *bb)
 {
+   if (!(nv50_ir_get_banjo_flags() & (RenutAll | RenutBarriers)))
+      return giveBarriers(bb, NULL, false);
+   BarrierHandOut handOut;
+   giveBarriers(bb, &handOut, false);
+   if (!handOut.run())
+      return true;
+   for (Instruction *i = bb->getEntry(); i; i = i->next)
+      i->sched = 0x7e0;  // as visit() set it
+   return giveBarriers(bb, &handOut, true);
+}
+
+// plan: what is given is noted there (take: false), or it says what to give (true).
+bool
+SchedDataCalculatorGM107::giveBarriers(BasicBlock *bb, BarrierHandOut *plan, bool take)
+{
+   size_t given = 0;
+   const int start = bb->getEntry() ? bb->getEntry()->serial : 0;
+   const auto noted = [&](const Instruction *i, const Instruction *use, int bar, bool write) {
+      if (!plan)
+         return bar;
+      if (take)
+         return plan->ops[given++].bar;
+      const int latency = !write ? 8 : isTextureOp(i->op) ? 0 : i->op == OP_LOAD ? 100 : i->op == OP_LINTERP || i->op == OP_PINTERP ? 16 : 14;
+      plan->ops.push_back({ i->serial - start, use ? use->serial - start : INT_MAX, bar, latency });
+      return bar;
+   };
    std::list<LiveBarUse> live_uses;
    std::list<LiveBarDef> live_defs;
    Instruction *insn, *next;
@@ -4410,9 +4502,10 @@ SchedDataCalculatorGM107::insertBarriers(BasicBlock *bb)
          usei = findFirstUse(insn);
 
          // Allocate and emit a new barrier.
-         bar_id = bars.findFreeRange(1);
+         bar_id = plan && !usei ? 5 : bars.findFreeRange(1);
          if (bar_id == -1)
             bar_id = 5;
+         bar_id = noted(insn, usei, bar_id, true);
          bars.set(bar_id);
          emitWrDepBar(insn, bar_id);
          if (usei)
@@ -4429,9 +4522,10 @@ SchedDataCalculatorGM107::insertBarriers(BasicBlock *bb)
             continue;
 
          // Allocate and emit a new barrier.
-         bar_id = bars.findFreeRange(1);
+         bar_id = plan && !defi ? 5 : bars.findFreeRange(1);
          if (bar_id == -1)
             bar_id = 5;
+         bar_id = noted(insn, defi, bar_id, false);
          bars.set(bar_id);
          emitRdDepBar(insn, bar_id);
          if (defi)

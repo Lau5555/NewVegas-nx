@@ -20,6 +20,7 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include "codegen/nv50_ir_renut.h"
 #include "codegen/nv50_ir.h"
 #include "codegen/nv50_ir_target.h"
 #include "codegen/nv50_ir_driver.h"
@@ -1185,6 +1186,7 @@ void Program::releaseValue(Value *value)
 
 } // namespace nv50_ir
 
+namespace nv50_ir { int banjoPressureOrder(Program *prog, unsigned how, unsigned *plans, int most, int limit); int banjoWarpClocks(Program *prog); }
 extern "C" {
 
 static void
@@ -1212,6 +1214,13 @@ nv50_ir_init_prog_info(struct nv50_ir_prog_info *info)
    info->io.sampleMask = 0xff;
    info->io.backFaceColor[0] = info->io.backFaceColor[1] = 0xff;
 }
+
+// Uam patch 44 (nv50_ir_peephole_order.inl), for DekoCompiler::TryOrder: the plan of the next run's order (0: the source's), or most > 0
+// and plans: the run looks for the plans and takes the best, those first that need no more than limit registers; count is how many it wrote. clocks: the last run's.
+static struct { unsigned how, *plans; int most, limit, count, clocks; } g_banjo_order;
+extern "C" void nv50_ir_set_banjo_order(unsigned how, unsigned *plans, int most, int limit) { g_banjo_order = { how, plans, most, limit, 0, 0 }; }
+extern "C" int nv50_ir_banjo_order_count() { return g_banjo_order.count; }
+extern "C" int nv50_ir_banjo_order_clocks() { return g_banjo_order.clocks; }
 
 int
 nv50_ir_generate_code(struct nv50_ir_prog_info *info)
@@ -1279,6 +1288,10 @@ nv50_ir_generate_code(struct nv50_ir_prog_info *info)
    if (prog->dbgFlags & 1)
       prog->print();
 
+   if (g_banjo_order.how || g_banjo_order.plans)
+      g_banjo_order.count = nv50_ir::banjoPressureOrder(prog, g_banjo_order.how,
+         g_banjo_order.plans, g_banjo_order.most, g_banjo_order.limit);
+
    if (!prog->registerAllocation()) {
       ret = -4;
       goto out;
@@ -1295,6 +1308,8 @@ nv50_ir_generate_code(struct nv50_ir_prog_info *info)
 out:
    INFO_DBG(prog->dbgFlags, VERBOSE, "nv50_ir_generate_code: ret = %i\n", ret);
 
+   if (!ret && (nv50_ir_get_banjo_flags() & RenutAll))
+      g_banjo_order.clocks = nv50_ir::banjoWarpClocks(prog);
    info->bin.maxGPR = prog->maxGPR;
    info->bin.code = prog->code;
    info->bin.codeSize = prog->binSize;

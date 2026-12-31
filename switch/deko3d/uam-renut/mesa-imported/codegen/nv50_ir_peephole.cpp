@@ -21,6 +21,7 @@
  */
 
 #include "codegen/nv50_ir.h"
+#include <algorithm>
 #include <map>
 #include <unordered_map>
 #include "codegen/nv50_ir_target.h"
@@ -5114,6 +5115,159 @@ Program::optimizePostRA(int level)
    RUN_PASS(2, PostRADualIssue, run);
 
    return true;
+}
+
+// renut-nx: liveness and fixed outputs for patch 44 only.
+struct BanjoLiveness
+{
+   Function *fn;
+   std::vector<BasicBlock *> blocks;
+   std::vector<std::vector<uint8_t>> liveIn, liveOut;
+   size_t n = 0;
+   // pgr3-nx (2026-12-01): false when the function is too big for the tables (build allocated nothing): the passes
+   // that use them (GlobalSink, Remat; flags 65536 and 262144) leave it as it is. Both only move or copy instructions,
+   // so a shader compiles to the same results without them.
+   bool ok = false;
+
+   // pgr3-nx (2026-12-01): the tables are two of blocks x values bytes, and every pass of the fixed point scanned and
+   // copied whole rows. A blown-up shader (Project Gotham Racing 3's ps_96ACDB44E6073A72: 647 KB of GLSL, a switch whose
+   // fall-throughs SPIRV-Cross had duplicated) asked for gigabytes: on the Switch the allocation failed and uam wrote
+   // through a null pointer (Ryujinx: an invalid access at 0 under BanjoLiveness::build, the game gone at a race's load);
+   // on the PC uam died. At most kCells (16 Mi) cells a table, 32 MB for the two: about 4,000 values in 4,000 blocks.
+   static constexpr size_t kCells = size_t(16) << 20;
+
+   static bool gpr(Value *v) { return v && v->asLValue() && v->reg.file == FILE_GPR; }
+   static unsigned words(const Value *v) { return (v->reg.size + 3) / 4; }
+
+   void build(Function *f)
+   {
+      fn = f;
+      n = f->allLValues.getSize();
+      for (IteratorRef it = f->cfg.iteratorCFG(); !it->end(); it->next())
+         blocks.push_back(BasicBlock::get(reinterpret_cast<Graph::Node *>(it->get())));
+      if (blocks.empty() || n > kCells / blocks.size())
+         return;  // ok stays false
+      std::unordered_map<BasicBlock *, size_t> index;
+      for (size_t b = 0; b < blocks.size(); ++b)
+         index[blocks[b]] = b;
+      liveIn.assign(blocks.size(), std::vector<uint8_t>(n, 0));
+      liveOut.assign(blocks.size(), std::vector<uint8_t>(n, 0));
+      ok = true;
+      // pgr3-nx: the two rows of the block at hand, made once (each pass made and dropped two rows a block).
+      std::vector<uint8_t> out(n, 0), in(n, 0);
+      for (bool changed = true; changed;) {
+         changed = false;
+         for (size_t b = blocks.size(); b-- > 0;) {
+            BasicBlock *bb = blocks[b];
+            std::fill(out.begin(), out.end(), 0);
+            for (Graph::EdgeIterator ei = bb->cfg.outgoing(); !ei.end(); ei.next()) {
+               BasicBlock *s = BasicBlock::get(ei.getNode());
+               auto f2 = index.find(s);
+               if (f2 == index.end())
+                  continue;
+               const auto &in = liveIn[f2->second];
+               for (size_t k = 0; k < n; ++k)
+                  out[k] |= in[k];
+               // the phis' sources from this edge (phi source j is the j-th incident edge's)
+               int j = 0, mine = -1;
+               for (Graph::EdgeIterator ii = s->cfg.incident(); !ii.end(); ii.next(), ++j)
+                  if (BasicBlock::get(ii.getNode()) == bb)
+                     mine = j;
+               for (Instruction *p = s->getPhi(); p && p->op == OP_PHI; p = p->next) {
+                  if (gpr(p->getDef(0)))
+                     out[p->getDef(0)->id] = 0;
+                  if (mine >= 0 && p->srcExists(mine) && gpr(p->getSrc(mine)))
+                     out[p->getSrc(mine)->id] = 1;
+               }
+            }
+            std::copy(out.begin(), out.end(), in.begin());
+            for (Instruction *i = bb->getExit(); i; i = i->prev) {
+               if (i->op == OP_PHI) {
+                  if (gpr(i->getDef(0)))
+                     in[i->getDef(0)->id] = 0;
+                  continue;
+               }
+               for (int d = 0; i->defExists(d); ++d)
+                  if (gpr(i->getDef(d)))
+                     in[i->getDef(d)->id] = 0;
+               for (int s = 0; i->srcExists(s); ++s) {
+                  if (gpr(i->getSrc(s)))
+                     in[i->getSrc(s)->id] = 1;
+                  const ValueRef &r = i->src(s);
+                  for (int d = 0; d < 2; ++d)
+                     if (r.isIndirect(d) && gpr(i->getIndirect(s, d)))
+                        in[i->getIndirect(s, d)->id] = 1;
+               }
+            }
+            // phi defs live in from the top: they were cleared above; a phi def is defined on entry
+            for (Instruction *p = bb->getPhi(); p && p->op == OP_PHI; p = p->next)
+               if (gpr(p->getDef(0)))
+                  in[p->getDef(0)->id] = 1;
+            if (in != liveIn[b] || out != liveOut[b]) {
+               liveIn[b].swap(in);
+               liveOut[b].swap(out);
+               changed = true;
+            }
+         }
+      }
+   }
+};
+
+static bool banjoWritesFixedGpr(const Instruction *j)
+{
+   for (int d = 0; j->defExists(d); ++d) {
+      const Value *v = j->getDef(d);
+      if (v && v->reg.file == FILE_GPR && v->reg.data.id >= 0)
+         return true;
+   }
+   return false;
+}
+
+#include "codegen/nv50_ir_peephole_order.inl"  // uam patch 44
+
+// Uam patch 44 (nv50_ir.cpp, before registers are given out). how: a plan (PressureOrder), or ALL to look at every plan and take the best
+// by its estimate; plans then has them, best first, for further runs over the same shader, those last that seem to need more than limit
+// registers. 0: nothing was done.
+int
+banjoPressureOrder(Program *prog, unsigned how, unsigned *plans, int most, int limit)
+{
+   static const uint8_t targets[] = { 28, 30, 32, 35, 38, 40, 43, 46, 48, 52, 56, 60, 64, 72, 80 };
+   std::vector<PressureOrder> order(prog->allFuncs.getSize());
+   int f = 0, count = 0;
+   for (ArrayList::Iterator fi = prog->allFuncs.iterator(); !fi.end(); fi.next(), ++f)
+      if (!order[f].prepare(reinterpret_cast<Function *>(fi.get())))
+         return 0;
+   if (plans) {
+      struct Plan { unsigned how; int peak, length; };
+      std::vector<Plan> all;
+      for (unsigned way = 0; way < 4; ++way) {
+         for (unsigned target : targets) {
+            Plan p = { way * PressureOrder::FRONT | target, 0, 0 };
+            for (PressureOrder &o : order) {
+               o.plan(p.how);
+               p.peak = MAX2(p.peak, o.peak);
+               p.length += o.length;
+            }
+            bool known = false;
+            for (const Plan &q : all)
+               known = known || (q.peak == p.peak && q.length == p.length);
+            if (!known)
+               all.push_back(p);
+         }
+      }
+      // clocks a warp, for each warp that fits; two registers more than words, as the allocator mostly needs
+      std::stable_sort(all.begin(), all.end(), [limit](const Plan &a, const Plan &b) {
+         if ((a.peak + 2 > limit) != (b.peak + 2 > limit))
+            return a.peak + 2 <= limit;
+         return int64_t(a.length) * PressureOrder::warps(b.peak + 2) < int64_t(b.length) * PressureOrder::warps(a.peak + 2);
+      });
+      for (; count < most && count < int(all.size()); ++count)
+         plans[count] = all[count].how;
+      how = all[0].how;
+   }
+   for (PressureOrder &o : order)
+      o.commit(how);
+   return plans ? count : 1;
 }
 
 }

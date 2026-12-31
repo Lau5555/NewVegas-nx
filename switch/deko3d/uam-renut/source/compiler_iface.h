@@ -26,6 +26,9 @@ class DekoCompiler
 	nv50_ir_prog_info m_info;
 	void* m_code;
 	uint32_t m_codeSize;
+	unsigned m_banjoFlags;
+	int m_clocks = 0;
+	static std::unique_ptr<DekoCompiler> TryOrder(std::unique_ptr<DekoCompiler>, pipeline_stage, int, const char*);
 	void* m_data;
 	uint32_t m_dataSize;
 

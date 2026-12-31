@@ -54,6 +54,7 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "Startup cache",
     ),
     ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
+    ("NVSW_ZR_ESTIRADO", "Gatillo anterior", "Old trigger"),
     ("NVSW_RAYOS_PRFM", "Havok: anticipar rayos", "Havok: ray prefetch"),
     ("NVSW_EJES_FIJOS", "Havok: ejes fijos", "Havok: fixed axes"),
     ("NVSW_VELOCIDADES_PAR", "Havok: velocidades", "Havok: pair velocity"),

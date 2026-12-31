@@ -358,11 +358,14 @@ struct PadFeed {
     /// [`BOTONES_XINPUT`] (bloque 62): el juego sondea XInput una vez por frame y un `click` de
     /// sys-agent dura una sola lectura de 10 ms.
     hold_btn: [f64; 16],
+    /// b280: ZR va aparte, sin estirar.
+    zr: crate::gatillo_nx::Gatillo,
 }
 
 impl PadFeed {
     fn neutralizar(&mut self) {
         self.hold_btn.fill(0.0);
+        self.zr.soltar();
         if let Ok(mut estado) = MANDO.lock() {
             *estado = Some(super::MandoSwitch::default());
             PULSADOS.store(0, Ordering::Relaxed);
@@ -382,6 +385,7 @@ impl PadFeed {
             last_keys: [false; 256],
             last_click: false,
             hold_btn: [0.0; 16],
+            zr: crate::gatillo_nx::Gatillo::entorno(),
         }
     }
 
@@ -561,12 +565,21 @@ impl PadFeed {
     fn publicar_xinput(&mut self, buttons: u64, sticks: [[i32; 2]; 2], ms: f64) {
         let mut latched = buttons;
         for (i, &bit) in BOTONES_XINPUT.iter().enumerate() {
+            if bit == NPAD_ZR {
+                continue;
+            }
             if buttons & bit != 0 {
                 self.hold_btn[i] = HOLD_KEY_MS;
             } else if self.hold_btn[i] > 0.0 {
                 self.hold_btn[i] = (self.hold_btn[i] - ms).max(0.0);
                 latched |= bit;
             }
+        }
+        if self.zr.paso(buttons & NPAD_ZR != 0, ms) {
+            latched |= NPAD_ZR;
+        }
+        if let Some(linea) = self.zr.aviso() {
+            engine_core::avisos::dejar(linea);
         }
         let mut sticks = sticks;
         let botones = self.perfil.juego(latched, &mut sticks);
@@ -700,10 +713,10 @@ pub fn mando_actual() -> Option<super::MandoSwitch> {
     // Bloque 169 (ver [`PULSADOS`]).
     let visto = VISTO.load(Ordering::Relaxed);
     let ahora = bits_de(&mando);
-    // Lo que la consulta anterior vio apretado y se soltó desde entonces: suelto ahora. Si además
-    // se volvió a apretar (sigue apretado o hubo una pulsación), apretado en la próxima consulta.
-    let suelto = visto & soltados;
-    let de_nuevo = suelto & (ahora | pulsados);
+    let (ver, de_nuevo) = crate::gatillo_nx::consulta(ahora, pulsados, soltados, visto);
+    if ver & !visto & (1 << 17) != 0 {
+        crate::gatillo_nx::leido();
+    }
     d3d9_wgpu::pad_timing::leer([mando.sticks[2], mando.sticks[3]], de_nuevo);
     if !retorno_activo() {
         drop(ultimo);
@@ -711,7 +724,6 @@ pub fn mando_actual() -> Option<super::MandoSwitch> {
     if de_nuevo != 0 {
         PULSADOS.fetch_or(de_nuevo, Ordering::Relaxed);
     }
-    let ver = (ahora | pulsados) & !suelto;
     VISTO.store(ver, Ordering::Relaxed);
     mando.buttons = ver as u16;
     mando.left_trigger = if ver & (1 << 16) != 0 { 255 } else { 0 };

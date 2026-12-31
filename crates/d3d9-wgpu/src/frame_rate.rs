@@ -1007,7 +1007,7 @@ pub mod panel {
     }
 
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     // El idioma es del panel. No cambia sLanguage, perfiles ni claves del motor.
@@ -1698,13 +1698,27 @@ pub mod panel {
         text.replace([TITLE, SECTION, DIM], " ")
     }
 
-    /// Las dos líneas de arriba: el título y las pestañas, con la que se ve entre corchetes.
+    /// La carga de la batería que leyó el latido del host, en %. `u32::MAX`: todavía no se sabe.
+    static BATTERY: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    /// Lo llama el latido, cada 30 s: el menú no le pregunta nada a la consola.
+    pub fn set_battery(percent: Option<u32>) {
+        BATTERY.store(percent.map_or(u32::MAX, |p| p.min(100)), Ordering::Relaxed);
+    }
+
+    /// Lo que va a la derecha del título: vacío si no se sabe la carga.
+    fn battery_text(percent: u32) -> String {
+        if percent > 100 { String::new() } else { format!("{} {percent}%", tr("Bateria", "Battery")) }
+    }
+
+    /// Las dos líneas de arriba: el título con la batería y las pestañas, con la que se ve entre corchetes.
     fn header(tab: usize) -> String {
         let names = tr("Graficos nv-rs Mods Debug Pruebas", "Graphics nv-rs Mods Debug Tests");
         let mut out = format!(
-            "{TITLE}{:<width$}\n{TITLE}L ",
+            "{TITLE}{:<30}{:>width$}\n{TITLE}L ",
             tr("AJUSTES - FALLOUT: NEW VEGAS", "SETTINGS - FALLOUT: NEW VEGAS"),
-            width = COLUMNS - 1
+            battery_text(BATTERY.load(Ordering::Relaxed)),
+            width = COLUMNS - 31
         );
         for (i, name) in names.split(' ').enumerate() {
             out.push_str(&if i == tab { format!(" [{name}] ") } else { format!("  {name}  ") });
@@ -2633,6 +2647,22 @@ pub mod panel {
     #[cfg(test)]
     mod live_tests {
         use super::*;
+
+        /// La batería va a la derecha del título y no corre las pestañas de lugar.
+        #[test]
+        fn bateria_en_la_cabecera() {
+            assert_eq!(battery_text(u32::MAX), "");
+            assert!(battery_text(83).ends_with(" 83%"));
+            for percent in [None, Some(5), Some(100), Some(250)] {
+                set_battery(percent);
+                let out = header(0);
+                let first = plain(out.lines().next().unwrap());
+                assert_eq!(first.chars().count(), COLUMNS);
+                assert_eq!(first.ends_with('%'), percent.is_some());
+                assert_eq!(out.lines().count(), 3);
+            }
+            set_battery(None);
+        }
 
         fn chosen(cambios: &[(Row, usize)]) -> Chosen {
             let mut c = Chosen {

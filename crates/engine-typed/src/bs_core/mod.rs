@@ -39,6 +39,7 @@ pub mod pool_lifetime;
 pub mod pool_map;
 pub mod pool_reserve;
 pub mod pool_table;
+mod rumble_spare;
 pub mod scrapheap;
 pub mod timer_state;
 pub mod xcontrols;

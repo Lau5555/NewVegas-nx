@@ -495,6 +495,7 @@ typedef struct {
 typedef struct {
     Context *ctx;
     DkSwapchain native;
+    NWindow *window;
 } Swapchain;
 
 // deko3d reports API misuse (debug library, libdeko3dd) and GPU errors (both libraries) here.
@@ -2656,6 +2657,7 @@ void *dkp_swapchain(void *ptr, void *native_window, void *const *textures, uint3
     DkSwapchainMaker maker;
     dkSwapchainMakerDefaults(&maker, ctx->device, native_window, images, count);
     swapchain->ctx = ctx;
+    swapchain->window = native_window;
     swapchain->native = dkSwapchainCreate(&maker);
     if (!swapchain->native) {
         free(swapchain);
@@ -2675,6 +2677,11 @@ void dkp_swapchain_free(void *ptr) {
         dkQueueWaitIdle(ctx->queue);
     mutexUnlock(&ctx->queue_lock);
     dkSwapchainDestroy(swapchain->native);
+    // libnx leaves the released window's format at 0 instead of ~0 ("not set"). The next swapchain on it would
+    // ask for buffers of format 0, which firmware 23.0.1 refuses (2359-0001). Reported by nfsmw-nx and tekken6-nx.
+    NWindow *window = swapchain->window;
+    if (nwindowIsValid(window) && window->slots_configured == 0 && window->format == 0)
+        window->format = ~0u;
     free(swapchain);
 }
 

@@ -888,7 +888,8 @@ mod telemetria {
         s
     }
 
-    pub fn linea() -> String {
+    /// La línea del registro y la carga de la batería en %, si se pudo leer.
+    pub fn linea() -> (String, Option<u32>) {
         let m = S.get_or_init(|| std::sync::Mutex::new(abrir()));
         let mut s = match m.lock() {
             Ok(g) => g,
@@ -913,15 +914,13 @@ mod telemetria {
             }
         }
         let mut bat = 0u32;
-        let bat = if s.psm && unsafe { psmGetBatteryChargePercentage(&mut bat) } == 0 {
-            format!("{bat}%")
-        } else {
-            "?".into()
-        };
-        format!(
+        let carga = (s.psm && unsafe { psmGetBatteryChargePercentage(&mut bat) } == 0).then_some(bat);
+        let bat = carga.map_or("?".to_string(), |b| format!("{b}%"));
+        let linea = format!(
             "placa {} °C, SoC {} °C, CPU {} MHz, GPU {} MHz, memoria {} MHz, batería {bat}",
             t[0], t[1], c[0], c[1], c[2]
-        )
+        );
+        (linea, carga)
     }
 }
 
@@ -1820,9 +1819,11 @@ fn latido() {
             pgo::volcar(u64::from(vueltas / 24), log);
         }
         if vueltas % 6 == 0 {
+            let (telemetria, carga) = telemetria::linea();
+            d3d9_wgpu::frame_rate::panel::set_battery(carga);
             log(&format!(
                 "[nvhost] bloque 115: {}{} (frame {})",
-                telemetria::linea(),
+                telemetria,
                 sin_memoria::muestra_heap(cada_heap, vueltas / 6, heap_libre),
                 FRAMES_SEEN.load(Relaxed)
             ));

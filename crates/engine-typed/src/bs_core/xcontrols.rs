@@ -254,6 +254,16 @@ fn queue_level(strength: f64, scale: f64) -> u32 {
     let bytes = engine_core::x87::fistp_chop64(x87_mul(strength, scale)).to_le_bytes();
     u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
+/// Switch (b280): the last effect's block, reused instead of leaking 0x24 bytes per effect as the original does.
+/// On the console unless `NVSW_VIBRACION_REUSO=0`.
+fn rumble_spare() -> Option<&'static super::rumble_spare::Spare> {
+    static SPARE: super::rumble_spare::Spare = super::rumble_spare::Spare::new();
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    (cfg!(target_os = "horizon")
+        && *ON
+            .get_or_init(|| !std::env::var("NVSW_VIBRACION_REUSO").is_ok_and(|v| v.trim() == "0")))
+    .then_some(&SPARE)
+}
 // Typed from 00a255b0
 /// Configure the timing and strengths of both rumble motors.
 #[allow(clippy::too_many_arguments)]
@@ -282,7 +292,18 @@ pub fn controls_rumble(
             return;
         }
     }
-    let block = e.call(ALLOCATE, &args![MEMORY_MANAGER, 0x24u32]).u32();
+    let spare = rumble_spare();
+    let before = spare.map(|_| {
+        let queue = e.mem.u32(base + RUMBLE_QUEUE);
+        [
+            e.mem.u32(queue.wrapping_add(4)),
+            e.mem.u32(queue.wrapping_add(8)),
+        ]
+    });
+    let block = match spare.zip(before).and_then(|(s, attached)| s.take(attached)) {
+        Some(block) => block,
+        None => e.call(ALLOCATE, &args![MEMORY_MANAGER, 0x24u32]).u32(),
+    };
     let effect = if block != 0 {
         engine_core::typed_call!(
             crate::crt::FAMILY,
@@ -324,6 +345,9 @@ pub fn controls_rumble(
         0x00a2_6310,
         crate::dispatch::unplaced_b_g1::input_rumble::rumble_attach_channel(e, queue, 0u32, effect)
     );
+    if let Some((spare, before)) = spare.zip(before) {
+        spare.keep(before, effect);
+    }
     let left_speed = motor_speed(e, left);
     let right_speed = motor_speed(e, right);
     e.with_stack(4, |e, vibration| {

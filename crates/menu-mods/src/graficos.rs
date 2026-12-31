@@ -19,6 +19,8 @@ const MOSTRAR_OPCION: u32 = 0x007d_4ce0;
 /// La fila con flechas del juego, `lb_toggle_template`.
 pub(super) const PLANTILLA_FLECHAS: u32 = 0x0107_7034;
 const CANTIDAD: u32 = 0x20;
+/// Los punteros a los textos de los valores.
+const VALORES: u32 = 0x28;
 /// Lo que separa las flechas, en la fila.
 const USER_4: u32 = 0x1008;
 /// El rojo de `systemcolor`.
@@ -33,8 +35,6 @@ pub struct Fila {
     pub grupo: Option<&'static str>,
     pub texto: &'static str,
     pub valores: Vec<&'static str>,
-    /// El último valor es uno propio del INI: vale hasta que se elige otro.
-    pub otro: bool,
 }
 
 /// Lo que pone el host: leer, cambiar y guardar las opciones.
@@ -42,10 +42,16 @@ pub struct Panel {
     pub disponible: fn() -> bool,
     /// Las filas en orden, en español o en inglés.
     pub filas: fn(bool) -> Vec<Fila>,
-    /// El valor de una fila y si espera un reinicio.
+    /// El valor de una fila y si espera un reinicio. El que sigue al último es uno propio del INI
+    /// ([`Panel::propio`]): vale hasta que se elige otro.
     pub estado: fn(usize) -> (usize, bool),
+    /// El texto del valor propio, en español o en inglés.
+    pub propio: fn(usize, bool) -> &'static str,
     pub elegir: fn(usize, usize),
     pub guardar: fn() -> Result<(), String>,
+    /// Lo que hay al abrir la página, y volver a eso aunque ya se haya guardado.
+    pub recordar: fn(),
+    pub deshacer: fn() -> Result<(), String>,
 }
 
 struct Frases {
@@ -103,7 +109,7 @@ struct Renglon {
     texto: &'static str,
     /// El separador que va antes: su opción y su texto.
     separador: Option<(u32, &'static str)>,
-    /// Cuántos valores se eligen con las flechas, sin contar el propio del INI.
+    /// Cuántos valores se eligen con las flechas. El arreglo tiene uno más, para el propio del INI.
     elegibles: usize,
     tile: u32,
     /// Lo que se ve: el valor y si está en rojo.
@@ -118,9 +124,11 @@ pub(super) struct Graficos {
     menu: Option<u32>,
     /// Cuándo se movió algo que todavía no se guardó.
     cambio: Option<Instant>,
+    /// Lo último no se pudo guardar: se prueba otra vez al salir y al crear otro menú.
+    pendiente: bool,
     /// Se movió algo en esta visita.
     toque: bool,
-    fallo: bool,
+    es: bool,
     repaso: Option<Instant>,
     /// Lo que hay que decir al salir.
     aviso: Option<&'static str>,
@@ -132,8 +140,9 @@ impl Graficos {
             renglones: Vec::new(),
             menu: None,
             cambio: None,
+            pendiente: false,
             toque: false,
-            fallo: false,
+            es: false,
             repaso: None,
             aviso: None,
         }
@@ -146,7 +155,7 @@ pub fn antes_de_graficos(p: &Panel) {
     con_estado(|s| {
         s.guardar_graficos(p);
         s.graficos.menu = None;
-        s.graficos.aviso = None;
+        s.graficos.aviso = s.graficos.pendiente.then(|| frases(idiomas::lengua()).fallo);
     });
 }
 
@@ -167,6 +176,11 @@ pub fn cambiar_graficos(e: &mut Engine, opcion: u32, p: &Panel) {
     con_estado(|s| s.cambiar_graficos(e, opcion, p, Instant::now()));
 }
 
+/// Antes de `DoClick`: `true` si el clic era de la página y ya se atendió.
+pub fn clic_graficos(e: &mut Engine, menu: u32, codigo: i32, p: &Panel) -> bool {
+    con_estado(|s| s.clic_graficos(e, menu, codigo, p, Instant::now()))
+}
+
 /// En cada cuadro del menú.
 pub fn cuadro_graficos(e: &mut Engine, p: &Panel) {
     con_estado(|s| s.cuadro_graficos(e, p, frases(idiomas::lengua()), Instant::now()));
@@ -180,8 +194,10 @@ impl Estado {
         }
         let f = frases(lengua);
         if self.graficos.renglones.is_empty() {
-            self.graficos.renglones = self.crear_renglones(e, p, f, lengua == Some(Lengua::Espanol));
+            self.graficos.es = lengua == Some(Lengua::Espanol);
+            self.graficos.renglones = self.crear_renglones(e, p, f, self.graficos.es);
         }
+        (p.recordar)();
         e.call(LISTA_HABILITAR, &args![menu + LISTA_SETTINGS, 0u32]);
         // Modo 0: ninguna opción del juego. Vacía la lista, la habilita y repone «Defaults».
         e.call(LLENAR_OPCIONES, &args![menu, 0u32]);
@@ -192,7 +208,7 @@ impl Estado {
         }
         let mut renglones = std::mem::take(&mut self.graficos.renglones);
         for r in &mut renglones {
-            self.poner_renglon(e, p, menu, r);
+            self.poner_renglon(e, menu, r);
         }
         let tile = e.mem.u32(menu + TILE_DEL_MENU);
         if tile != 0 {
@@ -235,7 +251,10 @@ impl Estado {
                 break;
             }
             let texto = self.texto(e, fila.texto);
-            let valores: Vec<u32> = fila.valores.iter().map(|v| self.texto(e, v)).collect();
+            let mut valores: Vec<u32> = fila.valores.iter().map(|v| self.texto(e, v)).collect();
+            let elegibles = valores.len();
+            // Un valor propio del INI puede volver después («Perfil», «Deshacer»): siempre tiene lugar.
+            valores.push(self.texto(e, "-"));
             let cuantos = valores.len() as u32;
             let mut todo = args![opcion, texto, CAMBIAR_GRAFICOS, 0u32, 0u32, cuantos, SEPARACION];
             todo.extend_from_slice(&valores);
@@ -245,7 +264,7 @@ impl Estado {
                 opcion,
                 texto: fila.texto,
                 separador,
-                elegibles: valores.len() - usize::from(fila.otro),
+                elegibles,
                 tile: 0,
                 dibujado: None,
                 textos: [(0, 0); 2],
@@ -254,7 +273,7 @@ impl Estado {
         hechos
     }
 
-    fn poner_renglon(&mut self, e: &mut Engine, p: &Panel, menu: u32, r: &mut Renglon) {
+    fn poner_renglon(&mut self, e: &mut Engine, menu: u32, r: &mut Renglon) {
         let lista = menu + LISTA_OPCIONES;
         if let Some((opcion, texto)) = r.separador {
             let texto = self.texto(e, texto);
@@ -273,8 +292,6 @@ impl Estado {
             return;
         }
         set_int(e, r.tile, USER_4, SEPARACION as i32);
-        // Lo que repone el botón «Deshacer».
-        e.mem.set_u32(r.opcion + VALOR_DE_FABRICA, (p.estado)(r.id).0 as u32);
         let color = self.rasgo(e, "systemcolor");
         let del_valor = self.texto(e, "lb_toggle_value");
         for (texto, nombre) in r.textos.iter_mut().zip([TEXTO_FILA, del_valor]) {
@@ -288,11 +305,20 @@ impl Estado {
     /// Pone al día las filas que cambiaron. Una puede cambiar otras, como «Perfil».
     fn mostrar_graficos(&mut self, e: &mut Engine, p: &Panel, menu: u32) {
         let color = self.rasgo(e, "systemcolor");
-        for r in self.graficos.renglones.iter_mut().filter(|r| r.tile != 0) {
+        let mut renglones = std::mem::take(&mut self.graficos.renglones);
+        for r in renglones.iter_mut().filter(|r| r.tile != 0) {
             let (valor, rojo) = (p.estado)(r.id);
+            let valor = valor.min(r.elegibles);
             // El valor propio del INI no se puede volver a elegir: sale de las flechas.
             e.mem.set_u32(r.opcion + CANTIDAD, r.elegibles.max(valor + 1) as u32);
+            // El «Defaults» del juego no tiene nada que reponer: «Deshacer» es de la página.
+            e.mem.set_u32(r.opcion + VALOR_DE_FABRICA, valor as u32);
             if r.dibujado.map(|d| d.0) != Some(valor) || e.mem.u32(r.opcion + VALOR) != valor as u32 {
+                if valor == r.elegibles {
+                    let texto = self.texto(e, (p.propio)(r.id, self.graficos.es));
+                    let textos = e.mem.u32(r.opcion + VALORES);
+                    e.mem.set_u32(textos + 4 * valor as u32, texto);
+                }
                 e.mem.set_u32(r.opcion + VALOR, valor as u32);
                 e.call(MOSTRAR_OPCION, &args![menu, r.opcion, r.tile]);
             }
@@ -303,6 +329,31 @@ impl Estado {
             }
             r.dibujado = Some((valor, rojo));
         }
+        self.graficos.renglones = renglones;
+    }
+
+    fn clic_graficos(&mut self, e: &mut Engine, menu: u32, codigo: i32, p: &Panel, ahora: Instant) -> bool {
+        if self.graficos.menu != Some(menu) {
+            return false;
+        }
+        if codigo == CLIC_CERRAR {
+            // Puede cerrar todo el menú sin otro cuadro.
+            self.guardar_graficos(p);
+        }
+        // «Device» destruye las opciones de la lista, que son las de la página.
+        if !matches!(codigo, CLIC_SUBIR | CLIC_BAJAR)
+            || !e.call(LISTA_HABILITADA, &args![menu + LISTA_OPCIONES]).bool()
+        {
+            return false;
+        }
+        if codigo == CLIC_SUBIR && !e.call(MENU_FLAGS_TEST, &args![menu, OCUPADO]).bool() {
+            let mal = (p.deshacer)().is_err();
+            self.graficos.cambio = mal.then_some(ahora);
+            self.graficos.pendiente = mal;
+            self.graficos.toque = mal;
+            self.mostrar_graficos(e, p, menu);
+        }
+        true
     }
 
     fn cambiar_graficos(&mut self, e: &mut Engine, opcion: u32, p: &Panel, ahora: Instant) {
@@ -324,8 +375,8 @@ impl Estado {
     }
 
     fn guardar_graficos(&mut self, p: &Panel) {
-        if self.graficos.cambio.take().is_some() {
-            self.graficos.fallo = (p.guardar)().is_err();
+        if self.graficos.cambio.take().is_some() || self.graficos.pendiente {
+            self.graficos.pendiente = (p.guardar)().is_err();
         }
     }
 
@@ -342,7 +393,7 @@ impl Estado {
             if !sigue {
                 self.graficos.menu = None;
                 let espera = || self.graficos.renglones.iter().any(|r| (p.estado)(r.id).1);
-                self.graficos.aviso = if self.graficos.toque && self.graficos.fallo {
+                self.graficos.aviso = if self.graficos.pendiente {
                     Some(f.fallo)
                 } else if self.graficos.toque && espera() {
                     Some(f.reiniciar)

@@ -8,7 +8,9 @@ use std::cell::RefCell;
 struct Falso {
     valores: [usize; 3],
     base: [usize; 3],
+    al_abrir: [usize; 3],
     guardadas: usize,
+    deshechas: usize,
     falla: bool,
 }
 
@@ -17,17 +19,18 @@ thread_local!(static FALSO: RefCell<Falso> = RefCell::default());
 const PANEL: Panel = Panel {
     disponible: || true,
     filas: |es| {
-        let fila = |id, grupo, texto, valores, otro| Fila { id, grupo, texto, valores, otro };
+        let fila = |id, grupo, texto, valores| Fila { id, grupo, texto, valores };
         vec![
-            fila(0, Some("RENDIMIENTO"), if es { "Perfil" } else { "Profile" }, vec!["Switch", "PC"], false),
-            fila(1, Some("SOMBRAS"), "Sombra", vec!["OFF", "ON", "777"], true),
-            fila(1000, None, "Bordes", vec!["OFF", "ON"], false),
+            fila(0, Some("RENDIMIENTO"), if es { "Perfil" } else { "Profile" }, vec!["Switch", "PC"]),
+            fila(1, Some("SOMBRAS"), "Sombra", vec!["OFF", "ON"]),
+            fila(1000, None, "Bordes", vec!["OFF", "ON"]),
         ]
     },
     estado: |id| FALSO.with_borrow(|f| {
         let i = id.min(2);
         (f.valores[i], id != 0 && f.valores[i] != f.base[i])
     }),
+    propio: |id, es| if id != 1 { "-" } else if es { "propio" } else { "own" },
     elegir: |id, valor| FALSO.with_borrow_mut(|f| {
         f.valores[id.min(2)] = valor;
         if id == 0 {
@@ -36,6 +39,12 @@ const PANEL: Panel = Panel {
     }),
     guardar: || FALSO.with_borrow_mut(|f| {
         f.guardadas += 1;
+        if f.falla { Err("llena".into()) } else { Ok(()) }
+    }),
+    recordar: || FALSO.with_borrow_mut(|f| f.al_abrir = f.valores),
+    deshacer: || FALSO.with_borrow_mut(|f| {
+        f.deshechas += 1;
+        f.valores = f.al_abrir;
         if f.falla { Err("llena".into()) } else { Ok(()) }
     }),
 };
@@ -72,6 +81,10 @@ impl Prueba {
     fn pasan(&mut self, ms: u64) {
         let ahora = Instant::now() + Duration::from_millis(ms);
         self.s.cuadro_graficos(&mut self.e, &PANEL, frases(None), ahora);
+    }
+    fn boton(&mut self, codigo: i32) -> bool {
+        let menu = self.menu;
+        self.s.clic_graficos(&mut self.e, menu, codigo, &PANEL, Instant::now())
     }
     fn vuelve(&mut self) -> Vec<Vec<u8>> {
         let lista = self.menu + LISTA_OPCIONES;
@@ -149,14 +162,67 @@ fn el_perfil_pone_al_dia_las_otras_filas() {
 fn el_valor_propio_del_ini_se_ve_hasta_que_se_elige_otro() {
     let mut p = abierta("gra-propio", [0, 2, 0]);
     let opcion = p.s.graficos.renglones[1].opcion;
-    assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + CANTIDAD)), ("777".into(), 3));
+    assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + CANTIDAD)), ("propio".into(), 3));
     p.elige(1, 0);
     assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + CANTIDAD)), ("OFF".into(), 2));
-    // «Deshacer» pide el que ya no está: queda como estaba y no se guarda nada más.
+    // Pedir el que ya no está deja todo como estaba y no guarda nada más.
     p.pasan(2000);
     p.elige(1, 2);
     p.pasan(4000);
     assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + VALOR), guardadas()), ("OFF".into(), 0, 1));
+}
+
+/// Con el valor propio puesto, el perfil lo saca y «Deshacer» lo trae: nunca se dibuja otro texto.
+#[test]
+fn deshacer_trae_el_valor_propio_aunque_se_haya_guardado() {
+    let mut p = abierta("gra-deshacer", [0, 2, 0]);
+    let opcion = p.s.graficos.renglones[1].opcion;
+    p.elige(0, 1);
+    p.elige(1, 0);
+    p.elige(2, 1);
+    p.pasan(2000);
+    assert_eq!((p.se_ve(1).0, guardadas()), ("OFF".into(), 1));
+    assert!(p.boton(CLIC_SUBIR));
+    assert_eq!([p.se_ve(0), p.se_ve(1), p.se_ve(2)].map(|v| v.0), ["Switch", "propio", "OFF"]);
+    assert_eq!((p.e.mem.u32(opcion + VALOR), p.e.mem.u32(opcion + CANTIDAD)), (2, 3));
+    assert!(p.vuelve().is_empty(), "no queda nada que avisar ni que guardar");
+    assert_eq!(guardadas(), 1);
+    assert!(!p.boton(CLIC_SUBIR), "fuera de la página, el clic es del juego");
+}
+
+/// Un valor propio que aparece con la página ya hecha: las filas no se vuelven a crear.
+#[test]
+fn un_valor_propio_puede_aparecer_despues() {
+    let mut p = abierta("gra-despues", [0, 1, 0]);
+    FALSO.with_borrow_mut(|f| f.valores[1] = 2);
+    p.pasan(500);
+    assert_eq!(p.se_ve(1).0, "propio");
+    p.s.graficos.menu = None;
+    p.s.abrir_graficos(&mut p.e, &PANEL, None);
+    assert_eq!(p.se_ve(1).0, "propio");
+}
+
+#[test]
+fn el_boton_del_mando_no_rompe_la_lista() {
+    let mut p = abierta("gra-device", [0, 0, 0]);
+    p.elige(2, 1);
+    assert!(p.boton(CLIC_BAJAR));
+    assert_eq!((p.se_ve(2).0, FALSO.with_borrow(|f| f.deshechas)), ("ON".into(), 0));
+    // Cerrar el menú sigue siendo del juego, pero antes se guarda.
+    assert!(!p.boton(CLIC_CERRAR));
+    assert_eq!(guardadas(), 1);
+}
+
+#[test]
+fn si_deshacer_no_se_pudo_escribir_se_intenta_al_salir() {
+    let mut p = abierta("gra-debe", [0, 0, 0]);
+    FALSO.with_borrow_mut(|f| f.falla = true);
+    p.elige(2, 1);
+    assert!(p.boton(CLIC_SUBIR));
+    assert_eq!(p.se_ve(2), ("OFF".into(), false));
+    FALSO.with_borrow_mut(|f| f.falla = false);
+    assert!(p.vuelve().is_empty());
+    assert_eq!(guardadas(), 1);
 }
 
 #[test]
@@ -176,7 +242,23 @@ fn si_no_se_pudo_guardar_se_dice() {
     let mut p = abierta("gra-falla", [0, 0, 0]);
     FALSO.with_borrow_mut(|f| f.falla = true);
     p.elige(2, 1);
+    // El plazo vence y falla; sin tocar nada más no se insiste en cada cuadro.
+    p.pasan(2000);
+    p.pasan(3000);
+    p.pasan(4000);
+    assert_eq!(guardadas(), 1);
     assert_eq!(p.vuelve(), [frases(None).fallo.as_bytes().to_vec()]);
+    assert_eq!(guardadas(), 2, "al salir se prueba otra vez");
+}
+
+#[test]
+fn si_el_segundo_intento_guarda_no_se_dice_nada_malo() {
+    let mut p = abierta("gra-segundo", [0, 0, 0]);
+    FALSO.with_borrow_mut(|f| f.falla = true);
+    p.elige(2, 1);
+    p.pasan(2000);
+    FALSO.with_borrow_mut(|f| f.falla = false);
+    assert_eq!(p.vuelve(), [frases(None).reiniciar.as_bytes().to_vec()]);
 }
 
 #[test]

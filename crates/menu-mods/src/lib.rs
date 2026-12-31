@@ -29,8 +29,8 @@ pub use controles::{
     CAMBIAR_VIBRACION,
 };
 pub use graficos::{
-    abrir_graficos, agregar_graficos, antes_de_graficos, cambiar_graficos, cuadro_graficos, Fila,
-    Panel, ABRIR_GRAFICOS, CAMBIAR_GRAFICOS,
+    abrir_graficos, agregar_graficos, antes_de_graficos, cambiar_graficos, clic_graficos,
+    cuadro_graficos, Fila, Panel, ABRIR_GRAFICOS, CAMBIAR_GRAFICOS,
 };
 pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,

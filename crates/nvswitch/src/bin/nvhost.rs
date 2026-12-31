@@ -1309,6 +1309,7 @@ fn decir_esquema_de_hilos() {
 fn poner_fallout_ini_de_la_switch() {
     const DE: &str = "sdmc:/switch/nv-rs-switch/Fallout-switch.ini";
     const A: &str = "sdmc:/switch/nv-rs-switch/own/game/Documents/My Games/FalloutNV/Fallout.ini";
+    mods_carpeta::recuperar(std::path::Path::new(DE));
     let texto = match std::fs::read_to_string(DE) {
         Ok(texto) => texto,
         Err(e) => {
@@ -1340,6 +1341,7 @@ fn poner_preferencias_de_la_switch() {
     // el `FalloutPrefs.ini` del juego.
     const PDE: &str = "sdmc:/switch/nv-rs-switch/FalloutPrefs-switch.ini";
     const PA: &str = "sdmc:/switch/nv-rs-switch/own/game/Documents/My Games/FalloutNV/FalloutPrefs.ini";
+    mods_carpeta::recuperar(std::path::Path::new(PDE));
     conservar_opciones_del_juego(PDE, &format!("{PA}.nvrs-old"));
     match std::fs::read_to_string(PDE) {
         Ok(texto) => {

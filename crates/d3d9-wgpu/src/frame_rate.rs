@@ -1130,7 +1130,9 @@ pub mod panel {
     mod experimentos;
     mod pagina;
 
-    pub use pagina::{menu_choose, menu_rows, menu_save, menu_state, MenuRow};
+    pub use pagina::{
+        menu_choose, menu_custom, menu_remember, menu_rows, menu_save, menu_state, menu_undo, MenuRow,
+    };
 
     /// Sólo al arrancar, después de entorno.txt y antes de crear el motor.
     pub fn experimentos_guardados() -> Vec<(&'static str, &'static str)> {
@@ -2121,7 +2123,10 @@ pub mod panel {
         if changed.is_empty() {
             return;
         }
-        let files = editable(&fallout_path()).and_then(|f| editable(&settings_path()).map(|s| (f, s)));
+        let mut owed = files_guard();
+        let files = settle(&mut owed)
+            .and_then(|()| editable(&fallout_path()))
+            .and_then(|f| editable(&settings_path()).map(|s| (f, s)));
         let (mut fallout, mut settings) = match files {
             Ok(files) => files,
             Err(e) => {
@@ -2614,6 +2619,7 @@ pub mod panel {
     }
 
     fn read(path: &std::path::Path) -> String {
+        mods_carpeta::recuperar(path);
         std::fs::read(path)
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default()
@@ -2703,16 +2709,7 @@ pub mod panel {
     }
 
     fn write_file(path: &std::path::Path, text: &str) -> Result<(), String> {
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.flush())
-            .map_err(|e| format!("{}: {e}", path.display()))
+        mods_carpeta::escribir(path, text.as_bytes())
     }
 
     /// b285: los ajustes guardados con los que arranca esta corrida, para `log.txt`. Lo que `entorno.txt` y los
@@ -3239,6 +3236,7 @@ pub mod panel {
 
     // Un archivo ausente puede crearse. Si existe y no se puede leer, conservarlo.
     fn editable(path: &std::path::Path) -> Result<String, String> {
+        mods_carpeta::recuperar(path);
         match std::fs::read_to_string(path) {
             Ok(text) => Ok(text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -3246,7 +3244,36 @@ pub mod panel {
         }
     }
 
+    /// Los textos que «Deshacer» no pudo reponer. `None`: no se debe nada.
+    type Owed = Option<[String; 3]>;
+
+    /// Un solo hilo a la vez lee, cambia y escribe los tres INI: los tocan el menú del juego y el
+    /// rápido. Es siempre el último candado que se toma.
+    fn files_guard() -> std::sync::MutexGuard<'static, Owed> {
+        static FILES: Mutex<Owed> = Mutex::new(None);
+        FILES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn file_paths() -> [PathBuf; 3] {
+        [settings_path(), prefs_path(), fallout_path()]
+    }
+
+    /// Repone lo que se debe, y sólo lo que difiere.
+    fn settle(owed: &mut Owed) -> Result<(), String> {
+        if let Some(texts) = owed {
+            for (path, text) in file_paths().iter().zip(texts) {
+                if editable(path)? != *text {
+                    write(path, text)?;
+                }
+            }
+            *owed = None;
+        }
+        Ok(())
+    }
+
     fn save_rows(chosen: &Chosen) -> Result<(), String> {
+        let mut owed = files_guard();
+        settle(&mut owed)?;
         let v = chosen.values;
         let mut settings = editable(&settings_path())?;
         let mut fallout = editable(&fallout_path())?;

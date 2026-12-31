@@ -125,7 +125,9 @@ fn create_menu_elements(e: &mut Engine) {
 }
 
 fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
-    if !menu_mods::clic(e, this.addr(), code, tile.addr()) {
+    if !menu_mods::clic(e, this.addr(), code, tile.addr())
+        && !menu_mods::clic_graficos(e, this.addr(), code, &GRAPHICS)
+    {
         start_menu_do_click(e, this, code, tile);
     }
 }
@@ -183,8 +185,11 @@ const GRAPHICS: menu_mods::Panel = menu_mods::Panel {
     disponible: || cfg!(target_os = "horizon"),
     filas: graphics_rows,
     estado: panel::menu_state,
+    propio: |id, spanish| panel::menu_custom(id, !spanish),
     elegir: panel::menu_choose,
     guardar: panel::menu_save,
+    recordar: panel::menu_remember,
+    deshacer: panel::menu_undo,
 };
 
 fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {
@@ -193,7 +198,6 @@ fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {
         grupo: r.section,
         texto: r.title,
         valores: r.values,
-        otro: r.custom,
     };
     panel::menu_rows(!spanish).into_iter().map(row).collect()
 }

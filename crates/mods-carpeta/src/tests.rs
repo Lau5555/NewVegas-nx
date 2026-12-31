@@ -261,3 +261,26 @@ fn la_pagina_se_oculta_y_la_capa_sigue() {
     assert!(!con_pagina());
     assert!(instalada());
 }
+
+#[test]
+fn un_guardado_cortado_se_termina() {
+    let dir = std::env::temp_dir().join(format!("mods-cortado-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ruta = dir.join("a.ini");
+    let nuevo = dir.join("a.ini.nuevo");
+    recuperar(&ruta);
+    assert!(!ruta.exists());
+    // Se cortó escribiendo: vale el de antes.
+    std::fs::write(&ruta, "viejo").unwrap();
+    std::fs::write(&nuevo, "nue").unwrap();
+    recuperar(&ruta);
+    assert_eq!(std::fs::read(&ruta).unwrap(), b"viejo");
+    // Se cortó entre sacar uno y poner el otro.
+    std::fs::remove_file(&ruta).unwrap();
+    std::fs::write(&nuevo, "nuevo").unwrap();
+    recuperar(&ruta);
+    assert_eq!(std::fs::read(&ruta).unwrap(), b"nuevo");
+    escribir(&ruta, b"otro").unwrap();
+    assert_eq!((std::fs::read(&ruta).unwrap(), nuevo.exists()), (b"otro".to_vec(), false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -185,15 +185,32 @@ pub fn escribir(ruta: &Path, texto: &[u8]) -> Result<(), String> {
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta).map_err(decir)?;
     }
-    let mut nuevo = ruta.as_os_str().to_owned();
-    nuevo.push(".nuevo");
-    std::fs::write(&nuevo, texto).map_err(decir)?;
+    let nuevo = al_lado(ruta);
+    if let Err(e) = std::fs::write(&nuevo, texto) {
+        // A medias no sirve, y con la tarjeta llena ocupa.
+        let _ = std::fs::remove_file(&nuevo);
+        return Err(decir(e));
+    }
     // En la SD un cambio de nombre no pisa el que ya está.
     if std::fs::rename(&nuevo, ruta).is_err() {
         let _ = std::fs::remove_file(ruta);
         std::fs::rename(&nuevo, ruta).map_err(decir)?;
     }
     Ok(())
+}
+
+fn al_lado(ruta: &Path) -> PathBuf {
+    let mut nuevo = ruta.as_os_str().to_owned();
+    nuevo.push(".nuevo");
+    nuevo.into()
+}
+
+/// Si [`escribir`] se cortó entre sacar el archivo viejo y poner el nuevo, termina de ponerlo.
+pub fn recuperar(ruta: &Path) {
+    let nuevo = al_lado(ruta);
+    if !ruta.exists() && nuevo.exists() {
+        let _ = std::fs::rename(nuevo, ruta);
+    }
 }
 
 impl Lista {

@@ -71,7 +71,7 @@ const OPTIONS: &[(&str, &str, &str)] = &[
         "Log alpha misses",
     ),
 ];
-const N: usize = OPTIONS.len();
+pub(super) const N: usize = OPTIONS.len();
 const FILE: &str = "experimentos.txt";
 /// Las que vienen encendidas. En el archivo sólo figuran apagadas (`CLAVE=0`): sin archivo, con uno
 /// anterior o con uno ilegible siguen encendidas.
@@ -204,6 +204,24 @@ pub(super) fn enable(keys: &[&str]) -> Result<(), String> {
     } else {
         Err(FILE.to_string())
     }
+}
+
+/// Las marcas de ahora, para volver a ellas con [`put_back`].
+pub(super) fn marks() -> [bool; N] {
+    state().saved
+}
+
+pub(super) fn put_back(marks: [bool; N]) -> Result<(), String> {
+    let mut p = state();
+    if p.unreadable || p.saved == marks {
+        return Ok(());
+    }
+    p.failed = write(&root().join(FILE), &encode(&marks)).is_err();
+    if p.failed {
+        return Err(FILE.to_string());
+    }
+    p.saved = marks;
+    Ok(())
 }
 
 pub(super) fn startup() -> Vec<(&'static str, &'static str)> {

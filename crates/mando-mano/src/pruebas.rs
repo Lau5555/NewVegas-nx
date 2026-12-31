@@ -391,3 +391,20 @@ fn soltar_la_mano_no_olvida_la_sensibilidad() {
     m.soltar();
     assert_eq!(m.por_grado(), 2.0);
 }
+
+#[test]
+fn la_mano_libre_se_ve_y_sigue_al_mando() {
+    let vista = rotacion([0.7, -0.2]);
+    let brazo = por(rotacion([-1.1, 0.9]), ladeado(0.6));
+    let (hombro, propia) = ([-9.0, -4.0, -14.0], [28.0, 3.0, -5.0]);
+    for mano in [[0.0, 0.0], [0.4, 0.0], [-0.3, 0.3]] {
+        let giro = brazo_libre(vista, brazo, hombro, propia, mano).unwrap();
+        let queda = aplicar_a(por(brazo, giro), propia);
+        let lugar = aplicar_a(vista, aplicar_a(rotacion(mano), MANO_LIBRE));
+        let hacia: Vec3 = std::array::from_fn(|i| lugar[i] - hombro[i]);
+        let largo = |v: Vec3| punto(v, v).sqrt();
+        assert!((largo(queda) - largo(propia)).abs() < 1e-3, "el brazo no se estira");
+        assert!(punto(queda, hacia) / (largo(queda) * largo(hacia)) > 0.9999, "{mano:?}");
+    }
+    assert!(brazo_libre(vista, brazo, hombro, [0.0; 3], [0.0; 2]).is_none());
+}

@@ -392,6 +392,34 @@ pub fn rotacion_del_otro_brazo(
     entera(por(traspuesta(movido), por(rotacion(izquierda), sin_mover)))
 }
 
+/// Dónde descansa la mano libre, desde el ojo: derecha, adelante y arriba.
+const MANO_LIBRE: Vec3 = [-11.0, 30.0, -9.0];
+
+/// El giro propio del brazo que no lleva nada, para que su mano se vea y siga a `mano`. El juego lo deja
+/// fuera de la pantalla, así que no se parte de su postura: `brazo` es la rotación del hueso en el
+/// mundo, `hombro` va del ojo al hueso y `a_la_mano`, del hueso a la mano en los ejes de él.
+pub fn brazo_libre(vista: Mat3, brazo: Mat3, hombro: Vec3, a_la_mano: Vec3, mano: Angulos) -> Option<Mat3> {
+    let lugar = aplicar_a(vista, aplicar_a(rotacion(mano), MANO_LIBRE));
+    let hacia = aplicar_a(traspuesta(brazo), std::array::from_fn(|i| lugar[i] - hombro[i]));
+    let [largo_a, largo_b] = [a_la_mano, hacia].map(|v| punto(v, v).sqrt());
+    if !(largo_a.is_finite() && largo_b.is_finite()) || largo_a < 1e-3 || largo_b < 1e-3 {
+        return None;
+    }
+    let (a, b) = (a_la_mano.map(|v| v / largo_a), hacia.map(|v| v / largo_b));
+    let c = punto(a, b);
+    // Justo al revés no hay un eje para girarlo.
+    if c < -0.999 {
+        return None;
+    }
+    let [x, y, z] = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let r = 1.0 / (1.0 + c);
+    entera([
+        [c + x * x * r, x * y * r - z, x * z * r + y],
+        [y * x * r + z, c + y * y * r, y * z * r - x],
+        [z * x * r - y, z * y * r + x, c + z * z * r],
+    ])
+}
+
 /// `direccion` (del mundo, de largo 1) girada con la mano: hacia dónde se sostiene lo agarrado.
 pub fn desviar(direccion: Vec3, mano: Angulos) -> Vec3 {
     let largo = punto(direccion, direccion).sqrt();

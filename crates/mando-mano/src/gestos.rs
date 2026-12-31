@@ -498,7 +498,7 @@ impl Derecha {
 }
 
 /// La mano izquierda: pega con los puños y los guantes, acompaña un arma de golpe de dos manos y, si
-/// está libre, agarra.
+/// está libre, se mueve sola y agarra.
 #[derive(Default)]
 pub struct Izquierda {
     mano: Mano,
@@ -539,7 +539,8 @@ impl Izquierda {
         if std::mem::replace(&mut self.agarraba, agarra) != agarra || ms > HUECO_MS {
             self.soltar();
         }
-        if !agarra && (arma.guardada || !arma.de_golpe || arma.una_mano) {
+        let libre = arma.una_mano && arma.suelta;
+        if !agarra && (arma.guardada || !arma.de_golpe || arma.una_mano && !libre) {
             self.soltar();
             return None;
         }
@@ -550,7 +551,7 @@ impl Izquierda {
             ladeo: s.ladeo,
             avance: if agarra || arma.suelta { self.avance.paso(s.empuje, s.vuelta, ms) } else { 0.0 },
             golpear: self.golpe.paso(s.sacudida, !agarra && !arma.suelta, ms),
-            golpe: self.pegada.paso(s.sacudida / GOLPE, arma.suelta && !agarra, ms),
+            golpe: self.pegada.paso(s.sacudida / GOLPE, arma.suelta && !libre && !agarra, ms),
             ..Pasada::default()
         })
     }
@@ -695,6 +696,21 @@ mod pruebas {
         let espada = Arma { de_golpe: true, una_mano: true, ..Arma::default() };
         assert!(Derecha::default().paso(&empujada(2.5), 10.0, false, espada).unwrap().golpear);
         assert!(Izquierda::default().paso(&empujada(2.5), 10.0, false, espada).is_none());
+    }
+
+    #[test]
+    fn con_una_espada_la_mano_libre_se_mueve_y_no_pega() {
+        let espada = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
+        let mut i = Izquierda::default();
+        i.paso(&girada(0.0), 10.0, false, espada);
+        for _ in 0..200 {
+            i.paso(&girada(0.3), 10.0, false, espada);
+        }
+        assert!(i.paso(&girada(0.3), 10.0, false, espada).unwrap().mano.unwrap()[0].abs() > 0.1);
+        for _ in 0..40 {
+            let p = i.paso(&empujada(4.0), 10.0, false, espada).unwrap();
+            assert!(!p.golpear && p.golpe.is_none());
+        }
     }
 
     #[test]

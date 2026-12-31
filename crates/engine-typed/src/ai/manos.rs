@@ -439,12 +439,12 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     };
     let antes = puesto();
     let suelto = sueltos(e, this, arma);
-    // La espada la lleva la derecha sola: si no agarra algo, el otro brazo queda donde lo pone el juego.
+    // La espada la lleva la derecha sola: la mano libre se ve siempre, y agarra.
     let izquierda = mando_mano::izquierda()
-        .filter(|_| gestos::agarrando() || suelto && !arma.una_mano)
+        .filter(|_| gestos::agarrando() || suelto)
         .or(arma.una_mano.then_some([0.0; 2]));
     if izquierda.is_some() || antes.brazo {
-        otro_brazo(e, this, antes.arma, derecha, izquierda);
+        otro_brazo(e, this, antes.arma, derecha, izquierda, arma.una_mano);
     }
     let ladeo = if suelto { gestos::ladeo()[0] } else { 0.0 };
     let [avance, avance_izquierdo] = if suelto { gestos::avance() } else { [0.0; 2] };
@@ -457,7 +457,7 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
     adelantar(e, this, DERECHO, derecha, avance);
     // Agarrando algo, lo que se acerca o se aleja es lo agarrado.
-    let punio = mando_mano::izquierda().filter(|_| !arma.una_mano && !gestos::agarrando());
+    let punio = mando_mano::izquierda().filter(|_| !gestos::agarrando());
     adelantar(
         e,
         this,
@@ -494,6 +494,7 @@ fn otro_brazo(
     puesta: Option<Angulos>,
     derecha: Angulos,
     izquierda: Option<Angulos>,
+    libre: bool,
 ) {
     let vista = primera_persona(e, this);
     let Some((hueso, mezcla)) = hueso_con_mezcla(e, this, BRAZO_IZQUIERDO) else {
@@ -501,6 +502,9 @@ fn otro_brazo(
     };
     let padre = e.mem.u32(hueso + 0x18);
     let giro = izquierda.filter(|_| padre != 0).and_then(|izquierda| {
+        if libre {
+            return brazo_libre(e, vista, padre, hueso, izquierda);
+        }
         mando_mano::rotacion_del_otro_brazo(
             leer(e, vista + 0x68),
             leer(e, padre + 0x68),
@@ -514,6 +518,24 @@ fn otro_brazo(
     let ladeo = ladeo_del_brazo(e, this, hueso, MANO_IZQUIERDA, gestos::ladeo()[1]);
     let giro = giro.map(|giro| ladeo.map_or(giro, |ladeo| mando_mano::producto(giro, ladeo)));
     poner_giro(e, mezcla, giro);
+}
+
+/// El brazo izquierdo cuando la mano no sostiene nada: a la vista y siguiendo al mando.
+fn brazo_libre(e: &mut Engine, vista: u32, padre: u32, hueso: u32, izquierda: Angulos) -> Option<Mat3> {
+    let mano = buscar(e, vista, MANO_IZQUIERDA);
+    if mano == 0 {
+        return None;
+    }
+    let ojo = match buscar(e, vista, OJO) {
+        0 => vista,
+        ojo => ojo,
+    };
+    let lugar = lugar_de(e, hueso);
+    let a_la_mano = mando_mano::traer(leer(e, hueso + 0x68), resta(lugar_de(e, mano), lugar));
+    // El hombro sin lo que se adelantó en el cuadro anterior.
+    let hombro = resta(resta(lugar, corrido(hueso).unwrap_or_default()), lugar_de(e, ojo));
+    let brazo = mando_mano::producto(leer(e, padre + 0x68), leer(e, hueso + 0x34));
+    mando_mano::brazo_libre(leer(e, vista + 0x68), brazo, hombro, a_la_mano, izquierda)
 }
 
 /// Sin giro, el hueso queda como lo pone el juego.

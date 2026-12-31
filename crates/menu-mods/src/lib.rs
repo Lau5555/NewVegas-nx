@@ -10,6 +10,12 @@
 //! opciones.
 //!
 //! Cada cambio se guarda en el momento, con un aviso corto, y vale desde el próximo arranque.
+//!
+//! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón.
+
+mod actualizar;
+
+pub use actualizar::ABRIR_ACTUALIZAR;
 
 use engine_core::{args, Engine};
 use mods_carpeta::Lista;
@@ -123,6 +129,7 @@ static ESTADO: Mutex<Estado> = Mutex::new(Estado::nuevo());
 /// La página abierta. `opciones` y `textos` son memoria del juego que se vuelve a usar.
 struct Estado {
     abierta: Option<Pagina>,
+    actualizar: Option<actualizar::Pagina>,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -142,7 +149,7 @@ struct Pagina {
 
 impl Estado {
     const fn nuevo() -> Estado {
-        Estado { abierta: None, opciones: Vec::new(), textos: Vec::new() }
+        Estado { abierta: None, actualizar: None, opciones: Vec::new(), textos: Vec::new() }
     }
 }
 
@@ -155,12 +162,19 @@ fn con_estado<R>(f: impl FnOnce(&mut Estado) -> R) -> R {
     r
 }
 
-/// Después de `CreateMenuElements`: agrega «Mods» debajo de «Settings», sólo en el menú principal
-/// y sólo si se preparó la carpeta (`mods_carpeta::instalar`).
+/// Después de `CreateMenuElements`: agrega «Mods» y «Update» debajo de «Settings», sólo en el menú
+/// principal y cada una sólo si se preparó (`mods_carpeta::instalar`, `actualizador::instalar`).
 pub fn agregar_opcion(e: &mut Engine) {
-    if mods_carpeta::con_pagina() {
-        con_estado(|s| s.agregar_opcion(e));
-    }
+    con_estado(|s| {
+        // Cada una entra justo debajo de «Settings»: la última queda arriba.
+        if actualizador::con_pagina() {
+            s.olvidar_actualizar();
+            s.agregar_opcion(e, "Update", ABRIR_ACTUALIZAR);
+        }
+        if mods_carpeta::con_pagina() {
+            s.agregar_opcion(e, "Mods", ABRIR);
+        }
+    });
 }
 
 /// La opción «Mods» ([`ABRIR`]).
@@ -172,29 +186,37 @@ pub fn abrir(e: &mut Engine) {
 
 /// Antes de `DoClick`: `true` si el clic era de la página y ya se atendió.
 pub fn clic(e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
-    con_estado(|s| s.clic(e, menu, codigo, tile))
+    con_estado(|s| s.clic(e, menu, codigo, tile) || s.clic_actualizar(e, menu, codigo, tile))
 }
 
 /// Después de `DoIdle`, en cada cuadro del menú: saca el aviso cuando pasó su tiempo.
 pub fn cuadro(e: &mut Engine) {
-    con_estado(|s| s.cuadro(e, Instant::now()));
+    con_estado(|s| {
+        s.cuadro(e, Instant::now());
+        s.cuadro_actualizar(e);
+    });
 }
 
 /// Antes de `ChooseSettings`: `true` si se salía de la página, ya cerrada.
 pub fn volver(e: &mut Engine) -> bool {
-    con_estado(|s| s.volver(e))
+    con_estado(|s| s.volver(e) || s.volver_actualizar(e))
+}
+
+/// La opción «Update» ([`ABRIR_ACTUALIZAR`]).
+pub fn abrir_actualizar(e: &mut Engine) {
+    con_estado(|s| s.abrir_actualizar(e));
 }
 
 impl Estado {
-    fn agregar_opcion(&mut self, e: &mut Engine) {
+    fn agregar_opcion(&mut self, e: &mut Engine, nombre: &'static str, funcion: u32) {
         // El menú es nuevo: lo que hubiera de otro ya no existe.
         self.abierta = None;
         let bloque = e.call(OPERATOR_NEW, &args![0x10u32]).u32();
         if bloque == 0 {
             return;
         }
-        let texto = self.texto(e, "Mods");
-        e.call(OPCION_NUEVA, &args![bloque, texto, ABRIR, 1u32]);
+        let texto = self.texto(e, nombre);
+        e.call(OPCION_NUEVA, &args![bloque, texto, funcion, 1u32]);
         e.with_stack(4, |e, celda| {
             e.mem.set_u32(celda.addr(), bloque);
             e.call(ARRAY_ADD, &args![OPCIONES, celda]);
@@ -222,16 +244,7 @@ impl Estado {
         }
         // Modo 0: ninguna opción del juego. Vacía la lista, la habilita y la muestra.
         e.call(LLENAR_OPCIONES, &args![menu, 0u32]);
-        let vacio = self.texto(e, "");
-        while self.opciones.len() < lista.entradas.len() {
-            let bloque = e.call(OPERATOR_NEW, &args![0x10u32]).u32();
-            if bloque == 0 {
-                break;
-            }
-            // Una opción de verdad: el juego le pregunta el tipo. Sin función: la atiende `clic`.
-            e.call(OPCION_NUEVA, &args![bloque, vacio, 0u32, 0u32]);
-            self.opciones.push(bloque);
-        }
+        self.pedir_opciones(e, lista.entradas.len());
         let mut filas = Vec::new();
         for (entrada, &opcion) in lista.entradas.iter().zip(&self.opciones) {
             let fila = con_texto(e, &visible(&entrada.nombre), |e, texto| {
@@ -264,6 +277,20 @@ impl Estado {
         self.abierta = Some(Pagina { menu, lista, antes, guardado: true, aviso: None, filas, previos });
     }
 
+    /// Que haya al menos `n` opciones para las filas.
+    fn pedir_opciones(&mut self, e: &mut Engine, n: usize) {
+        let vacio = self.texto(e, "");
+        while self.opciones.len() < n {
+            let bloque = e.call(OPERATOR_NEW, &args![0x10u32]).u32();
+            if bloque == 0 {
+                break;
+            }
+            // Una opción de verdad: el juego le pregunta el tipo. Sin función: la atiende `clic`.
+            e.call(OPCION_NUEVA, &args![bloque, vacio, 0u32, 0u32]);
+            self.opciones.push(bloque);
+        }
+    }
+
     fn poner_botones(&mut self, e: &mut Engine, menu: u32) -> [f32; 2] {
         let mut previos = [0.0; 2];
         for (i, (boton, texto)) in
@@ -286,9 +313,17 @@ impl Estado {
                 limitar(e, bajar, TARGET, MAXIMO, (bajar, USER_2));
             }
         }
+        self.poner_alternar(e, menu, "Toggle");
+        fade(e, menu, BOTON_VOLVER, true);
+        fade(e, menu, BOTON_ALTERNAR, true);
+        previos
+    }
+
+    /// El botón de A, con ese texto.
+    fn poner_alternar(&mut self, e: &mut Engine, menu: u32, texto: &'static str) {
         let alternar = e.mem.u32(menu + BOTON_ALTERNAR);
         if alternar != 0 {
-            let texto = self.texto(e, "Toggle");
+            let texto = self.texto(e, texto);
             set_string(e, alternar, texto);
             let icono = self.rasgo(e, "_xbox_button");
             set_int(e, alternar, icono, 0xa); // la A de Xbox: en la Switch, la B
@@ -303,9 +338,6 @@ impl Estado {
             }
             set_int(e, alternar, VISIBLE, 1);
         }
-        fade(e, menu, BOTON_VOLVER, true);
-        fade(e, menu, BOTON_ALTERNAR, true);
-        previos
     }
 
     fn clic(&mut self, e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
@@ -506,17 +538,22 @@ fn brillo(activo: bool) -> i32 {
     }
 }
 
-/// El nombre como lo dibuja la letra del juego (Latin-1), sin la extensión y recortado.
+/// El nombre como se muestra: sin la extensión.
 fn visible(nombre: &str) -> Vec<u8> {
     let corto = match nombre.rsplit_once('.') {
         Some((n, x)) if x.eq_ignore_ascii_case("esm") || x.eq_ignore_ascii_case("esp") => n,
         _ => nombre,
     };
+    letras(corto)
+}
+
+/// El texto en la letra del juego (Latin-1), recortado a lo que entra en la fila.
+fn letras(texto: &str) -> Vec<u8> {
     let letra = |c: char| match u32::from(c) {
         n @ (0x20..=0x7e | 0xa1..=0xff) => n as u8,
         _ => b'?',
     };
-    let mut v: Vec<u8> = corto.chars().map(letra).collect();
+    let mut v: Vec<u8> = texto.chars().map(letra).collect();
     if v.len() > LARGO {
         v.truncate(LARGO - 3);
         v.extend(b"...");

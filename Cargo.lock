@@ -3,6 +3,10 @@
 version = 3
 
 [[package]]
+name = "actualizador"
+version = "0.1.0"
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1339,6 +1343,7 @@ dependencies = [
 name = "menu-mods"
 version = "0.1.0"
 dependencies = [
+ "actualizador",
  "engine-core",
  "mods-carpeta",
 ]
@@ -1551,6 +1556,7 @@ dependencies = [
 name = "nvswitch"
 version = "0.0.0"
 dependencies = [
+ "actualizador",
  "d3d9-stream",
  "d3d9-wgpu",
  "engine-core",

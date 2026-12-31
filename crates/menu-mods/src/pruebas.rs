@@ -13,14 +13,14 @@ const RESALTAR: u32 = 0x007d_7670;
 const DESPLAZAR: u32 = 0x007a_5e70;
 
 #[derive(Default)]
-struct Mundo {
-    numeros: HashMap<(u32, u32), i32>,
-    textos: HashMap<(u32, u32), Vec<u8>>,
-    filas: Vec<(u32, u32)>,
-    resaltada: u32,
+pub(crate) struct Mundo {
+    pub(crate) numeros: HashMap<(u32, u32), i32>,
+    pub(crate) textos: HashMap<(u32, u32), Vec<u8>>,
+    pub(crate) filas: Vec<(u32, u32)>,
+    pub(crate) resaltada: u32,
     /// (operación, tile, rasgo) por valor.
     acciones: Vec<(u32, u32, u32)>,
-    fades: Vec<(u32, u32)>,
+    pub(crate) fades: Vec<(u32, u32)>,
     mensajes: Vec<Vec<u8>>,
     desplazada: u32,
     banderas: u32,
@@ -29,18 +29,18 @@ struct Mundo {
     siguiente: u32,
 }
 
-type M = Rc<RefCell<Mundo>>;
+pub(crate) type M = Rc<RefCell<Mundo>>;
 
 fn doble(e: &mut Engine, m: &M, a: u32, mut f: impl FnMut(&mut Engine, &mut Mundo, &[u32]) -> u32 + 'static) {
     let m = m.clone();
     e.register_double(a, move |e, a| RetVal::into_ret(f(e, &mut m.borrow_mut(), a)));
 }
 
-struct Prueba {
-    e: Engine,
-    m: M,
-    s: Estado,
-    menu: u32,
+pub(crate) struct Prueba {
+    pub(crate) e: Engine,
+    pub(crate) m: M,
+    pub(crate) s: Estado,
+    pub(crate) menu: u32,
     dir: PathBuf,
 }
 
@@ -54,7 +54,7 @@ fn cstr(e: &Engine, a: u32) -> Vec<u8> {
     (a..).map(|a| e.mem.u8(a)).take_while(|&b| b != 0).collect()
 }
 
-fn mundo(nombre: &str) -> Prueba {
+pub(crate) fn mundo(nombre: &str) -> Prueba {
     let dir = std::env::temp_dir().join(format!("menu-mods-{}-{nombre}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Data")).unwrap();
@@ -200,10 +200,10 @@ impl Prueba {
         let t = self.tile(nombre);
         self.m.borrow_mut().resaltada = t;
     }
-    fn numero(&self, tile: u32, rasgo: u32) -> i32 {
+    pub(crate) fn numero(&self, tile: u32, rasgo: u32) -> i32 {
         self.m.borrow().numeros.get(&(tile, rasgo)).copied().unwrap_or(0)
     }
-    fn texto(&self, tile: u32) -> Vec<u8> {
+    pub(crate) fn texto(&self, tile: u32) -> Vec<u8> {
         self.m.borrow().textos[&(tile, STRING)].clone()
     }
 }
@@ -221,7 +221,7 @@ fn la_opcion_queda_debajo_de_settings_y_solo_en_el_menu_principal() {
         p.e.mem.set_u32(datos + 4 * i as u32, o);
         antes.push(o);
     }
-    p.s.agregar_opcion(&mut p.e);
+    p.s.agregar_opcion(&mut p.e, "Mods", ABRIR);
     let ahora: Vec<u32> = (0..5).map(|i| p.e.mem.u32(datos + 4 * i)).collect();
     assert_eq!([ahora[0], ahora[1], ahora[3], ahora[4]], antes[..]);
     let nueva = ahora[2];

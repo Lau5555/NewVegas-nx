@@ -1,0 +1,7 @@
+[package]
+name = "actualizador"
+version = "0.1.0"
+description = "Busca una versión nueva del port en GitHub, la baja, la comprueba y la pone en lugar de la que corre"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true

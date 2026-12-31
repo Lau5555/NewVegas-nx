@@ -1,6 +1,9 @@
 //! «Mods» in the main menu, below «Settings»: turns the mods of the `mods` folder and the plugins
 //! of `Data` on and off and changes their order, with the menu's own list, buttons and sounds.
 //!
+//! «Update», below it, looks for a newer version of the port and puts it in place (`actualizador`;
+//! only the Switch host prepares it).
+//!
 //! A fix of the `fixes` preset ([`crate::fixes`]): **not 1:1 with FalloutNV.exe**; in the
 //! `vanilla` preset nothing here runs. The page is `crates/menu-mods`; without
 //! `mods_carpeta::instalar` (only the Switch host calls it) the menu stays as it was.
@@ -12,8 +15,9 @@ use engine::units::fallout_interface::startmenu::{
     start_menu_do_idle, StartMenu,
 };
 
-/// The row in [`crate::fixes::FIXES`]. `install` also registers [`menu_mods::ABRIR`], the new
-/// option's own function: outside the exe's image, so it is not an address of the game's.
+/// The row in [`crate::fixes::FIXES`]. `install` also registers [`menu_mods::ABRIR`] and
+/// [`menu_mods::ABRIR_ACTUALIZAR`], the new options' own functions: outside the exe's image, so they
+/// are not addresses of the game's.
 pub const FIX: Fix = Fix {
     name: "Mods in the main menu",
     env: "NV_MODS_MENU",
@@ -35,6 +39,10 @@ fn install(e: &mut Engine) {
     if !e.is_registered(menu_mods::ABRIR) {
         let (_, f) = engine::entry!(0x7ff0_0d50, open_mods());
         e.register(menu_mods::ABRIR, f);
+    }
+    if !e.is_registered(menu_mods::ABRIR_ACTUALIZAR) {
+        let (_, f) = engine::entry!(0x7ff0_0d60, open_update());
+        e.register(menu_mods::ABRIR_ACTUALIZAR, f);
     }
 }
 
@@ -62,4 +70,8 @@ fn choose_settings(e: &mut Engine) {
 
 fn open_mods(e: &mut Engine) {
     menu_mods::abrir(e);
+}
+
+fn open_update(e: &mut Engine) {
+    menu_mods::abrir_actualizar(e);
 }

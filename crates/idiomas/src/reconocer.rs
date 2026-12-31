@@ -13,6 +13,10 @@ pub enum Lengua {
 }
 
 impl Lengua {
+    /// Los idiomas en que salió el juego.
+    pub const TODAS: [Lengua; 5] =
+        [Lengua::Ingles, Lengua::Espanol, Lengua::Frances, Lengua::Italiano, Lengua::Aleman];
+
     /// Como se llama a sí misma.
     pub fn nombre(self) -> &'static str {
         match self {

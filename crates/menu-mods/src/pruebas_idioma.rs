@@ -31,10 +31,15 @@ pub(crate) fn con_valores(e: &mut Engine) {
     });
 }
 
+const FILA: u32 = 0x5000;
+
 fn puesta(nombre: &str, voces: Vec<&'static str>) -> Prueba {
     let mut p = mundo(nombre);
     con_valores(&mut p.e);
-    p.s.poner_idioma(&mut p.e, frases(Some(Lengua::Espanol)), [vec!["English", "Español"], voces]);
+    // La fila de una opción: su dirección corrida, para no mirar la lista.
+    p.e.register_double(LISTA_FILA_DE, |e, a| engine_core::abi::RetVal::into_ret(FILA + (e.mem.u32(a[1]) & 0xfff)));
+    let textos = (vec!["English", "Español"], vec!["Français"]);
+    p.s.poner_idioma(&mut p.e, frases(Some(Lengua::Espanol)), [textos, (voces, vec!["Italiano"])]);
     p
 }
 
@@ -78,15 +83,37 @@ fn va_en_settings_con_los_idiomas_que_hay() {
     assert_eq!((p.e.mem.u32(opcion + 8), p.e.mem.u32(opcion + 0xc)), (ABRIR_IDIOMA, 4));
     let [textos, voces] = p.renglones_de(OPCIONES_CON_VALOR)[..] else { panic!() };
     assert_eq!((p.e.mem.u32(textos + 0x2c), p.e.mem.u32(voces + 0x2c)), (CAMBIAR_TEXTOS, CAMBIAR_VOCES));
-    assert_eq!((p.e.mem.u32(textos + 0x20), p.e.mem.u32(voces + 0x20)), (2, 3));
+    assert_eq!((p.e.mem.u32(textos + 0x20), p.e.mem.u32(voces + 0x20)), (3, 4));
     let segundo = p.e.mem.u32(p.e.mem.u32(textos + 0x28) + 4);
     assert_eq!(cstr(&p.e, segundo), b"Espa\xf1ol", "la ñ en la letra del juego");
 }
 
+/// El que falta se ve en gris, no se guarda, avisa al salir y el renglón vuelve al elegido.
 #[test]
-fn sin_otras_voces_no_hay_renglon_de_voces() {
-    let p = puesta("idi-solo-textos", vec!["English"]);
-    assert_eq!(p.renglones_de(OPCIONES_CON_VALOR).len(), 1);
+fn uno_que_falta_avisa_y_no_cambia_nada() {
+    let mut p = puesta("idi-falta", vec!["English"]);
+    p.s.abrir_idioma(&mut p.e);
+    let [textos, voces] = p.renglones_de(OPCIONES_CON_VALOR)[..] else { panic!() };
+    let hijo = FILA + (voces & 0xfff) + 0x1000;
+    p.m.borrow_mut().numeros.insert((hijo, ALPHA), 255);
+    p.mover(Cual::Voces, 1);
+    assert_eq!(p.numero(hijo, ALPHA), APAGADO);
+    p.mover(Cual::Voces, 0);
+    assert_eq!(p.numero(hijo, ALPHA), 255);
+    p.mover(Cual::Voces, 1);
+    p.mover(Cual::Textos, 1);
+    // Lo que está se guarda igual; lo que falta queda como estaba.
+    assert_eq!(p.pasa(2000, Ok(true), Etapa::Nada), Some((1, 0)));
+    assert!(p.dicho().is_empty());
+    p.mover(Cual::Textos, 2);
+    assert_eq!(p.pasa(9000, Ok(true), Etapa::Nada), None);
+    p.m.borrow_mut().banderas = 0;
+    p.salir();
+    p.pasa(9000, Ok(true), Etapa::Nada);
+    p.pasa(9000, Ok(true), Etapa::Nada);
+    p.pasa(9000, Ok(true), Etapa::Nada);
+    assert_eq!(p.dicho(), [frases(None).falta, frases(None).reiniciar]);
+    assert_eq!((p.e.mem.u32(textos + VALOR), p.e.mem.u32(voces + VALOR)), (0, 0));
 }
 
 #[test]
@@ -187,7 +214,7 @@ fn los_fallos_se_dicen_una_vez() {
 fn las_frases_entran_y_estan_en_la_letra_del_juego() {
     for f in LENGUAS.map(frases) {
         assert!(format!("{}: 100%", f.preparando).chars().count() <= LARGO, "{}", f.preparando);
-        for t in [f.opcion, f.textos, f.voces, f.preparando, f.reiniciar, f.quedarse, f.lista, f.fallo] {
+        for t in [f.opcion, f.textos, f.voces, f.preparando, f.reiniciar, f.quedarse, f.lista, f.fallo, f.falta] {
             assert!(!latin(t).contains(&b'?'), "{t}");
         }
     }

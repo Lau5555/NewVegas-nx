@@ -154,6 +154,8 @@ fn se_ofrecen_los_que_estan() {
     let nombres = |cual| -> Vec<String> { i.lugares(cual).iter().map(|&n| i.todos[n].nombre.clone()).collect() };
     assert_eq!(nombres(Cual::Textos), ["English", "Español"]);
     assert_eq!(nombres(Cual::Voces), ["English", "solo voces", "Español"]);
+    let otros = [Lengua::Frances, Lengua::Italiano, Lengua::Aleman];
+    assert_eq!((i.faltan(Cual::Textos), i.faltan(Cual::Voces)), (otros.to_vec(), otros.to_vec()));
     assert_eq!(i.en_uso, (0, 0));
     assert!(i.capa.is_none());
 }
@@ -207,6 +209,31 @@ fn las_voces_de_las_expansiones() {
     let capa = i.capa.as_ref().unwrap();
     assert_eq!(std::fs::read(capa.real(&c.pedida("deadmoney - main.bsa")).unwrap()).unwrap(), b"es!");
     assert!(capa.real(&c.pedida("deadmoney - textures.bsa")).is_none());
+}
+
+/// Sin nada en `idiomas` se sabe igual cuál es el del jugador y cuáles faltan.
+#[test]
+fn los_que_faltan() {
+    let c = Carpeta::nueva("faltan");
+    c.poner("Data/FalloutNV.esm", &maestro(&[], "Gun", "Town", &INGLES.repeat(40)));
+    c.poner("Data/Fallout - Voices1.bsa", b"en");
+    let i = c.leer();
+    assert_eq!((i.todos.len(), i.todos[0].nombre.as_str()), (1, "English"));
+    assert_eq!(i.faltan(Cual::Textos), Lengua::TODAS[1..]);
+    c.poner("idiomas/FRANÇAIS/fallout - voices1.bsa", b"fr");
+    let i = c.leer();
+    assert_eq!(i.faltan(Cual::Textos), Lengua::TODAS[1..]);
+    assert!(!i.faltan(Cual::Voces).contains(&Lengua::Frances));
+}
+
+#[test]
+fn los_archivos_de_un_mod_no_son_voces_del_juego() {
+    for n in ["fallout - voices1.bsa", "lonesomeroad - main.bsa", "deadmoney - sounds.bsa", "video\\intro.bik"] {
+        assert!(es_de_voces(n), "{n}");
+    }
+    for n in ["a world of pain - main.bsa", "mod - sounds.bsa", "npc voices.bsa", "fallout - sound.bsa"] {
+        assert!(!es_de_voces(n), "{n}");
+    }
 }
 
 #[test]

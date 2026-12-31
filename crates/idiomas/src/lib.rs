@@ -113,11 +113,17 @@ fn archivos(carpeta: &Path) -> HashMap<String, PathBuf> {
     todos
 }
 
+/// Las expansiones del juego: traen sus voces en «… - Main.bsa».
+const EXPANSIONES: [&str; 5] =
+    ["deadmoney", "honesthearts", "oldworldblues", "lonesomeroad", "gunrunnersarsenal"];
+
+/// Sólo los del juego: el archivo de un mod no se cambia, aunque el nombre termine igual.
 fn es_de_voces(nombre: &str) -> bool {
     match nombre.rsplit_once('.') {
-        // Las expansiones traen sus voces en «… - Main.bsa».
         Some((n, "bsa")) => {
-            n.contains("voices") || n.ends_with(" - sounds") || n.ends_with(" - main")
+            n.starts_with("fallout - voices")
+                || n.split_once(" - ")
+                    .is_some_and(|(de, que)| EXPANSIONES.contains(&de) && matches!(que, "sounds" | "main"))
         }
         Some((n, "bik")) => n.starts_with("video\\"),
         _ => false,
@@ -178,12 +184,10 @@ impl Idiomas {
                 todos.push(i);
             }
         }
-        // Reconocer el de `Data` es leer la tarjeta: sólo si hay entre qué elegir.
-        let lengua = if todos.is_empty() { None } else { lengua_de(en_data.get(MAESTRO)) };
         let original = Idioma {
             nombre: String::new(),
             carpeta: String::new(),
-            lengua,
+            lengua: lengua_de(en_data.get(MAESTRO)),
             maestros: Vec::new(),
             creditos: Vec::new(),
             voces: Vec::new(),
@@ -238,6 +242,19 @@ impl Idiomas {
             Cual::Voces => !i.voces.is_empty(),
         };
         (0..self.todos.len()).filter(|&n| n == 0 || tiene(&self.todos[n])).collect()
+    }
+
+    /// Los idiomas en que salió el juego y que el jugador no tiene. El que sólo trae voces se conoce
+    /// por el nombre de su carpeta.
+    fn faltan(&self, cual: Cual) -> Vec<Lengua> {
+        let estan = self.lugares(cual);
+        let esta = |l: &Lengua| {
+            estan.iter().any(|&n| {
+                let i = &self.todos[n];
+                i.lengua == Some(*l) || i.nombre.to_lowercase() == l.nombre().to_lowercase()
+            })
+        };
+        Lengua::TODAS.into_iter().filter(|l| !esta(l)).collect()
     }
 
     fn preparado(&self, idioma: &Idioma, nombre: &str) -> PathBuf {
@@ -377,9 +394,9 @@ pub fn fecha(real: &Path) -> Option<SystemTime> {
         .or_else(|| std::fs::metadata(original).ok()?.modified().ok())
 }
 
-/// Si hay algo para elegir.
+/// Si «Language» está. Con un solo idioma también: muestra los que faltan.
 pub fn con_pagina() -> bool {
-    PUESTO.get().is_some_and(|i| i.todos.len() > 1)
+    PUESTO.get().is_some()
 }
 
 /// La lengua de los textos de esta corrida.
@@ -394,6 +411,11 @@ pub fn nombres(cual: Cual) -> Vec<&'static str> {
     PUESTO.get().map_or_else(Vec::new, |i| {
         i.lugares(cual).into_iter().map(|n| i.todos[n].nombre.as_str()).collect()
     })
+}
+
+/// Los idiomas del juego que no están entre [`nombres`]: se muestran, pero no se pueden usar.
+pub fn faltan(cual: Cual) -> Vec<&'static str> {
+    PUESTO.get().map_or_else(Vec::new, |i| i.faltan(cual).into_iter().map(Lengua::nombre).collect())
 }
 
 /// Cuál de [`nombres`] está elegido para el próximo arranque.

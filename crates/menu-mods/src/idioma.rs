@@ -1,8 +1,9 @@
 //! La opción «Language» de «Settings»: el idioma de los textos y el de las voces, por separado.
 //!
 //! No hay página propia que dibujar: son dos `UserOption` como las de «Display», con el
-//! constructor, las flechas y el «Defaults» del juego. Sólo se ofrece en el menú principal y sólo
-//! los idiomas cuyos archivos están (`idiomas`). Vale desde el próximo arranque.
+//! constructor, las flechas y el «Defaults» del juego. Sólo se ofrece en el menú principal. Los
+//! idiomas del juego cuyos archivos no están (`idiomas`) se ven en gris, y dejar uno puesto da un
+//! aviso y no cambia nada. Vale desde el próximo arranque.
 
 use super::*;
 use idiomas::{Cual, Etapa, Lengua};
@@ -25,6 +26,8 @@ pub(super) const SEPARACION: u32 = 0x55;
 pub(super) const BARRA: u32 = 2;
 pub(super) const VALOR: u32 = 0x14;
 pub(super) const VALOR_DE_FABRICA: u32 = 0x18;
+/// `(lista, &opción) -> fila`.
+const LISTA_FILA_DE: u32 = 0x007a_22d0;
 /// Banderas del menú: en partida, y si un cambio se guarda (si no, se está cargando).
 const EN_PARTIDA: u32 = 1;
 pub(super) const GUARDANDO: u32 = 0x20;
@@ -40,6 +43,7 @@ pub(super) struct Frases {
     quedarse: &'static str,
     lista: &'static str,
     fallo: &'static str,
+    falta: &'static str,
 }
 
 fn frases(lengua: Option<Lengua>) -> &'static Frases {
@@ -53,6 +57,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             quedarse: "Se está preparando el idioma. Quédate en el menú principal hasta que termine.",
             lista: "El idioma está listo. Cambiará la próxima vez que inicies el juego.",
             fallo: "No se pudo cambiar el idioma. Comprueba el espacio libre de la tarjeta SD.",
+            falta: "No se encontraron los archivos de ese idioma. Cópialos en una carpeta dentro de «idiomas», al lado de «Data», y reinicia el juego.",
         },
         Some(Lengua::Frances) => &Frases {
             opcion: "Langue",
@@ -63,6 +68,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             quedarse: "Préparation de la langue en cours. Restez dans le menu principal jusqu'à la fin.",
             lista: "La langue est prête. Elle changera au prochain démarrage du jeu.",
             fallo: "Impossible de changer la langue. Vérifiez l'espace libre de la carte SD.",
+            falta: "Les fichiers de cette langue sont introuvables. Copiez-les dans un dossier de « idiomas », à côté de « Data », puis redémarrez le jeu.",
         },
         Some(Lengua::Italiano) => &Frases {
             opcion: "Lingua",
@@ -73,6 +79,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             quedarse: "Preparazione della lingua in corso. Resta nel menu principale fino al termine.",
             lista: "La lingua è pronta. Cambierà al prossimo avvio del gioco.",
             fallo: "Impossibile cambiare la lingua. Controlla lo spazio libero della scheda SD.",
+            falta: "I file di questa lingua non sono stati trovati. Copiali in una cartella dentro «idiomas», accanto a «Data», e riavvia il gioco.",
         },
         Some(Lengua::Aleman) => &Frases {
             opcion: "Sprache",
@@ -83,6 +90,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             quedarse: "Die Sprache wird vorbereitet. Bleib bis zum Ende im Hauptmenü.",
             lista: "Die Sprache ist bereit. Sie wird beim nächsten Start des Spiels geändert.",
             fallo: "Die Sprache konnte nicht geändert werden. Prüfe den freien Platz der SD-Karte.",
+            falta: "Die Dateien dieser Sprache wurden nicht gefunden. Kopiere sie in einen Ordner in »idiomas« neben »Data« und starte das Spiel neu.",
         },
         Some(Lengua::Ingles) | None => &Frases {
             opcion: "Language",
@@ -93,6 +101,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             quedarse: "The language is being prepared. Stay in the main menu until it finishes.",
             lista: "The language is ready. It will change the next time you start the game.",
             fallo: "The language could not be changed. Check the free space on the SD card.",
+            falta: "The files for that language were not found. Copy them into a folder inside \"idiomas\", next to \"Data\", and restart the game.",
         },
     }
 }
@@ -113,6 +122,14 @@ pub(super) struct Idioma {
     aviso: Option<Aviso>,
     /// Hay una preparación cuyo final no se dijo.
     preparaba: bool,
+    /// Cuántos idiomas están en cada renglón; los que siguen faltan.
+    estan: [usize; 2],
+    /// La opción del renglón que quedó en uno que falta.
+    ausente: [Option<u32>; 2],
+    /// El texto en gris de cada renglón y la transparencia que traía.
+    gris: [Option<(u32, i32)>; 2],
+    /// Hay que decir que no se encontró un idioma.
+    falta: bool,
     /// El avance que está en pantalla.
     dibujado: Option<u32>,
     en_pagina: bool,
@@ -125,6 +142,10 @@ impl Idioma {
             cambio: None,
             aviso: None,
             preparaba: false,
+            estan: [usize::MAX; 2],
+            ausente: [None; 2],
+            gris: [None; 2],
+            falta: false,
             dibujado: None,
             en_pagina: false,
         }
@@ -153,22 +174,20 @@ pub fn cambiar_idioma(e: &mut Engine, opcion: u32, cual: Cual) {
 }
 
 impl Estado {
-    /// Agrega la opción a «Settings» y sus renglones. Uno con un solo idioma no se muestra.
+    /// Agrega la opción a «Settings» y sus renglones: los idiomas que están y después los que faltan.
     pub(super) fn agregar_idioma(&mut self, e: &mut Engine) {
-        let nombres = [idiomas::nombres(Cual::Textos), idiomas::nombres(Cual::Voces)];
+        let nombres = [Cual::Textos, Cual::Voces].map(|c| (idiomas::nombres(c), idiomas::faltan(c)));
         self.poner_idioma(e, frases(idiomas::lengua()), nombres);
     }
 
-    fn poner_idioma(&mut self, e: &mut Engine, f: &Frases, nombres: [Vec<&'static str>; 2]) {
+    fn poner_idioma(&mut self, e: &mut Engine, f: &Frases, nombres: [(Vec<&'static str>, Vec<&'static str>); 2]) {
         if self.opcion_nueva(e, f.opcion, ABRIR_IDIOMA, MODO_SETTINGS) == 0 {
             return;
         }
         let renglones = [(f.textos, CAMBIAR_TEXTOS), (f.voces, CAMBIAR_VOCES)];
-        for ((texto, funcion), nombres) in renglones.into_iter().zip(nombres) {
-            if nombres.len() < 2 {
-                continue;
-            }
-            let nombres: Vec<u32> = nombres.into_iter().map(|n| self.texto(e, n)).collect();
+        self.idioma.estan = [0, 1].map(|c| nombres[c].0.len());
+        for ((texto, funcion), (estan, faltan)) in renglones.into_iter().zip(nombres) {
+            let nombres: Vec<u32> = estan.into_iter().chain(faltan).map(|n| self.texto(e, n)).collect();
             self.opcion_con_valor(e, texto, funcion, MODO_IDIOMA, &nombres);
         }
     }
@@ -227,7 +246,9 @@ impl Estado {
         if self.idioma.cambio.is_some() {
             self.guardar_idioma(elegir);
         }
+        self.soltar_ausentes(e);
         // El menú es nuevo: lo dibujado en el otro ya no está.
+        self.idioma.gris = [None; 2];
         self.idioma.dibujado = None;
         self.idioma.en_pagina = false;
         let datos = e.mem.u32(OPCIONES + 4);
@@ -244,6 +265,8 @@ impl Estado {
         if menu == 0 {
             return;
         }
+        // Las filas son nuevas.
+        self.idioma.gris = [None; 2];
         e.call(LISTA_HABILITAR, &args![menu + LISTA_SETTINGS, 0u32]);
         e.call(LLENAR_OPCIONES, &args![menu, MODO_IDIOMA]);
         // El juego centra la lista según el modo, y a éste no lo conoce: como «Gameplay».
@@ -258,12 +281,54 @@ impl Estado {
     fn cambiar_idioma(&mut self, e: &mut Engine, opcion: u32, cual: Cual, elegido: usize) {
         let menu = e.global::<u32>(START_MENU);
         if menu != 0 && e.call(MENU_FLAGS_TEST, &args![menu, GUARDANDO]).bool() {
-            self.idioma.movido[cual as usize] = Some(e.mem.u32(opcion + VALOR) as usize);
-            self.idioma.cambio = Some(Instant::now());
+            let valor = e.mem.u32(opcion + VALOR) as usize;
+            let esta = valor < self.idioma.estan[cual as usize];
+            self.idioma.movido[cual as usize] = esta.then_some(valor);
+            self.idioma.ausente[cual as usize] = (!esta).then_some(opcion);
+            self.idioma.cambio = self.idioma.movido.iter().any(Option::is_some).then(Instant::now);
+            self.pintar_idioma(e, menu, opcion, cual, !esta);
         } else {
             e.mem.set_u32(opcion + VALOR, elegido as u32);
             e.mem.set_u32(opcion + VALOR_DE_FABRICA, 0);
         }
+    }
+
+    /// El idioma que falta va en gris; al pasar a otro, el texto queda como estaba.
+    fn pintar_idioma(&mut self, e: &mut Engine, menu: u32, opcion: u32, cual: Cual, gris: bool) {
+        let antes = self.idioma.gris[cual as usize];
+        if gris == antes.is_some() {
+            return;
+        }
+        if let Some((hijo, suyo)) = self.idioma.gris[cual as usize].take() {
+            set_int(e, hijo, ALPHA, suyo);
+            return;
+        }
+        let fila = e.with_stack(4, |e, donde| {
+            e.mem.set_u32(donde.addr(), opcion);
+            e.call(LISTA_FILA_DE, &args![menu + LISTA_OPCIONES, donde]).u32()
+        });
+        if fila == 0 {
+            return;
+        }
+        let del_valor = self.texto(e, "lb_toggle_value");
+        let hijo = e.call(TILE_HIJO, &args![fila, del_valor]).u32();
+        if hijo != 0 {
+            let suyo = e.call(TILE_GET_FLOAT, &args![hijo, ALPHA]).f32() as i32;
+            self.idioma.gris[cual as usize] = Some((hijo, suyo));
+            set_int(e, hijo, ALPHA, APAGADO);
+        }
+    }
+
+    /// Los renglones que quedaron en un idioma que falta vuelven al elegido. `true` si había.
+    fn soltar_ausentes(&mut self, e: &mut Engine) -> bool {
+        let mut habia = false;
+        for (cual, opcion) in [Cual::Textos, Cual::Voces].into_iter().zip(std::mem::take(&mut self.idioma.ausente)) {
+            if let Some(opcion) = opcion {
+                e.mem.set_u32(opcion + VALOR, idiomas::elegido(cual) as u32);
+                habia = true;
+            }
+        }
+        habia
     }
 
     fn guardar_idioma(&mut self, elegir: impl FnOnce(usize, usize) -> Result<bool, String>) {
@@ -313,6 +378,9 @@ impl Estado {
             // Puede fallar antes del primer avance.
             self.idioma.preparaba |= matches!(etapa(), Etapa::Fallo(_));
         }
+        if !en_pagina && self.soltar_ausentes(e) {
+            self.idioma.falta = true;
+        }
         let etapa = etapa();
         if let Etapa::Preparando(n) = etapa {
             self.idioma.preparaba = true;
@@ -334,8 +402,14 @@ impl Estado {
                 _ => {}
             }
         }
-        if let Some(aviso) = self.idioma.aviso {
-            if !en_pagina && !e.call(MENU_FLAGS_TEST, &args![menu, OCUPADO]).bool() {
+        if (self.idioma.falta || self.idioma.aviso.is_some())
+            && !en_pagina
+            && !e.call(MENU_FLAGS_TEST, &args![menu, OCUPADO]).bool()
+        {
+            if std::mem::take(&mut self.idioma.falta) {
+                // El otro aviso, si hay, sale cuando se cierre éste.
+                self.mensaje(e, f.falta);
+            } else if let Some(aviso) = self.idioma.aviso {
                 self.idioma.aviso = None;
                 let texto = match aviso {
                     Aviso::Reiniciar if self.idioma.preparaba => f.quedarse,

@@ -1,7 +1,7 @@
 [package]
 name = "menu-mods"
 version = "0.1.0"
-description = "Las páginas «Mods» y «Update» del menú principal: `mods-carpeta` y `actualizador` dibujados con las listas, los botones y la letra del propio juego"
+description = "Las páginas «Mods», «Update» y «Language» del menú principal: `mods-carpeta`, `actualizador` e `idiomas` dibujados con las listas, los botones y la letra del propio juego"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 actualizador = { path = "../actualizador" }
 engine-core = { path = "../engine-core" }
+idiomas = { path = "../idiomas" }
 mods-carpeta = { path = "../mods-carpeta" }
 
 [dev-dependencies]

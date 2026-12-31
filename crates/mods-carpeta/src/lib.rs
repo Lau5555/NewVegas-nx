@@ -180,7 +180,7 @@ fn activos_del_juego(plugins_txt: &Path) -> HashSet<String> {
 }
 
 /// Escribe entero o nada: primero `<ruta>.nuevo` y después el cambio de nombre.
-fn escribir(ruta: &Path, texto: &[u8]) -> Result<(), String> {
+pub fn escribir(ruta: &Path, texto: &[u8]) -> Result<(), String> {
     let decir = |e: std::io::Error| format!("{}: {e}", ruta.display());
     if let Some(carpeta) = ruta.parent() {
         std::fs::create_dir_all(carpeta).map_err(decir)?;
@@ -530,20 +530,8 @@ impl Capa {
         }
     }
 
-    /// Lo que `ruta` (completa, en minúsculas y con `\`) es dentro de `Data`: vacío, `Data` misma.
     fn dentro(&self, ruta: &[u8]) -> Option<Vec<u8>> {
-        let resto = match ruta {
-            [_, b':', resto @ ..] => resto,
-            _ => return None,
-        };
-        let resto = resto.strip_prefix(b"\\sdmc:").unwrap_or(resto);
-        let resto = resto.strip_prefix(&self.data[..])?;
-        if !matches!(resto.first(), None | Some(b'\\')) {
-            return None;
-        }
-        let partes: Vec<&[u8]> =
-            resto.split(|&b| b == b'\\').filter(|p| !p.is_empty() && *p != b".").collect();
-        (!partes.contains(&&b".."[..])).then(|| partes.join(&b'\\'))
+        dentro(&self.data, ruta)
     }
 
     /// El archivo o la carpeta de un mod que le toca a `ruta`; `None`: lo de `Data`.
@@ -593,8 +581,25 @@ impl Capa {
     }
 }
 
+/// Lo que `ruta` (completa, en minúsculas y con `\`) es dentro de `data` ([`donde`]): vacío, `Data`
+/// misma.
+pub fn dentro(data: &[u8], ruta: &[u8]) -> Option<Vec<u8>> {
+    let resto = match ruta {
+        [_, b':', resto @ ..] => resto,
+        _ => return None,
+    };
+    let resto = resto.strip_prefix(b"\\sdmc:").unwrap_or(resto);
+    let resto = resto.strip_prefix(data)?;
+    if !matches!(resto.first(), None | Some(b'\\')) {
+        return None;
+    }
+    let partes: Vec<&[u8]> =
+        resto.split(|&b| b == b'\\').filter(|p| !p.is_empty() && *p != b".").collect();
+    (!partes.contains(&&b".."[..])).then(|| partes.join(&b'\\'))
+}
+
 /// `Data` como la dice el juego, sin la unidad ni el `sdmc:`.
-fn donde(data: &Path) -> Vec<u8> {
+pub fn donde(data: &Path) -> Vec<u8> {
     let texto = data.to_string_lossy().replace('/', "\\");
     let texto = texto.trim_end_matches('\\');
     let texto = texto.strip_prefix("sdmc:").unwrap_or(texto);

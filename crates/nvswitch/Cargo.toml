@@ -19,9 +19,11 @@ host = { path = "../host" }
 engine-core = { path = "../engine-core" }
 # Bloque 78: las prioridades por nombre de hilo (`NVSW_PRIORIDADES`) que el latido lleva a `log.txt`.
 qos = { path = "../qos" }
-# La carpeta `mods`, al lado de `Data`: se prepara antes de que el juego abra su primer archivo.
 # «Update» en el menú principal: baja la versión nueva sin pasar por la PC.
 actualizador = { path = "../actualizador" }
+# «Language» en «Settings»: los textos y las voces de las carpetas `idiomas`.
+idiomas = { path = "../idiomas" }
+# La carpeta `mods`, al lado de `Data`: se prepara antes de que el juego abra su primer archivo.
 mods-carpeta = { path = "../mods-carpeta" }
 # `plugins_txt`: dónde está la lista de plugins del juego.
 engine-platform = { path = "../engine-platform" }

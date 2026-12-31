@@ -1,0 +1,11 @@
+[package]
+name = "idiomas"
+version = "0.1.0"
+description = "Los textos y las voces en otro idioma: qué idiomas hay al lado de Data, cuál se eligió y los textos puestos en los maestros del juego"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+esm = { path = "../esm" }
+mods-carpeta = { path = "../mods-carpeta" }

@@ -109,3 +109,16 @@ up and down, A (right) goes back. Lower in the list wins. The choice is saved in
 - Turning off a mod a save was made with can break that save: keep a copy.
 - In `entorno.txt`, `NVSW_MODS=0` starts without any of this and `NV_MODS_MENU=0` hides only the page.
 - Coming in the next build (not tested yet): a “Modo prueba” (test mode) row in the quick menu, nv-rs tab. While on, the game ignores the `[nv-rs ...]` keys without changing your `.ini` files. Takes effect on restart.
+
+## Language
+
+Coming in a later build (not tested on the console yet). Put the game files of another language, from your own copy
+of the game, in a folder next to `Data`: `idiomas/<Name>/` holds the files as they are in that copy's `Data`
+(`FalloutNV.esm` and the DLC `.esm` for the texts; `Fallout - Voices1.bsa`, the DLC `… - Sounds.bsa` and `Video` for
+the voices). The main menu's **Settings** then has a **Language** page with **Text** and **Voices**, each listing only
+the languages whose files are there. The choice takes effect the next time the game starts.
+
+- `Data` is never changed. For the texts, a copy of each `.esm` with the texts replaced is written once (about 250 MB for `FalloutNV.esm`): stay in the main menu until it finishes.
+- Only the texts change, not the numbers of the objects, so a save should load in any language.
+- A few lines the other language does not have are silent.
+- In `entorno.txt`, `NVSW_IDIOMA=0` starts with the language of `Data`.

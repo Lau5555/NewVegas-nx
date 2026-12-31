@@ -21,11 +21,12 @@ pub(crate) struct Mundo {
     /// (operación, tile, rasgo) por valor.
     acciones: Vec<(u32, u32, u32)>,
     pub(crate) fades: Vec<(u32, u32)>,
-    mensajes: Vec<Vec<u8>>,
+    pub(crate) mensajes: Vec<Vec<u8>>,
     desplazada: u32,
-    banderas: u32,
+    pub(crate) banderas: u32,
     raton: bool,
-    habilitadas: HashSet<u32>,
+    pub(crate) habilitadas: HashSet<u32>,
+    pub(crate) modo: u32,
     siguiente: u32,
 }
 
@@ -50,7 +51,7 @@ impl Drop for Prueba {
     }
 }
 
-fn cstr(e: &Engine, a: u32) -> Vec<u8> {
+pub(crate) fn cstr(e: &Engine, a: u32) -> Vec<u8> {
     (a..).map(|a| e.mem.u8(a)).take_while(|&b| b != 0).collect()
 }
 
@@ -115,7 +116,7 @@ pub(crate) fn mundo(nombre: &str) -> Prueba {
         0
     });
     doble(&mut e, &m, LLENAR_OPCIONES, |_, m, a| {
-        assert_eq!(a[1], 0);
+        m.modo = a[1];
         m.filas.clear();
         m.resaltada = 0;
         m.habilitadas.insert(a[0] + LISTA_OPCIONES);
@@ -134,7 +135,11 @@ pub(crate) fn mundo(nombre: &str) -> Prueba {
         tile
     });
     doble(&mut e, &m, LISTA_HABILITAR, |_, m, a| {
-        m.habilitadas.insert(a[0]);
+        if a[1] != 0 {
+            m.habilitadas.insert(a[0]);
+        } else {
+            m.habilitadas.remove(&a[0]);
+        }
         0
     });
     doble(&mut e, &m, LISTA_HABILITADA, |_, m, a| u32::from(m.habilitadas.contains(&a[0])));

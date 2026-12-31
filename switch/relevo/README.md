@@ -59,6 +59,7 @@ Mientras la consola mide, se puede leer código y escribir para la build siguien
 | Página «Mods» en el menú principal: activar, desactivar y ordenar mods y plugins | `NV_MODS_MENU=0` la apaga | Gris del apagado, posición de los botones, resaltado al mover, sonidos |
 | Fila «Modo prueba» en el menú rápido, pestaña nv-rs (próxima build): no lee las claves `[nv-rs ...]` ni toca los `.ini` | Se cambia en la fila; se guarda en `modo-prueba.txt` y vale al reiniciar | Línea `[nvhost] modo prueba:` |
 | Carpeta `mods` al lado de `Data` (uso en `../README.md`); vale al reiniciar | `NVSW_MODS=0` la apaga | Líneas `[mods]` de `log.txt`; sin mods activos, el juego igual que antes |
+| Página «Language» en Settings, sólo en el menú principal: textos y voces de las carpetas `idiomas/<Nombre>/` (uso en `../README.md`); vale al reiniciar | `NVSW_IDIOMA=0` la apaga | Líneas `[idiomas]` de `log.txt`; avance y avisos; que la partida cargue; celdas del Mojave en su lugar |
 | Un mod que trae un maestro del juego (`FalloutNV.esm`, un DLC) no lo cambia de orden | — | Que las partidas carguen con ESM Fixes activo |
 | Ajustes del usuario del 25/12 en `switch/config/` | — | Su serie de comparación quedó sin terminar (PROBLEMAS.md) |
 

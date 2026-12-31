@@ -11,11 +11,17 @@
 //!
 //! Cada cambio se guarda en el momento, con un aviso corto, y vale desde el próximo arranque.
 //!
-//! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón.
+//! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón. «Language», dentro de
+//! «Settings», es de [`idioma`].
 
 mod actualizar;
+mod idioma;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
+pub use idioma::{
+    abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
+};
+pub use idiomas::Cual;
 
 use engine_core::{args, Engine};
 use mods_carpeta::Lista;
@@ -130,6 +136,7 @@ static ESTADO: Mutex<Estado> = Mutex::new(Estado::nuevo());
 struct Estado {
     abierta: Option<Pagina>,
     actualizar: Option<actualizar::Pagina>,
+    idioma: idioma::Idioma,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -149,7 +156,13 @@ struct Pagina {
 
 impl Estado {
     const fn nuevo() -> Estado {
-        Estado { abierta: None, actualizar: None, opciones: Vec::new(), textos: Vec::new() }
+        Estado {
+            abierta: None,
+            actualizar: None,
+            idioma: idioma::Idioma::nuevo(),
+            opciones: Vec::new(),
+            textos: Vec::new(),
+        }
     }
 }
 
@@ -163,7 +176,8 @@ fn con_estado<R>(f: impl FnOnce(&mut Estado) -> R) -> R {
 }
 
 /// Después de `CreateMenuElements`: agrega «Mods» y «Update» debajo de «Settings», sólo en el menú
-/// principal y cada una sólo si se preparó (`mods_carpeta::instalar`, `actualizador::instalar`).
+/// principal y cada una sólo si se preparó (`mods_carpeta::instalar`, `actualizador::instalar`); y
+/// «Language» en «Settings» si hay más de un idioma (`idiomas::instalar`).
 pub fn agregar_opcion(e: &mut Engine) {
     con_estado(|s| {
         // Cada una entra justo debajo de «Settings»: la última queda arriba.
@@ -173,6 +187,9 @@ pub fn agregar_opcion(e: &mut Engine) {
         }
         if mods_carpeta::con_pagina() {
             s.agregar_opcion(e, "Mods", ABRIR);
+        }
+        if idiomas::con_pagina() {
+            s.agregar_idioma(e);
         }
     });
 }
@@ -194,6 +211,7 @@ pub fn cuadro(e: &mut Engine) {
     con_estado(|s| {
         s.cuadro(e, Instant::now());
         s.cuadro_actualizar(e);
+        s.cuadro_idioma(e, Instant::now());
     });
 }
 
@@ -211,16 +229,10 @@ impl Estado {
     fn agregar_opcion(&mut self, e: &mut Engine, nombre: &'static str, funcion: u32) {
         // El menú es nuevo: lo que hubiera de otro ya no existe.
         self.abierta = None;
-        let bloque = e.call(OPERATOR_NEW, &args![0x10u32]).u32();
+        let bloque = self.opcion_nueva(e, nombre, funcion, 1);
         if bloque == 0 {
             return;
         }
-        let texto = self.texto(e, nombre);
-        e.call(OPCION_NUEVA, &args![bloque, texto, funcion, 1u32]);
-        e.with_stack(4, |e, celda| {
-            e.mem.set_u32(celda.addr(), bloque);
-            e.call(ARRAY_ADD, &args![OPCIONES, celda]);
-        });
         let datos = e.mem.u32(OPCIONES + 4);
         let cantidad = e.mem.u32(OPCIONES + 8);
         let todas: Vec<u32> = (0..cantidad).map(|i| e.mem.u32(datos + 4 * i)).collect();
@@ -235,6 +247,17 @@ impl Estado {
                 e.mem.set_u32(datos + 4 * i, o);
             }
         }
+    }
+
+    /// Una opción más al final de las del menú; 0 si no hay memoria.
+    fn opcion_nueva(&mut self, e: &mut Engine, nombre: &'static str, funcion: u32, modo: u32) -> u32 {
+        let bloque = e.call(OPERATOR_NEW, &args![0x10u32]).u32();
+        if bloque != 0 {
+            let texto = self.texto(e, nombre);
+            e.call(OPCION_NUEVA, &args![bloque, texto, funcion, modo]);
+            agregar_al_arreglo(e, OPCIONES, bloque);
+        }
+        bloque
     }
 
     fn abrir(&mut self, e: &mut Engine, lista: Lista) {
@@ -401,11 +424,8 @@ impl Estado {
         let (texto, icono) =
             if pagina.guardado { (GUARDADO, ICONO_BIEN) } else { (NO_GUARDADO, ICONO_MAL) };
         let (texto, icono) = (self.texto(e, texto), self.texto(e, icono));
-        let version = e.mem.u32(pagina.menu + VERSION);
-        if version != 0 && texto != 0 {
-            set_int(e, version, FONT, LETRA_LISTA);
-            set_string(e, version, texto);
-            set_int(e, version, VISIBLE, 1);
+        if texto != 0 {
+            poner_version(e, pagina.menu, texto);
         }
         let fila = pagina.filas.get(i).copied().unwrap_or(0);
         if fila != 0 && icono != 0 {
@@ -435,14 +455,19 @@ impl Estado {
         e.call(LISTA_DESMARCAR, &args![menu + LISTA_PRINCIPAL, 1u32]);
         fade(e, menu, BOTON_VOLVER, false);
         if let Some(aviso) = aviso {
-            let aviso = self.texto(e, aviso);
-            let ok = e.call(TEXTO_DE_AJUSTE, &args![AJUSTE_OK]).u32();
-            e.call(
-                MENSAJE,
-                &args![aviso, 0u32, 0u32, 0u32, 0u32, 0x12u32, 0.0f32, 0.0f32, ok, 0u32],
-            );
+            self.mensaje(e, aviso);
         }
         true
+    }
+
+    /// El cuadro de mensaje del juego, con «OK».
+    fn mensaje(&mut self, e: &mut Engine, texto: &'static str) {
+        let texto = self.texto(e, texto);
+        let ok = e.call(TEXTO_DE_AJUSTE, &args![AJUSTE_OK]).u32();
+        e.call(
+            MENSAJE,
+            &args![texto, 0u32, 0u32, 0u32, 0u32, 0x12u32, 0.0f32, 0.0f32, ok, 0u32],
+        );
     }
 
     /// Guarda si algo cambió y deja los botones como estaban. Devuelve el aviso que corresponde.
@@ -478,9 +503,10 @@ impl Estado {
         if let Some(&(_, donde)) = self.textos.iter().find(|(t, _)| *t == texto) {
             return donde;
         }
-        let donde = e.call(OPERATOR_NEW, &args![texto.len() as u32 + 1]).u32();
+        let bytes = latin(texto);
+        let donde = e.call(OPERATOR_NEW, &args![bytes.len() as u32 + 1]).u32();
         if donde != 0 {
-            e.mem.set_cstr(donde, texto.as_bytes());
+            e.mem.set_cstr(donde, &bytes);
             self.textos.push((texto, donde));
         }
         donde
@@ -509,12 +535,7 @@ impl Pagina {
         if fila != 0 {
             set_int(e, fila, USER_0, 0);
         }
-        let version = e.mem.u32(self.menu + VERSION);
-        if version != 0 {
-            set_int(e, version, VISIBLE, 0);
-            set_int(e, version, FONT, LETRA_VERSION);
-            set_string(e, version, TEXTO_VERSION);
-        }
+        sacar_version(e, self.menu);
     }
 
     /// Pone en la fila `i` el nombre y el color de la entrada `i`.
@@ -547,13 +568,18 @@ fn visible(nombre: &str) -> Vec<u8> {
     letras(corto)
 }
 
-/// El texto en la letra del juego (Latin-1), recortado a lo que entra en la fila.
-fn letras(texto: &str) -> Vec<u8> {
+/// El texto en la letra del juego (Latin-1).
+fn latin(texto: &str) -> Vec<u8> {
     let letra = |c: char| match u32::from(c) {
         n @ (0x20..=0x7e | 0xa1..=0xff) => n as u8,
         _ => b'?',
     };
-    let mut v: Vec<u8> = texto.chars().map(letra).collect();
+    texto.chars().map(letra).collect()
+}
+
+/// [`latin`], recortado a lo que entra en la fila.
+fn letras(texto: &str) -> Vec<u8> {
+    let mut v = latin(texto);
     if v.len() > LARGO {
         v.truncate(LARGO - 3);
         v.extend(b"...");
@@ -567,6 +593,33 @@ fn con_texto<R>(e: &mut Engine, texto: &[u8], f: impl FnOnce(&mut Engine, u32) -
         e.mem.set_cstr(donde.addr(), texto);
         f(e, donde.addr())
     })
+}
+
+fn agregar_al_arreglo(e: &mut Engine, arreglo: u32, bloque: u32) {
+    e.with_stack(4, |e, celda| {
+        e.mem.set_u32(celda.addr(), bloque);
+        e.call(ARRAY_ADD, &args![arreglo, celda]);
+    });
+}
+
+/// Muestra un texto corto en `main_version`, que en el juego no se ve.
+fn poner_version(e: &mut Engine, menu: u32, texto: u32) {
+    let version = e.mem.u32(menu + VERSION);
+    if version != 0 {
+        set_int(e, version, FONT, LETRA_LISTA);
+        set_string(e, version, texto);
+        set_int(e, version, VISIBLE, 1);
+    }
+}
+
+/// Deja `main_version` como estaba.
+fn sacar_version(e: &mut Engine, menu: u32) {
+    let version = e.mem.u32(menu + VERSION);
+    if version != 0 {
+        set_int(e, version, VISIBLE, 0);
+        set_int(e, version, FONT, LETRA_VERSION);
+        set_string(e, version, TEXTO_VERSION);
+    }
 }
 
 fn set_int(e: &mut Engine, tile: u32, rasgo: u32, valor: i32) {

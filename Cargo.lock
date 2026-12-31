@@ -869,6 +869,7 @@ dependencies = [
  "d3dx-tex",
  "ds-mix",
  "engine-core",
+ "idiomas",
  "libc",
  "mods-carpeta",
  "mp3",
@@ -1142,6 +1143,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomas"
+version = "0.1.0"
+dependencies = [
+ "esm",
+ "mods-carpeta",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1345,6 +1354,7 @@ version = "0.1.0"
 dependencies = [
  "actualizador",
  "engine-core",
+ "idiomas",
  "mods-carpeta",
 ]
 
@@ -1562,6 +1572,7 @@ dependencies = [
  "engine-core",
  "engine-platform",
  "host",
+ "idiomas",
  "mods-carpeta",
  "qos",
  "raw-window-handle",

@@ -397,6 +397,9 @@ fn real_path(path: &[u8]) -> std::path::PathBuf {
             return real;
         }
     }
+    if let Some(real) = idiomas::capa().and_then(|idioma| idioma.real(&key(path))) {
+        return real;
+    }
     super::host_paths::host_path(&chosen_text(path, &|text| {
         super::host_paths::there(super::host_paths::host_path(text))
     }))
@@ -493,13 +496,27 @@ fn oculto_por_mods(k: &[u8]) -> bool {
 }
 
 /// La fecha de escritura que se le dice al juego del archivo real `real`: la suya, o la que le toca
-/// por su lugar en la lista de mods (el juego ordena los plugins por fecha).
+/// por su lugar en la lista de mods (el juego ordena los plugins por fecha). Un archivo del idioma
+/// elegido lleva la del que reemplaza.
 #[cfg(not(windows))]
 fn escrito(real: &std::path::Path, meta: &std::fs::Metadata) -> std::io::Result<std::time::SystemTime> {
+    if let Some(fecha) = idiomas::fecha(real) {
+        return Ok(fecha);
+    }
     match mods_carpeta::capa().and_then(|mods| mods.fecha(real)) {
         Some(fecha) => Ok(fecha),
         None => meta.modified(),
     }
+}
+
+/// El tamaño que se le dice al juego del archivo real `real` de una carpeta: el del idioma elegido
+/// si lo reemplaza, que es el que después abre.
+#[cfg(not(windows))]
+fn tamano(real: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
+    idiomas::capa()
+        .and_then(|idioma| idioma.servido(real))
+        .and_then(|servido| std::fs::metadata(servido).ok())
+        .map_or(meta.len(), |servido| servido.len())
 }
 
 /// The ANSI code page the game's `...A` calls turn names with: on Windows the system's
@@ -1832,7 +1849,10 @@ fn write_find_data(
         e.mem.set_u32(d + offset, time as u32);
         e.mem.set_u32(d + offset + 4, (time >> 32) as u32);
     }
+    #[cfg(windows)]
     let size = meta.len();
+    #[cfg(not(windows))]
+    let size = tamano(real, meta);
     e.mem.set_u32(d + 0x1c, (size >> 32) as u32);
     e.mem.set_u32(d + 0x20, size as u32);
     e.mem.set_u32(d + 0x24, 0);
@@ -1864,7 +1884,7 @@ fn listed_from(
     }
     Listed {
         attributes,
-        size: meta.len(),
+        size: tamano(real, meta),
         created: time("creation", creation_time(meta.created(), meta.modified())),
         accessed: time("last-access", meta.accessed()),
         written: time("last-write", escrito(real, meta)),

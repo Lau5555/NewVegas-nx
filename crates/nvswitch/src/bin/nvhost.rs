@@ -1839,6 +1839,21 @@ fn preparar_mods(data: &Path) {
     }
 }
 
+/// La carpeta `idiomas`, al lado de `Data`: la crea vacía si falta y pone los textos y las voces
+/// elegidos en «Settings». Después de los mods, que ganan. `NVSW_IDIOMA=0` en `entorno.txt` deja
+/// los de `Data`.
+fn preparar_idioma(data: &Path) {
+    if std::env::var("NVSW_IDIOMA").is_ok_and(|v| v.trim() == "0") {
+        log("[idiomas] apagado (NVSW_IDIOMA=0)");
+        return;
+    }
+    let carpeta = idiomas::carpeta_idiomas(data);
+    if let Err(e) = std::fs::create_dir_all(&carpeta) {
+        log(&format!("[idiomas] no se pudo crear {}: {e}", carpeta.display()));
+    }
+    log(&format!("[idiomas] {}", idiomas::instalar(data)));
+}
+
 /// «Update» en el menú principal. No usa la red hasta que se elige. `NVSW_ACTUALIZADOR=0` en
 /// `entorno.txt` la saca.
 fn preparar_actualizador() {
@@ -2207,6 +2222,7 @@ fn main() {
     let data = data_folder();
     log(&format!("[nvhost] Data: {}", data.display()));
     preparar_mods(&data);
+    preparar_idioma(&data);
     preparar_actualizador();
     // b275: los símbolos de la Switch (L, R, ZL, ZR, +, − y las palancas), antes de que el juego
     // cree la primera textura. `NVSW_SIMBOLOS=0` deja los de Xbox.

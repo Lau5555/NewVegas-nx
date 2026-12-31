@@ -262,6 +262,7 @@ fn update_path_failed(e: &mut Engine, f: &MoveFrame) {
         super::actor_pathing::is_path_valid(e, crate::word_as(f.attacker))
     ) != 0)
     {
+        super::combatstate::CAMINOS_FALLIDOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if e.mem.u32(f.at() + 0x10) == 2 {
             let cover = typed_call!(
                 super::FAMILY,

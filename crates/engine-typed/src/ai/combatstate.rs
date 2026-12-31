@@ -976,6 +976,50 @@ fn update_location_target(
     }
 }
 
+/// Cuántas veces falló en combate el pedido de un camino, para [`anotar_huida`].
+pub(super) static CAMINOS_FALLIDOS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// Deja en el registro por qué huye un personaje; sólo lee. `accion` es la de huir del plan, `bajo` el
+/// estado con que se pelea lejos del jugador (5 es huir) e `inalcanzable`, los caminos que no salieron.
+fn anotar_huida(e: &mut Engine, this: Ptr<CombatState>, attacker: u32, target: u32) {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// Alcanza para una sesión sin llenar el registro.
+    const LINEAS: u32 = 60;
+    static HECHAS: AtomicU32 = AtomicU32::new(0);
+    if HECHAS.load(Relaxed) >= LINEAS {
+        return;
+    }
+    HECHAS.fetch_add(1, Relaxed);
+    let controller = state_controller(e, this);
+    let accion = typed_call!(
+        crate::ai::FAMILY,
+        0x0098_1940,
+        crate::ai::operations::combat_plan_contains_action(
+            e,
+            crate::word_as(controller),
+            crate::word_as(0x15u32)
+        )
+    )
+    .into_ret()
+    .bool();
+    let ficha = |e: &Engine, r: u32| if r == 0 { 0 } else { e.mem.u32(r + 0xc) };
+    engine_core::avisos::dejar(format!(
+        "[huida286] {:08x} de {:08x}: accion={} bajo={} confianza={}/{} modificador={:.2} amenaza={:.2} inalcanzable={} visto={} caminos_fallidos={}",
+        ficha(&*e, attacker),
+        ficha(&*e, target),
+        u8::from(accion),
+        e.mem.u32(controller + 0x144),
+        e.get(this, CombatState::cCurrentConfidence),
+        e.get(this, CombatState::cStartingConfidence),
+        e.get(this, CombatState::fConfidenceModifier),
+        e.get(this, CombatState::fThreatRatio),
+        e.mem.u32(this.addr() + 4) & 3,
+        e.get(this, CombatState::bTarget360LineOfSight),
+        CAMINOS_FALLIDOS.load(Relaxed),
+    ));
+}
+
 // Typed from 00998a50
 /// The second half of the full update.
 pub fn fn_00998a50(e: &mut Engine, this: Ptr<CombatState>) {
@@ -1306,6 +1350,7 @@ pub fn fn_00998a50(e: &mut Engine, this: Ptr<CombatState>) {
             && e.get(this, CombatState::cFleeState) == 0
         {
             e.set(this, CombatState::cFleeState, 1);
+            anotar_huida(e, this, attacker, target);
             typed_call!(
                 crate::ai::FAMILY,
                 0x008a_6840,

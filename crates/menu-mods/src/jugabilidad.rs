@@ -13,19 +13,21 @@ const SENSIBILIDAD: usize = 1;
 const GIRAR: usize = 2;
 const LADEO: usize = 3;
 const AVANCE: usize = 4;
-const GOLPES: usize = 5;
-const ESFUERZO: usize = 6;
-const LANZAR: usize = 7;
-const ATRAVESAR: usize = 8;
-const DERRIBAR: usize = 9;
-const EQUIPAR: usize = 10;
-const ALTERNAR: usize = 11;
-const SUAVIZADO: usize = 12;
-const CAMPO: usize = 13;
-const RETICULA: usize = 14;
-const AL_APUNTAR: usize = 15;
+const PIPBOY: usize = 5;
+const ESTIMULANTE: usize = 6;
+const GOLPES: usize = 7;
+const ESFUERZO: usize = 8;
+const LANZAR: usize = 9;
+const ATRAVESAR: usize = 10;
+const DERRIBAR: usize = 11;
+const EQUIPAR: usize = 12;
+const ALTERNAR: usize = 13;
+const SUAVIZADO: usize = 14;
+const CAMPO: usize = 15;
+const RETICULA: usize = 16;
+const AL_APUNTAR: usize = 17;
 /// Cuántas filas hay.
-const FILAS: usize = 16;
+const FILAS: usize = 18;
 
 /// Las que no usan el sensor.
 const SIN_SENSOR: [usize; 2] = [CAMPO, RETICULA];
@@ -61,6 +63,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Girar el cuerpo con la mano",
                 "Girar la muñeca",
                 "Acercar y alejar el arma",
+                "Pip-Boy con la muñeca",
+                "Estimulante al pecho",
                 "Golpear con movimiento",
                 "Fuerza para golpear",
                 "Lanzar con movimiento",
@@ -88,6 +92,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Tourner avec la main",
                 "Rotation du poignet",
                 "Avancer et reculer l'arme",
+                "Pip-Boy au poignet",
+                "Stimpak sur la poitrine",
                 "Frapper par mouvements",
                 "Force pour frapper",
                 "Lancer par mouvements",
@@ -115,6 +121,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Girarsi con la mano",
                 "Rotazione del polso",
                 "Avvicina e allontana arma",
+                "Pip-Boy con il polso",
+                "Stimpak al petto",
                 "Colpire col movimento",
                 "Forza per colpire",
                 "Lanciare col movimento",
@@ -142,6 +150,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Drehen mit der Hand",
                 "Handgelenk drehen",
                 "Waffe vor und zurück",
+                "Pip-Boy am Handgelenk",
+                "Stimpak an die Brust",
                 "Schlagen per Bewegung",
                 "Kraft zum Schlagen",
                 "Werfen per Bewegung",
@@ -169,6 +179,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Turn Body with Hand",
                 "Wrist Rotation",
                 "Move Weapon In and Out",
+                "Wrist Pip-Boy",
+                "Stimpak to Chest",
                 "Motion Melee",
                 "Melee Swing Force",
                 "Motion Throwing",
@@ -201,7 +213,7 @@ fn filas(con_sensor: bool, f: &'static Frases) -> Vec<Fila> {
         id,
         grupo: Some(
             f.grupos[match id {
-                APUNTAR..=AVANCE => 0,
+                APUNTAR..=ESTIMULANTE => 0,
                 GOLPES..=EQUIPAR => 1,
                 ALTERNAR | SUAVIZADO => 2,
                 _ => 3,
@@ -230,6 +242,8 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GIRAR => a.girar.into(),
         LADEO => a.ladeo.into(),
         AVANCE => a.avance.into(),
+        PIPBOY => a.pipboy.into(),
+        ESTIMULANTE => a.estimulante.into(),
         GOLPES => a.golpes.into(),
         ESFUERZO => a.esfuerzo.into(),
         LANZAR => a.lanzar.into(),
@@ -254,6 +268,8 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         GIRAR => ajuste(|a, n| a.girar = n != 0),
         LADEO => ajuste(|a, n| a.ladeo = n != 0),
         AVANCE => ajuste(|a, n| a.avance = n != 0),
+        PIPBOY => ajuste(|a, n| a.pipboy = n != 0),
+        ESTIMULANTE => ajuste(|a, n| a.estimulante = n != 0),
         GOLPES => ajuste(|a, n| a.golpes = n != 0),
         ESFUERZO => ajuste(|a, n| a.esfuerzo = n.min(2)),
         LANZAR => ajuste(|a, n| a.lanzar = n != 0),

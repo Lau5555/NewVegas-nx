@@ -651,6 +651,12 @@ mod pruebas {
 
     const UNO: super::super::Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
+    /// Los avisos al juego son de todo el proceso: las pruebas que usan la mano izquierda van de a una.
+    fn de_a_una() -> std::sync::MutexGuard<'static, ()> {
+        static TURNO: Mutex<()> = Mutex::new(());
+        TURNO.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// El mando derecho, empujado con `g` gravedades.
     fn empujada(g: f32) -> Muestra {
         Muestra { direccion: UNO, aceleracion: [0.0, -g, -1.0] }
@@ -769,6 +775,7 @@ mod pruebas {
 
     #[test]
     fn un_arma_de_dos_manos_pega_con_la_derecha_y_tarda_mas() {
+        let _turno = de_a_una();
         let una = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
         let dos = Arma { de_golpe: true, dos_manos: true, suelta: true, ..Arma::default() };
         // Sacudiendo sin parar.
@@ -792,6 +799,7 @@ mod pruebas {
 
     #[test]
     fn un_golpe_es_un_solo_toque_y_solo_con_armas_de_golpe() {
+        let _turno = de_a_una();
         let punos = Arma { de_golpe: true, ..Arma::default() };
         let mut d = Derecha::default();
         let apretados = (0..30).filter(|_| d.paso(&empujada(2.5), 10.0, false, punos).unwrap().golpear).count();
@@ -804,6 +812,7 @@ mod pruebas {
 
     #[test]
     fn con_una_espada_solo_pega_la_derecha() {
+        let _turno = de_a_una();
         let espada = Arma { de_golpe: true, una_mano: true, ..Arma::default() };
         assert!(Derecha::default().paso(&empujada(2.5), 10.0, false, espada).unwrap().golpear);
         assert!(Izquierda::default().paso(&empujada(2.5), 10.0, false, espada).is_none());
@@ -811,6 +820,7 @@ mod pruebas {
 
     #[test]
     fn con_una_espada_la_mano_libre_se_mueve_y_no_pega() {
+        let _turno = de_a_una();
         let espada = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
         let mut i = Izquierda::default();
         i.paso(&girada(0.0), 10.0, false, espada);
@@ -826,6 +836,7 @@ mod pruebas {
 
     #[test]
     fn con_el_arma_guardada_zl_agarra_y_la_izquierda_lo_lleva() {
+        let _turno = de_a_una();
         let (guardada, espada) = (
             Arma { guardada: true, ..Arma::default() },
             Arma { de_golpe: true, una_mano: true, ..Arma::default() },
@@ -847,6 +858,7 @@ mod pruebas {
     /// La única que toca el estado compartido.
     #[test]
     fn lo_compartido_llega_entero() {
+        let _turno = de_a_una();
         let pistola = Arma { otra_libre: true, ..Arma::default() };
         let mut i = Izquierda::default();
         assert!(!i.agarra(true, pistola), "sin nada delante ZL apunta");
@@ -903,6 +915,7 @@ mod pruebas {
 
     #[test]
     fn cada_puno_pega_por_su_lado_y_segun_la_fuerza() {
+        let _turno = de_a_una();
         for (g, espera) in [(1.0, None), (2.5, Some(Fuerza::Suave)), (5.0, Some(Fuerza::Fuerte))] {
             let (mut d, mut i) = (Derecha::default(), Izquierda::default());
             let (mut derecha, mut izquierda) = (vec![], vec![]);
@@ -1030,6 +1043,7 @@ mod pruebas {
 
     #[test]
     fn con_zl_y_un_tiron_se_derriba_una_sola_vez() {
+        let _turno = de_a_una();
         let guardada = Arma { guardada: true, ..Arma::default() };
         let tira = |i: &mut Izquierda, g, zl, arma| {
             i.agarra(zl, arma);
@@ -1047,6 +1061,7 @@ mod pruebas {
 
     #[test]
     fn alternando_zl_agarra_con_un_toque_y_suelta_con_otro() {
+        let _turno = de_a_una();
         let guardada = Arma { guardada: true, ..Arma::default() };
         let fusil = Arma::default();
         let mut i = Izquierda::default();

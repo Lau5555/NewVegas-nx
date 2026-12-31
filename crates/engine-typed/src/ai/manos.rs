@@ -32,8 +32,11 @@ const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
 /// más que un cuadro lento.
 const RANURA_DEL_ATAQUE: u32 = 4;
 const ANTES_DE_SOLTAR: f64 = 0.1;
-/// En `ucControlsDisabled`: un guion no deja pelear.
+/// En `ucControlsDisabled`: un guion no deja pelear, o no deja abrir el Pip-Boy.
 const PELEAR: u32 = 8;
+const PIPBOY: u32 = 4;
+/// El estimulante, entre los objetos que el juego conoce por su número.
+const ESTIMULANTE: u32 = 0;
 /// Desde esta condición, en %, el arma atraviesa: por debajo el juego ya le baja el daño.
 const ATRAVIESA: f32 = 75.0;
 /// Hasta dónde llega la mano para derribar a alguien de un tirón.
@@ -96,6 +99,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
     golpear(e, this, arma);
     derribar(e, this);
+    curarse(e, this);
     let vista = gestos::tomar_vista();
     if let Some([giro, cabeceo]) = vista.filter(|_| e.mem.u32(VATS_MODE) == 0) {
         typed_call!(
@@ -250,6 +254,53 @@ fn es_enemigo(e: &mut Engine, this: Ptr<PlayerCharacter>, otro: u32) -> bool {
 
 fn es_fantasma(e: &mut Engine, actor: u32) -> bool {
     typed_call!(FAMILY, 0x008a_ce90, super::actor_life_state::is_ghost(e, Ptr::new(actor))) != 0
+}
+
+/// Un estimulante del inventario, al golpearse el pecho: lo mismo que usarlo desde el Pip-Boy.
+fn curarse(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let jugador = this.addr();
+    if !mando_mano::posturas::tomar_estimulante()
+        || e.mem.u32(VATS_MODE) != 0
+        || e.vcall(jugador, 0x22c, &args![0u32]).bool()
+        || typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PIPBOY)
+        )
+        || typed_call!(FAMILY, 0x0089_3590, super::actor_p3::actor_get_health_percentage(e, Ptr::new(jugador)))
+            >= 1.0
+    {
+        return;
+    }
+    let objeto = typed_call!(
+        crate::forms::FAMILY,
+        0x0058_db10,
+        crate::forms::bgs_default_object_manager::get_default_object(e, ESTIMULANTE)
+    );
+    if objeto == 0
+        || typed_call!(
+            FAMILY,
+            0x0057_5610,
+            super::actor_core::item_count_in_container(e, Ptr::new(jugador), objeto)
+        ) as i32
+            <= 0
+    {
+        return;
+    }
+    typed_call!(
+        FAMILY,
+        0x0088_c650,
+        super::actor_p2_equip::queue_equip_object(
+            e,
+            Ptr::new(jugador),
+            Ptr::new(objeto),
+            1,
+            Ptr::new(0),
+            0,
+            0,
+            1
+        )
+    );
 }
 
 /// Con ZL apretado y un tirón de la izquierda, la persona de pie que se mira se cae hacia el

@@ -44,6 +44,10 @@ pub struct Ajustes {
     pub equipar: bool,
     /// ZL agarra con un toque y suelta con otro, sin mantenerlo.
     pub alternar: bool,
+    /// Mirarse la muñeca izquierda abre el Pip-Boy.
+    pub pipboy: bool,
+    /// Golpearse el pecho con el mando izquierdo parado usa un estimulante.
+    pub estimulante: bool,
     /// Para manos que tiemblan: 0 normal, 1 alto, 2 máximo.
     pub suavizado: u8,
 }
@@ -60,6 +64,8 @@ impl Ajustes {
         derribar: true,
         equipar: true,
         alternar: false,
+        pipboy: false,
+        estimulante: false,
         suavizado: 0,
     };
 
@@ -186,7 +192,8 @@ pub fn escribir() -> String {
     format!(
         "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
          girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\n\
-         atravesar={}\nderribar={}\nequipar={}\nalternar={}\nsuavizado={}\n",
+         atravesar={}\nderribar={}\nequipar={}\nalternar={}\n\
+         pipboy={}\nestimulante={}\nsuavizado={}\n",
         u8::from(apuntar()),
         por_ciento(),
         CAMPOS[usize::from(campo())],
@@ -202,6 +209,8 @@ pub fn escribir() -> String {
         u8::from(a.derribar),
         u8::from(a.equipar),
         u8::from(a.alternar),
+        u8::from(a.pipboy),
+        u8::from(a.estimulante),
         a.suavizado
     )
 }
@@ -245,6 +254,8 @@ pub fn leer(texto: &str) {
             "derribar" => cambiar_ajustes(|a| a.derribar = n != 0),
             "equipar" => cambiar_ajustes(|a| a.equipar = n != 0),
             "alternar" => cambiar_ajustes(|a| a.alternar = n != 0),
+            "pipboy" => cambiar_ajustes(|a| a.pipboy = n != 0),
+            "estimulante" => cambiar_ajustes(|a| a.estimulante = n != 0),
             "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
             _ => {}
         }
@@ -280,6 +291,8 @@ mod pruebas {
             derribar: false,
             equipar: false,
             alternar: true,
+            pipboy: true,
+            estimulante: true,
             suavizado: 1,
         };
         cambiar_ajustes(|a| *a = otros);

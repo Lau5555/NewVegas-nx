@@ -1,6 +1,7 @@
 //! Los sensores de los dos Joy-Con para jugar con las manos (`mando_mano`). Los lee el hilo del mando;
 //! con «Apuntar con el mando» apagado no se enciende nada.
 use mando_mano::gestos::{self, Derecha, Izquierda};
+use mando_mano::posturas::Posturas;
 use mando_mano::{Angulos, Muestra, Vec3};
 use std::time::Instant;
 
@@ -56,10 +57,12 @@ pub struct Sensor {
     derecho: u32,
     derecha: Derecha,
     izquierda: Izquierda,
+    posturas: Posturas,
     gatillo: bool,
     ultima: Option<Instant>,
     clic: bool,
     anotadas: u32,
+    posturas_anotadas: u32,
 }
 
 impl Sensor {
@@ -90,10 +93,12 @@ impl Sensor {
             derecho,
             derecha: Derecha::default(),
             izquierda: Izquierda::default(),
+            posturas: Posturas::default(),
             gatillo: false,
             ultima: None,
             clic: false,
             anotadas: 0,
+            posturas_anotadas: 0,
         })
     }
 
@@ -159,9 +164,20 @@ impl Sensor {
                 self.derecha.traspuesta()
             ));
         }
-        let otra = self
-            .izquierdo
-            .and_then(medir)
+        let muestra_izquierda = self.izquierdo.and_then(medir);
+        if let Some(m) = &muestra_izquierda {
+            // Con los puños o guantes en alto la izquierda pega: ahí no cuentan las posturas.
+            let pega = arma.de_golpe && !arma.guardada && !arma.una_mano && !arma.dos_manos;
+            let ocupada = pega || pedido || gatillo || botones & ZL != 0;
+            if let Some(gesto) = self.posturas.paso(m.aceleracion, ms, ocupada, ajustes) {
+                gesto.publicar();
+                if self.posturas_anotadas < ANOTACIONES {
+                    self.posturas_anotadas += 1;
+                    anotar(&format!("[horizon] mano: {gesto:?}; gravedad {:.2?}", m.aceleracion));
+                }
+            }
+        }
+        let otra = muestra_izquierda
             .and_then(|m| self.izquierda.paso(&m, ms, pedido, arma));
         if otra.is_none() {
             self.izquierda.soltar();
@@ -187,6 +203,7 @@ impl Sensor {
     fn soltar(&mut self) -> Entrada {
         self.derecha.soltar();
         self.izquierda.soltar();
+        self.posturas.soltar();
         self.ultima = None;
         mando_mano::publicar(None);
         mando_mano::publicar_izquierda(None);

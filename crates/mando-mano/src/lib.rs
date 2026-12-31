@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod cambio;
 pub mod gestos;
 pub mod opciones;
+pub mod posturas;
 pub mod reticula;
 
 pub type Vec3 = [f32; 3];

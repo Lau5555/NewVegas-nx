@@ -2570,8 +2570,11 @@ pub fn player_character_update_menu_mode_button(
         crate::game_update::readers::controls(e, crate::word_as(owner))
     );
     let magic_target = this.addr() + MAGIC_TARGET_OFFSET;
-    let mut clicked = false;
-    if e.global::<u8>(MENU_MODE_BUTTON_FIRED) == 0
+    // Port: mirarse la muñeca cuenta como el toque del botón.
+    let mut clicked = mando_mano::posturas::tomar_pipboy() && mando_mano::activa();
+    if clicked {
+        e.set(this, PlayerCharacter::bMenuModeButtonClicked, 1);
+    } else if e.global::<u8>(MENU_MODE_BUTTON_FIRED) == 0
         && engine_core::abi::RetVal::into_ret(typed_call!(
             crate::game_update::FAMILY,
             0x00a2_4660,

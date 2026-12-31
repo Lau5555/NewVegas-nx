@@ -42,7 +42,7 @@ fn quick_menu() {
         panel::chord(true);
         panel::chord(false);
         assert!(panel::open());
-        assert_eq!(text().contains("Quick profile"), start == "en");
+        assert_eq!(text().contains("Graphics quality"), start == "en");
         for _ in 0..4 {
             press(1); // Profile, limit, counter, preset, language: the GENERAL section.
         }
@@ -56,7 +56,7 @@ fn quick_menu() {
         for _ in 0..4 {
             press(0);
         }
-        assert!(text().contains("> Quick profile"));
+        assert!(text().contains("> Graphics quality"));
         assert!(text().contains("full profile on restart"));
         // Check each graphics row without applying any of the settings.
         for _ in 0..38 {

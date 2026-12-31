@@ -159,11 +159,18 @@ pub fn menu_state(id: usize) -> (usize, bool) {
         return (0, false);
     };
     let at = if chosen.custom[id].is_some() { values(row).len() } else { chosen.values[id] };
-    let moved = BASE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(values, custom)| {
-        custom[id] != chosen.custom[id] || (custom[id].is_none() && values[id] != chosen.values[id])
-    });
+    let base = BASE.lock().unwrap_or_else(|e| e.into_inner());
     // El pasto de las distancias también espera.
-    (at, moved && (restarts(row) || row == Row::Distances))
+    let waits = |row: Row| {
+        let i = row as usize;
+        (restarts(row) || row == Row::Distances)
+            && base.as_ref().is_some_and(|(values, custom)| {
+                custom[i] != chosen.custom[i] || (custom[i].is_none() && values[i] != chosen.values[i])
+            })
+    };
+    // El perfil espera cuando espera alguna de las suyas.
+    let red = if row == Row::Profile { PROFILE_ROWS.iter().any(|r| waits(r.0)) || waits(Row::Resolution) } else { waits(row) };
+    (at, red)
 }
 
 /// Pone un valor, como las flechas del panel. El propio del INI no se puede volver a elegir.

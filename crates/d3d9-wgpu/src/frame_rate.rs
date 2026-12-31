@@ -1350,9 +1350,10 @@ pub mod panel {
     ];
 
     /// Las filas como se ven: por secciones. El índice de cada una sigue siendo el de [`ROWS`].
-    const SECTIONS: [(&str, &str, &[Row]); 6] = [
+    const SECTIONS: [(&str, &str, &[Row]); 7] = [
+        ("CALIDAD", "QUALITY", &[Row::Profile]),
         ("GENERAL", "GENERAL", &[
-            Row::Profile, Row::FrameLimit, Row::FpsCounter, Row::Preset, Row::Language,
+            Row::FrameLimit, Row::FpsCounter, Row::Preset, Row::Language,
             Row::Vibration,
         ]),
         ("IMAGEN", "IMAGE", &[
@@ -1474,7 +1475,8 @@ pub mod panel {
     }
 
     /// Los valores de cada fila, como se ven. Sin acentos: la fuente del overlay es ASCII.
-    const PROFILE: [&str; 4] = ["Switch 30 FPS", "Alto", "Medio", "Bajo"];
+    /// b285: el que coincide con lo elegido; si no coincide ninguno, «Personalizado» (no se elige).
+    const PROFILE: [&str; 4] = ["Recomendada", "Baja", "Media", "Alta"];
     const PRESET: [&str; 2] = ["fixes", "vanilla"];
     const RESOLUTION: [&str; 5] = ["1280x720", "960x544", "1600x900", "1920x1080", "640x480"];
     const LIMITS: [&str; 4] = ["30", "40", "60", "0 (sin limite)"];
@@ -1490,7 +1492,9 @@ pub mod panel {
     const SHADOWS: [&str; 3] = ["OFF", "Solo entorno", "Entorno + Personajes"];
     /// Bloque 27: `Switch` son las de `FalloutPrefs-switch.ini` (LOD 2,5 / 2,5 / 3,0, pasto 0).
     /// b231: de menor a mayor (antes «Cerca» mostraba más lejos que «Switch»).
-    const DISTANCES: [&str; 5] = ["Muy cerca", "Switch", "Cerca", "Media", "Alta"];
+    /// b285: «PC media» y «PC alta» son las de `medium.ini` y `high.ini` del juego.
+    const DISTANCES: [&str; 7] =
+        ["Muy cerca", "Switch", "PC media", "Cerca", "Media", "PC alta", "Alta"];
     /// Las dos opciones de hilos del launcher de nv-rs (`[nv-rs Threads]`): el índice 0 es el de
     /// fábrica en los dos (hilos en paralelo, `bSteppedThreads=0`; hilo de render propio,
     /// `bRenderThread=1`).
@@ -1499,14 +1503,14 @@ pub mod panel {
     const SCREEN_EFFECTS: [&str; 3] = ["Ninguno", "Bloom", "HDR"];
     const RADIAL_BLUR: [&str; 3] = ["OFF", "Bajo", "Alto"];
     /// `iMaxDecalsPerFrame`: el de la Switch (2) y los del launcher.
-    const DECALS: [&str; 4] = ["0", "2", "10", "50"];
-    const DECAL_VALUES: [u32; 4] = [0, 2, 10, 50];
+    const DECALS: [&str; 5] = ["0", "2", "5", "10", "50"];
+    const DECAL_VALUES: [u32; 5] = [0, 2, 5, 10, 50];
 
     /// La resolución de cada valor, en píxeles.
-    const LOD_ACTORS: [&str; 5] = ["1.5", "2.5", "6.0", "9.0", "15.0"];
-    const LOD_OBJECTS: [&str; 5] = ["1.5", "2.5", "4.0", "6.0", "10.0"];
-    const LOD_ITEMS: [&str; 5] = ["3.0", "3.0", "4.0", "6.0", "10.0"];
-    const GRASS_FADE: [&str; 5] = ["0.0000", "0.0000", "3000", "5000", "7000"];
+    const LOD_ACTORS: [&str; 7] = ["1.5", "2.5", "2.5", "6.0", "9.0", "6.0", "15.0"];
+    const LOD_OBJECTS: [&str; 7] = ["1.5", "2.5", "2.5", "4.0", "6.0", "7.5", "10.0"];
+    const LOD_ITEMS: [&str; 7] = ["3.0", "3.0", "3.5", "4.0", "6.0", "4.5", "10.0"];
+    const GRASS_FADE: [&str; 7] = ["0.0000", "0.0000", "3000", "3000", "5000", "5000", "7000"];
     const SIZES: [(u32, u32); 5] = [(1280, 720), (960, 544), (1600, 900), (1920, 1080), (640, 480)];
 
     fn values(row: Row) -> &'static [&'static str] {
@@ -1543,7 +1547,7 @@ pub mod panel {
         match row {
             Row::Language => "Idioma / Language",
             Row::Vibration => tr("Vibracion", "Vibration"),
-            Row::Profile => tr("Perfil rapido", "Quick profile"),
+            Row::Profile => tr("Calidad grafica", "Graphics quality"),
             Row::Preset => tr("Modo de motor", "Engine mode"),
             Row::Resolution => tr("Resolucion", "Resolution"),
             Row::FrameLimit => tr("Limite de FPS", "FPS limit"),
@@ -1590,8 +1594,8 @@ pub mod panel {
     fn hint(row: Row) -> &'static str {
         match row {
             Row::Profile => tr(
-                "Cambia varias opciones. Switch: 720p y 30 FPS",
-                "Changes several options. Switch: 720p, 30 FPS",
+                "Cambia todo lo grafico. Baja a Alta: las del juego",
+                "Sets all graphics. Low to High: the game's own",
             ),
             Row::Preset => tr(
                 "fixes: con arreglos del port. vanilla: como el original",
@@ -1755,6 +1759,9 @@ pub mod panel {
             return value;
         }
         match value {
+            "Recomendada" => "Recommended",
+            "PC media" => "PC medium",
+            "PC alta" => "PC high",
             "Alto" | "Alta" => "High",
             "Medio" | "Media" => "Medium",
             "Bajo" | "Baja" => "Low",
@@ -2729,51 +2736,79 @@ pub mod panel {
         .collect()
     }
 
-    /// Sólo se usa al seleccionar expresamente un perfil. Texturas e hilos se conservan.
-    fn profile_values(index: usize) -> [usize; 14] {
-        match index {
-            // Perfil, sPreset, resolución, límite, contador, texturas, AA, aniso, AO, sombras,
-            // agua, distancias, hilos del juego, hilo de dibujo.
-            // Switch 30 FPS: 720p con lo que más se ve y sin lo que más cuesta en la consola.
-            0 => [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0],
-            1 => [1, 0, 0, 2, 1, 0, 1, 3, 2, 2, 1, 2, 0, 0],
-            2 => [2, 0, 0, 2, 0, 0, 2, 2, 1, 1, 1, 1, 0, 0],
-            _ => [3, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-        }
-    }
-
-    /// Lo que «Switch 30 FPS» fija además de `profile_values`.
-    const SWITCH_ROWS: [(Row, usize); 7] = [
-        (Row::ScreenEffects, 2), // HDR
-        (Row::DepthOfField, 0),
-        (Row::RadialBlur, 0),
-        (Row::Decals, 1), // 2 por cuadro
-        (Row::WaterRefractions, 0),
-        (Row::WaterDisplacement, 0),
-        (Row::ActorShadows, 0),
+    /// Lo que pone cada perfil, en el orden de [`PROFILE`]: «Recomendada» es la que mejor anduvo en la
+    /// consola; las otras, `low.ini`, `medium.ini` y `high.ini` del juego. La oclusión y las sombras del
+    /// sol no son del juego: apagadas en todas. Las demás filas no son de calidad y quedan como están.
+    const PROFILE_ROWS: [(Row, [usize; 4]); 30] = [
+        (Row::Preset, [0, 0, 0, 0]),
+        (Row::Textures, [0, 1, 0, 0]),
+        (Row::Multisample, [0, 0, 0, 2]),
+        (Row::Anisotropy, [1, 0, 0, 3]),
+        (Row::Ambient, [0, 0, 0, 0]),
+        (Row::SunShadows, [0, 0, 0, 0]),
+        (Row::Water, [0, 0, 1, 1]),
+        (Row::Distances, [4, 1, 2, 5]),
+        (Row::ScreenEffects, [2, 1, 2, 2]),
+        (Row::DepthOfField, [0, 0, 0, 1]),
+        (Row::RadialBlur, [0, 0, 0, 1]),
+        (Row::Decals, [1, 1, 2, 3]),
+        (Row::WaterRefractions, [0, 0, 1, 1]),
+        (Row::WaterDisplacement, [0, 0, 1, 1]),
+        (Row::TransparencyMultisample, [0, 0, 0, 1]),
+        (Row::ActorShadows, [0, 0, 2, 2]),
+        (Row::ShadowResolution, [0, 0, 0, 1]),
+        (Row::ShadowFilter, [0, 0, 1, 2]),
+        (Row::ShadowDistance, [0, 0, 1, 2]),
+        (Row::LightDistance, [0, 0, 1, 2]),
+        (Row::SpecularDistance, [0, 0, 1, 2]),
+        (Row::TerrainNear, [0, 0, 1, 1]),
+        (Row::TerrainDetail, [0, 0, 1, 1]),
+        (Row::TreeDistance, [0, 0, 1, 2]),
+        (Row::WaterDepth, [0, 0, 1, 1]),
+        (Row::WaterReflectionSize, [0, 0, 1, 1]),
+        (Row::WaterReflectionDetail, [0, 0, 0, 0]),
+        (Row::WaterSilhouettes, [1, 1, 1, 1]),
+        (Row::WaterBlur, [0, 0, 0, 1]),
+        (Row::WaterMultisample, [0, 0, 0, 1]),
     ];
+
+    /// Lo que «Recomendada» fija además: 1280x720 y 30 cuadros. En el juego no son de la calidad.
+    const SWITCH_ROWS: [(Row, usize); 2] = [(Row::Resolution, 0), (Row::FrameLimit, 0)];
     /// Las opciones de la pestaña de pruebas con mejora medida: se encienden al guardar el perfil.
     const SWITCH_OPTIONS: [&str; 2] = ["NVSW_CANALES_VISTA", "NVSW_ETAPAS_RAM"];
 
-    /// Pone en el panel el perfil `next`. `saved` es lo que hay en los INI: al pasar de largo por
-    /// «Switch 30 FPS», las filas que sólo él fija vuelven a lo guardado.
-    fn choose_profile(chosen: &mut Chosen, next: usize, saved: impl FnOnce() -> Chosen) {
-        let was_switch = chosen.dirty[0] && chosen.values[0] == 0;
-        // Los perfiles no cambian texturas, contador ni hilos elegidos por separado.
-        for (i, value) in profile_values(next).into_iter().enumerate().take(12) {
-            if ROWS[i] != Row::Textures && !(next == 0 && ROWS[i] == Row::FpsCounter) {
-                chosen.values[i] = value;
-                chosen.custom[i] = None;
-                chosen.dirty[i] = true;
-            }
+    /// Todo lo que pone el perfil `index`.
+    fn profile_rows(index: usize) -> impl Iterator<Item = (Row, usize)> {
+        let own = if index == 0 { &SWITCH_ROWS[..] } else { &[] };
+        PROFILE_ROWS.iter().map(move |&(row, values)| (row, values[index])).chain(own.iter().copied())
+    }
+
+    /// Deja en la primera fila el perfil que coincide con lo elegido, o «Personalizado».
+    fn name_profile(chosen: &mut Chosen) {
+        let now = (0..PROFILE.len()).find(|&index| {
+            profile_rows(index).all(|(row, value)| {
+                chosen.custom[row as usize].is_none() && chosen.values[row as usize] == value
+            })
+        });
+        let was = chosen.custom[0].is_none().then_some(chosen.values[0]);
+        if now != was {
+            // Con ninguno, la flecha derecha del panel va al primero.
+            chosen.values[0] = now.unwrap_or(PROFILE.len() - 1);
+            chosen.custom[0] = now.is_none().then(|| "Personalizado".into());
+            chosen.dirty[0] = true;
         }
-        if next == 0 {
-            for (row, value) in SWITCH_ROWS {
-                chosen.values[row as usize] = value;
-                chosen.custom[row as usize] = None;
-                chosen.dirty[row as usize] = true;
-            }
-        } else if was_switch {
+    }
+
+    /// Pone en el panel el perfil `next`. `saved` es lo que hay en los INI: al pasar de largo por
+    /// «Recomendada», las filas que sólo ella fija vuelven a lo guardado.
+    fn choose_profile(chosen: &mut Chosen, next: usize, saved: impl FnOnce() -> Chosen) {
+        let was_switch = chosen.dirty[0] && chosen.custom[0].is_none() && chosen.values[0] == 0;
+        for (row, value) in profile_rows(next).chain([(Row::Profile, next)]) {
+            chosen.values[row as usize] = value;
+            chosen.custom[row as usize] = None;
+            chosen.dirty[row as usize] = true;
+        }
+        if next != 0 && was_switch {
             let mut saved = saved();
             for (row, _) in SWITCH_ROWS {
                 let i = row as usize;
@@ -2897,7 +2932,8 @@ pub mod panel {
             }
             assert_eq!(row, Row::Profile as usize);
             assert_eq!(next_section(Row::Water as usize, 1), Row::GameThreads as usize);
-            assert_eq!(next_section(Row::Preset as usize, -1), Row::GameThreads as usize);
+            assert_eq!(next_section(Row::Preset as usize, -1), Row::Profile as usize);
+            assert_eq!(next_section(Row::Profile as usize, -1), Row::GameThreads as usize);
         }
 
         #[test]
@@ -3117,7 +3153,7 @@ pub mod panel {
                     let after = load();
                     assert_eq!((after.values[row], &after.custom[row]), (value, &None), "{:?}", extra.row);
                     // El idioma es global y otra prueba lo cambia a la vez.
-                    for other in (0..ROW_COUNT).filter(|&o| o != row && o != Row::Language as usize) {
+                    for other in (1..ROW_COUNT).filter(|&o| o != row && o != Row::Language as usize) {
                         assert_eq!(after.values[other], before[other], "{:?} cambio {:?}", extra.row, ROWS[other]);
                     }
                 }
@@ -3142,7 +3178,7 @@ pub mod panel {
         }
 
         #[test]
-        fn switch_profile_is_720p_at_30_and_leaves_the_rest_alone() {
+        fn the_recommended_profile_is_720p_at_30_and_leaves_the_rest_alone() {
             let row = |r: Row| r as usize;
             let mut c = chosen(&[]);
             c.values = [1; ROW_COUNT];
@@ -3153,25 +3189,76 @@ pub mod panel {
             assert_eq!(LOD_ACTORS[c.values[row(Row::Distances)]], "9.0");
             assert_eq!(SCREEN_EFFECTS[c.values[row(Row::ScreenEffects)]], "HDR");
             assert_eq!(DECAL_VALUES[c.values[row(Row::Decals)]], 2);
+            assert_eq!(MIP_SKIP[c.values[row(Row::Textures)]], 0);
             assert!(c.custom[row(Row::Resolution)].is_none());
-            for r in [Row::FpsCounter, Row::Textures, Row::GameThreads, Row::DrawingThread, Row::AnimationTasks] {
+            for r in [Row::FpsCounter, Row::GameThreads, Row::DrawingThread, Row::AnimationTasks,
+                Row::Language, Row::Vibration] {
                 assert!(!c.dirty[row(r)] && c.values[row(r)] == 1, "{r:?}");
             }
-            // De largo hacia otro perfil: lo propio de éste vuelve a lo guardado.
+            // De largo hacia otro: la resolución y el límite vuelven a lo guardado.
             choose_profile(&mut c, 1, || {
                 let mut s = chosen(&[]);
-                s.values[row(Row::Decals)] = 3;
-                s.custom[row(Row::ActorShadows)] = Some("INI".into());
+                s.values[row(Row::FrameLimit)] = 2;
+                s.custom[row(Row::Resolution)] = Some("INI".into());
                 s
             });
-            assert_eq!(c.values[row(Row::Decals)], 3);
-            assert!(c.custom[row(Row::ActorShadows)].is_some());
+            assert_eq!(c.values[row(Row::FrameLimit)], 2);
+            assert!(c.custom[row(Row::Resolution)].is_some());
             assert!(SWITCH_ROWS.iter().all(|&(r, _)| !c.dirty[row(r)]));
-            // Lo elegido a mano no se pierde al cambiar entre los otros.
-            c.values[row(Row::Decals)] = 2;
-            c.dirty[row(Row::Decals)] = true;
             choose_profile(&mut c, 2, || panic!("no hace falta leer"));
-            assert!(c.dirty[row(Row::Decals)] && c.values[row(Row::Decals)] == 2);
+            assert_eq!(c.values[row(Row::FrameLimit)], 2);
+        }
+
+        /// Cada perfil se reconoce solo, y con cualquier fila suya cambiada es «Personalizado».
+        #[test]
+        fn a_profile_changed_by_hand_is_custom() {
+            for index in 0..PROFILE.len() {
+                let mut c = chosen(&[]);
+                choose_profile(&mut c, index, || panic!("no hace falta leer"));
+                for (r, value) in profile_rows(index) {
+                    assert!(value < values(r).len(), "{r:?}");
+                    c.values[r as usize] = (value + 1) % values(r).len();
+                    name_profile(&mut c);
+                    assert_eq!(c.custom[0].as_deref(), Some("Personalizado"), "{index} {r:?}");
+                    c.values[r as usize] = value;
+                    name_profile(&mut c);
+                    assert_eq!((c.values[0], &c.custom[0]), (index, &None), "{r:?}");
+                }
+                // Lo que no es de calidad no lo cambia.
+                c.values[Row::FpsCounter as usize] ^= 1;
+                name_profile(&mut c);
+                assert!(c.custom[0].is_none());
+            }
+        }
+
+        /// Los perfiles del juego escriben lo mismo que sus INI.
+        #[test]
+        fn the_games_profiles_are_its_own_files() {
+            let of = |r: Row| PROFILE_ROWS.iter().find(|x| x.0 == r).unwrap().1;
+            let d = of(Row::Distances);
+            assert_eq!([1, 2, 3].map(|i| LOD_ACTORS[d[i]]), ["2.5", "2.5", "6.0"]);
+            assert_eq!([1, 2, 3].map(|i| LOD_OBJECTS[d[i]]), ["2.5", "2.5", "7.5"]);
+            assert_eq!([1, 2, 3].map(|i| LOD_ITEMS[d[i]]), ["3.0", "3.5", "4.5"]);
+            assert_eq!([1, 2, 3].map(|i| GRASS_FADE[d[i]]), ["0.0000", "3000", "5000"]);
+            assert_eq!([1, 2, 3].map(|i| DECAL_VALUES[of(Row::Decals)[i]]), [2, 5, 10]);
+            for (key, deben) in [
+                ("bDrawShadows", ["0", "1", "1"]),
+                ("iActorShadowCountInt", ["", "4", "4"]),
+                ("iShadowMapResolution", ["256", "256", "512"]),
+                ("fShadowLODStartFade", ["100.0000", "200.0000", "460.0000"]),
+                ("fLightLODStartFade", ["200.0000", "1000.0000", "2500.0000"]),
+                ("fSpecularLODStartFade", ["200.0000", "500.0000", "1000.0000"]),
+                ("fBlockLoadDistanceLow", ["25000.0000", "50000.0000", "50000.0000"]),
+                ("fSplitDistanceMult", ["0.7500", "1.0000", "1.0000"]),
+                ("fTreeLoadDistance", ["0.0000", "25000.0000", "26000.0000"]),
+                ("iWaterReflectWidth", ["256", "512", "512"]),
+                ("iWaterBlurAmount", ["0", "0", "2"]),
+                ("iWaterMultiSamples", ["1", "1", "4"]),
+            ] {
+                let extra = EXTRAS.iter().find(|x| x.keys.iter().any(|k| k.0 == key)).unwrap();
+                let options = extra.keys.iter().find(|k| k.0 == key).unwrap().1;
+                assert_eq!([1, 2, 3].map(|i| options[of(extra.row)[i]]), deben, "{key}");
+            }
         }
 
         #[test]
@@ -3187,7 +3274,9 @@ pub mod panel {
         #[test]
         fn distances_grow_and_what_goes_live_needs_no_restart() {
             for list in [&LOD_ACTORS, &LOD_OBJECTS, &LOD_ITEMS] {
-                let v: Vec<f32> = list.iter().map(|x| x.parse().unwrap()).collect();
+                // «PC alta» son los valores del juego de PC: no siguen la escala propia.
+                let own = list.iter().enumerate().filter(|(i, _)| DISTANCES[*i] != "PC alta");
+                let v: Vec<f32> = own.map(|(_, x)| x.parse().unwrap()).collect();
                 assert!(v.windows(2).all(|w| w[0] <= w[1]), "{v:?}");
             }
             assert_eq!(live_changes(&chosen(&[(Row::Distances, 0)]))[1], Live::Float("fLODFadeOutMultObjects:LOD", 1.5));
@@ -3222,7 +3311,7 @@ pub mod panel {
             LIVE.lock().unwrap_or_else(|e| e.into_inner()).extend(live_changes(chosen));
         }
         let made = made.and_then(|()| {
-            if chosen.dirty[0] && chosen.values[0] == 0 { experimentos::enable(&SWITCH_OPTIONS) } else { Ok(()) }
+            if chosen.dirty[0] && chosen.custom[0].is_none() && chosen.values[0] == 0 { experimentos::enable(&SWITCH_OPTIONS) } else { Ok(()) }
         });
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match &made {
             Ok(()) => tr("Cambios guardados", "Changes saved").into(),
@@ -3281,7 +3370,8 @@ pub mod panel {
         let mut save_settings = false;
         let mut save_prefs = false;
         let ours = [
-            (Row::Profile, "nv-rs General", "sProfile", PROFILE[v[0]].to_string()),
+            (Row::Profile, "nv-rs General", "sProfile",
+                chosen.custom[0].clone().unwrap_or_else(|| PROFILE[v[0]].to_string())),
             (Row::Preset, "nv-rs General", "sPreset", PRESET[v[1]].to_string()),
             (Row::FrameLimit, "nv-rs Display", "iFrameLimit", LIMIT_VALUES[v[3]].to_string()),
             (Row::FpsCounter, "nv-rs Display", "bShowFrameRate", u8::from(v[4] == 1).to_string()),
@@ -3394,18 +3484,15 @@ pub mod panel {
         let mut values = [0; ROW_COUNT];
         let mut custom: [Option<String>; ROW_COUNT] = std::array::from_fn(|_| None);
         values[1] = pick("nv-rs General", "sPreset", &PRESET, from("nv-rs General", "sPreset"));
-        values[0] = pick("nv-rs General", "sProfile", &PROFILE, from("nv-rs General", "sProfile"));
         let limit = get(from("nv-rs Display", "iFrameLimit"), "nv-rs Display", "iFrameLimit")
             .and_then(|s| s.parse::<u32>().ok());
         values[3] = LIMIT_VALUES.iter().position(|&v| Some(v) == limit).unwrap_or(3);
         if limit != Some(LIMIT_VALUES[values[3]]) {
             custom[3] = Some(limit.map_or_else(|| "Sin definir".into(), |v| v.to_string()));
         }
-        for (i, key) in [(0, "sProfile"), (1, "sPreset")] {
-            let raw = get(from("nv-rs General", key), "nv-rs General", key);
-            if !raw.as_ref().is_some_and(|v| v.eq_ignore_ascii_case(self::values(ROWS[i])[values[i]])) {
-                custom[i] = Some("Personalizado".into());
-            }
+        let raw = get(from("nv-rs General", "sPreset"), "nv-rs General", "sPreset");
+        if !raw.is_some_and(|v| v.eq_ignore_ascii_case(PRESET[values[1]])) {
+            custom[1] = Some("Personalizado".into());
         }
         values[4] = num("nv-rs Display", "bShowFrameRate", &[0, 1], from("nv-rs Display", "bShowFrameRate"));
         values[8] = if get(from("nv-rs Display", "bAmbientOcclusion"), "nv-rs Display", "bAmbientOcclusion").as_deref() == Some("1") {
@@ -3444,7 +3531,8 @@ pub mod panel {
             (7, "iMaxAnisotropy", &[1, 2, 4, 8][..]),
         ] {
             values[i] = num("Display", key, options, &prefs);
-            let raw = get(&prefs, "Display", key);
+            // Sin suavizado, los INI del juego llevan `iMultiSample=1`.
+            let raw = get(&prefs, "Display", key).map(|v| if i == 6 && v == "1" { "0".into() } else { v });
             if raw.as_ref().and_then(|s| s.parse::<u32>().ok()) != Some(options[values[i]]) {
                 custom[i] = Some(raw.map_or_else(|| "Sin definir".into(), |v| format!("INI {v}")));
             }
@@ -3525,14 +3613,17 @@ pub mod panel {
         }
         values[Row::Language as usize] = usize::from(english());
         values[Row::Vibration as usize] = usize::from(vibration());
-        Chosen {
+        let mut chosen = Chosen {
             values,
             row: 0,
             dirty: [false; ROW_COUNT],
             custom,
             limit: std::env::var("NV_FRAME_LIMIT").ok()
                 .and_then(|s| s.trim().parse::<u32>().ok()).or(limit).unwrap_or(0),
-        }
+        };
+        name_profile(&mut chosen);
+        chosen.dirty[0] = false;
+        chosen
     }
 
     /// Carga la configuración sin crear archivos ni seleccionar un perfil.
@@ -3669,6 +3760,7 @@ pub mod panel {
             chosen.values[i] = next;
             chosen.custom[i] = None;
             chosen.dirty[i] = true;
+            name_profile(chosen);
         }
         if matches!(row, Row::Profile | Row::FrameLimit) {
             chosen.limit = LIMIT_VALUES[chosen.values[3]];

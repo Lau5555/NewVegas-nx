@@ -27,10 +27,16 @@ pub fn chosen(mod_out: Option<PathBuf>, save_out: Option<PathBuf>) -> Option<Pat
     Some(beside)
 }
 
+/// Whether `path` is a full path. On the Switch the card's begin with `sdmc:/`, which `std` (it asks for a leading
+/// `/`) takes for relative: the game's folder was "not known" and mods' settings were lost on leaving (b287).
+fn full_path(path: &Path) -> bool {
+    path.is_absolute() || (cfg!(any(target_os = "horizon", test)) && path.starts_with("sdmc:"))
+}
+
 /// The game's folder for the Data folder `data`: its parent, from the full path (a relative
 /// `data` is taken from the process's current folder, as the run opens it).
 pub fn game_folder(data: &Path) -> PathBuf {
-    let full = if data.is_absolute() {
+    let full = if full_path(data) {
         data.to_path_buf()
     } else {
         std::env::current_dir().map_or(data.to_path_buf(), |dir| dir.join(data))
@@ -61,7 +67,7 @@ pub fn refused_with(
     if let Some(why) = player(dir) {
         return Some(why);
     }
-    if !game.is_absolute() {
+    if !full_path(game) {
         return Some("the game's folder is not known");
     }
     let norm = |p: &Path| {
@@ -162,6 +168,10 @@ pub fn folder(data: &Path) -> Option<PathBuf> {
         &game_folder(data),
         save_out::refused_to_write,
     );
+    // On the Switch only stderr reaches the log.
+    #[cfg(target_os = "horizon")]
+    eprintln!("{}", decision.line);
+    #[cfg(not(target_os = "horizon"))]
     println!("{}", decision.line);
     decision.folder
 }
@@ -169,6 +179,17 @@ pub fn folder(data: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Switch's own paths: the folder beside the saves is taken, one inside the game's folder is not.
+    #[test]
+    fn the_cards_paths_are_full_paths() {
+        let game = game_folder(Path::new("sdmc:/switch/fnv-game-link/Data"));
+        assert_eq!(game, Path::new("sdmc:/switch/fnv-game-link"));
+        let own = "sdmc:/switch/nv-rs-switch/own/game/Documents/My Games/FalloutNV";
+        let taken = folder_from_with(None, Some(Path::new(own).join("Saves")), &game, |_| None);
+        assert_eq!(taken.folder, Some(Path::new(own).join(BESIDE_SAVES)));
+        assert!(refused_with(&game.join("mods"), &game, |_| None).is_some());
+    }
 
     // Windows only: `std::path` logic on Windows paths (`C:\...`); on other systems `C:\` is no
     // drive and a backslash no separator. There the save guard's own rule

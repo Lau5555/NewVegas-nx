@@ -50,6 +50,9 @@ use engine_core::mod_files::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "horizon", test))]
+mod reemplazo;
+
 /// The calls the core's seam reaches (`engine_core::mod_files::install`, with the layer).
 pub static CALLS: ModFileCalls = ModFileCalls {
     read,
@@ -72,10 +75,70 @@ pub struct ModFiles {
     pub written: BTreeMap<Vec<u8>, Vec<u8>>,
     /// Folders made in this run ([`create_directory`]), by the same keys.
     pub folders: BTreeSet<Vec<u8>>,
+    /// A frame's successfully published INIs, by folded name. `written` holds the
+    /// latest bytes, so all script readers see changes before the flush.
+    #[cfg(any(target_os = "horizon", test))]
+    ini_frame: Option<BTreeMap<Vec<u8>, IniWrite>>,
+}
+
+#[cfg(any(target_os = "horizon", test))]
+#[derive(Debug)]
+struct IniWrite {
+    rel: Vec<u8>,
+    dirty: bool,
+}
+
+/// One replacement on the card is a temporary file, its write and a rename.
+/// Publish the first write normally (including all errors), then only the final
+/// revision of each INI in this frame. No timer or worker can outlive the profile.
+/// The host calls this around a complete frame, before its main-end/park checks.
+#[cfg(any(target_os = "horizon", test))]
+pub fn with_ini_frame<T>(e: &mut Engine, run: impl FnOnce(&mut Engine) -> T) -> T {
+    {
+        let _lock = engine_core::real_threads::kernel_guard(e);
+        let mods = &mut state!(e).mod_files;
+        let enabled = mods.folder.is_some();
+        if enabled && mods.ini_frame.is_none() {
+            mods.ini_frame = Some(BTreeMap::new());
+        } else {
+            drop(_lock);
+            return run(e);
+        }
+    }
+    // Never hold the kernel lock while running game code.
+    let result = run(e);
+    let _lock = engine_core::real_threads::kernel_guard(e);
+    if let Some(frame) = state!(e).mod_files.ini_frame.take() {
+        for (k, file) in frame {
+            if let Err(code) = publish_ini(e, &k, file) {
+                // `write_rel` already named the file.
+                println!("mod files: deferred INI write failed (Windows error {code})");
+            }
+        }
+    }
+    result
+}
+
+#[cfg(any(target_os = "horizon", test))]
+fn publish_ini(e: &mut Engine, k: &[u8], file: IniWrite) -> Result<(), u32> {
+    if file.dirty {
+        // On failure drop the provisional cache entry: the next read must see the
+        // previous durable version, not claim that a failed write was persisted.
+        let bytes = state!(e).mod_files.written.remove(k).expect("buffered INI");
+        write_rel(e, &file.rel, &bytes)?;
+    }
+    Ok(())
 }
 
 /// The folder mods' files are kept in from now on (the host's choice; `None`: none).
 pub fn set_folder(e: &mut Engine, folder: Option<PathBuf>) {
+    #[cfg(target_os = "horizon")]
+    if let Some(folder) = &folder {
+        let restored = reemplazo::recuperar(folder);
+        if restored > 0 {
+            eprintln!("mod files: {restored} recovered from an interrupted write");
+        }
+    }
     let mods = &mut state!(e).mod_files;
     mods.folder = folder;
 }
@@ -329,6 +392,22 @@ pub fn directory_exists(e: &Engine, name: &[u8]) -> bool {
 /// resolved), so nothing is made through a link that leads out. Checked again on every call (no
 /// folder is trusted for the session: one swapped for a junction later is refused, REVIEW-642b).
 fn confined(folder: &Path, target: &Path) -> Result<(), u32> {
+    // The card has no links, and newlib's real path does not know `sdmc:/`: the text decides.
+    #[cfg(target_os = "horizon")]
+    {
+        use std::path::Component;
+        if !target.starts_with(folder) || target.components().any(|part| part == Component::ParentDir) {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        std::fs::create_dir_all(target).map_err(|err| code_of(&err))
+    }
+    #[cfg(not(target_os = "horizon"))]
+    confined_by_real_path(folder, target)
+}
+
+/// [`confined`] where folders can be links.
+#[cfg(not(target_os = "horizon"))]
+fn confined_by_real_path(folder: &Path, target: &Path) -> Result<(), u32> {
     std::fs::create_dir_all(folder).map_err(|err| code_of(&err))?;
     let root = std::fs::canonicalize(folder).map_err(|err| code_of(&err))?;
     let mut existing = target.to_path_buf();
@@ -411,29 +490,56 @@ pub fn create_directory(e: &mut Engine, name: &[u8]) -> Result<(), u32> {
 /// Writes the mod file `name` whole: into the port's folder when there is one, then into the
 /// run's memory. `ERROR_PATH_NOT_FOUND` when its folder exists nowhere, `ERROR_ACCESS_DENIED` for
 /// a folder of that name, a name outside the game's folder or a device, or the port folder's own
-/// error (disk full, access denied): nothing written then, and no `.part` left.
+/// error (disk full, access denied): nothing written then, and no `.part` left. During an
+/// batched frame ([`with_ini_frame`]), after a successful first write, further writes to the same ASCII INI
+/// acknowledge the in-memory update. Final publication errors are reported at frame end.
 pub fn write(e: &mut Engine, name: &[u8], bytes: &[u8]) -> Result<(), u32> {
     assert_locked(e);
-    let rel = writable_file(e, name)?;
-    write_rel(e, &rel, bytes)
+    let rel = writable_as(e, name, false)?;
+    #[cfg(any(target_os = "horizon", test))]
+    let ini_key = (state_ref!(e).mod_files.ini_frame.is_some()
+        && remembered(&rel)
+        && rel.len() >= 4
+        && rel[rel.len() - 4..].eq_ignore_ascii_case(b".ini"))
+    .then(|| key(&rel));
+    #[cfg(any(target_os = "horizon", test))]
+    if let Some(k) = &ini_key {
+        let mods = &mut state!(e).mod_files;
+        if let Some(file) = mods.ini_frame.as_mut().and_then(|frame| frame.get_mut(k)) {
+            // Validated and published already: avoid repeated card directory queries too.
+            let current = mods.written.get_mut(k).expect("published INI");
+            if current != bytes {
+                current.clear();
+                current.extend_from_slice(bytes);
+                file.dirty = true;
+            }
+            return Ok(());
+        }
+    }
+    check_destination(e, &rel)?;
+    write_rel(e, &rel, bytes)?;
+    #[cfg(any(target_os = "horizon", test))]
+    if let (Some(k), Some(frame)) = (ini_key, &mut state!(e).mod_files.ini_frame) {
+        frame.insert(k, IniWrite { rel, dirty: false });
+    }
+    Ok(())
 }
 
 /// A file name a write or an append takes ([`writable_as`]), whose own name is not a folder's
 /// (`ERROR_ACCESS_DENIED`) and whose folder exists somewhere (else `ERROR_PATH_NOT_FOUND`).
-fn writable_file(e: &Engine, name: &[u8]) -> Result<Vec<u8>, u32> {
-    let rel = writable_as(e, name, false)?;
-    if folder_exists(e, &rel) {
+fn check_destination(e: &Engine, rel: &[u8]) -> Result<(), u32> {
+    if folder_exists(e, rel) {
         return Err(ERROR_ACCESS_DENIED);
     }
-    if let Some(parent) = parent_of(&rel) {
+    if let Some(parent) = parent_of(rel) {
         if !folder_exists(e, parent) {
             return Err(ERROR_PATH_NOT_FOUND);
         }
     }
-    Ok(rel)
+    Ok(())
 }
 
-/// [`write`] of a name [`writable_file`] took.
+/// [`write`] of a name [`check_destination`] accepted.
 fn write_rel(e: &mut Engine, rel: &[u8], bytes: &[u8]) -> Result<(), u32> {
     if let Some(folder) = state_ref!(e).mod_files.folder.clone() {
         let target = kept_path(&folder, rel);
@@ -449,7 +555,14 @@ fn write_rel(e: &mut Engine, rel: &[u8], bytes: &[u8]) -> Result<(), u32> {
                 file.write_all(bytes)
                     .and_then(|()| {
                         drop(file);
-                        std::fs::rename(&part, &target)
+                        #[cfg(target_os = "horizon")]
+                        {
+                            reemplazo::poner(Path::new(&part), &target)
+                        }
+                        #[cfg(not(target_os = "horizon"))]
+                        {
+                            std::fs::rename(&part, &target)
+                        }
                     })
                     .map_err(|err| code_of(&err))
             });
@@ -483,8 +596,20 @@ fn write_rel(e: &mut Engine, rel: &[u8], bytes: &[u8]) -> Result<(), u32> {
 /// but cannot be opened (held by another program, unreadable) is never replaced.
 pub fn append(e: &mut Engine, name: &[u8], bytes: &[u8]) -> Result<(), u32> {
     assert_locked(e);
-    let rel = writable_file(e, name)?;
+    let rel = writable_as(e, name, false)?;
+    check_destination(e, &rel)?;
     let k = key(&rel);
+    // Appends use a provider descriptor directly. Publish earlier writes first
+    // and forget this file's batch before the append invalidates its cache.
+    #[cfg(any(target_os = "horizon", test))]
+    if let Some(file) = state!(e)
+        .mod_files
+        .ini_frame
+        .as_mut()
+        .and_then(|frame| frame.remove(&k))
+    {
+        publish_ini(e, &k, file)?;
+    }
     let Some(folder) = state_ref!(e).mod_files.folder.clone() else {
         if !state_ref!(e).mod_files.written.contains_key(&k) {
             let seed = seed(e, &rel)?;

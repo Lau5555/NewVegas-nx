@@ -16,6 +16,37 @@ pub(super) fn index(shader: u32, pass: u32) -> Option<usize> {
     PASSES.iter().position(|&p| p == pass)
 }
 
+/// Switch (b286), `NVSW_PIEL_DIRECTA`: how many of the skin shader's passes the templates take. 0 (as before): none;
+/// 1: the counted ones ([`PASSES`]); 2: 0x142 and 0x150 too. The count draws nothing with templates, so it turns
+/// this off.
+pub(super) fn direct_level() -> u32 {
+    static LEVEL: OnceLock<u32> = OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        if enabled() {
+            0
+        } else {
+            level_of(std::env::var("NVSW_PIEL_DIRECTA").ok().as_deref())
+        }
+    })
+}
+
+fn level_of(value: Option<&str>) -> u32 {
+    match value.map(str::trim) {
+        Some("1") => 1,
+        Some("2") => 2,
+        _ => 0,
+    }
+}
+
+/// Whether the templates may take the skin shader's `pass` at `level`.
+pub(super) fn direct_pass(level: u32, pass: u32) -> bool {
+    match pass {
+        0x12e | 0x15d | 0x175 => level >= 1,
+        0x142 | 0x150 => level >= 2,
+        _ => false,
+    }
+}
+
 pub(super) fn fits<T>(count: u32, parts: &[T], check: impl FnMut(&T) -> bool) -> bool {
     count != 0 && parts.len() == count as usize && parts.iter().all(check)
 }
@@ -148,6 +179,27 @@ mod tests {
         assert_eq!(index(SKIN_SHADER, 0x175), Some(2));
         assert_eq!(index(SKIN_SHADER, 0x174), None);
         assert_eq!(index(0, 0x175), None);
+    }
+    #[test]
+    fn direct_passes_by_level() {
+        for (value, level) in [
+            (None, 0),
+            (Some("0"), 0),
+            (Some(" 1 "), 1),
+            (Some("2"), 2),
+            (Some("si"), 0),
+        ] {
+            assert_eq!(level_of(value), level);
+        }
+        for pass in PASSES {
+            assert!(!direct_pass(0, pass) && direct_pass(1, pass) && direct_pass(2, pass));
+        }
+        for pass in [0x142, 0x150] {
+            assert!(!direct_pass(1, pass) && direct_pass(2, pass));
+        }
+        for pass in [0x5c, 0x136, 0x16f, 0x254] {
+            assert!(!direct_pass(2, pass));
+        }
     }
     #[test]
     fn lifetimes() {

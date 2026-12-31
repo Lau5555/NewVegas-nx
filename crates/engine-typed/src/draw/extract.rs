@@ -116,6 +116,22 @@ const SHADOW_LIGHT_GEOM_A: u32 = 0x00b7_d200;
 const SHADOW_LIGHT_GEOM_B: u32 = 0x00b7_dab0;
 const SHADOW_LIGHT_GEOM_DONE: u32 = 0x00b7_c320;
 const STANDARD_PREPARE_STREAMS: u32 = 0x00e8_12f0;
+
+/// Switch (b286): the skin shader's (vtable `010bb980`) slots as `NVSW_PIEL_DIRECTA` needs them. Its own three choose
+/// only the pass, the declaration and the textures, which a capture records and the texture signature covers.
+const SKIN_BEGIN_PASS: u32 = 0x00bc_fd20;
+const SKIN_GEOM_A: u32 = 0x00bd_02e0;
+const SKIN_PAIR_STAGES: u32 = 0x00bc_e800;
+const SKIN_SLOTS: [(u32, u32); 8] = [
+    (SLOT_DRAW, STANDARD_PREPARE_STREAMS),
+    (SLOT_GEOMETRY_A, SKIN_GEOM_A),
+    (SLOT_GEOMETRY_B, SHADOW_LIGHT_GEOM_B),
+    (SLOT_GEOMETRY_DONE, SHADOW_LIGHT_GEOM_DONE),
+    (SLOT_BEGIN_PASS, SKIN_BEGIN_PASS),
+    (0xf8, SKIN_PAIR_STAGES),
+    (0xfc, 0x00b7_b450),
+    (0x108, 0x00be_2170),
+];
 const TRI_SHAPE_RENDER_IMMEDIATE: u32 = 0x00a7_4600;
 const TRI_STRIPS_RENDER_IMMEDIATE: u32 = 0x00a7_1d70;
 
@@ -1170,7 +1186,11 @@ pub(crate) fn note_direct_camera(register: u32) {
 
 fn direct_camera_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("NVSW_PIEL_CAMARA").is_ok_and(|v| v.trim() == "1"))
+    // (Switch, b286: the skin shader's templates need it.)
+    *ON.get_or_init(|| {
+        skin_probe::direct_level() != 0
+            || std::env::var("NVSW_PIEL_CAMARA").is_ok_and(|v| v.trim() == "1")
+    })
 }
 
 /// Switch (b245): a partition is about to be drawn in a capture: its template is armed. False for a capture that
@@ -1761,6 +1781,14 @@ where
         let unlit_shader = vtable == UNLIT_SHADER;
         if unlit_shader && !(follows_signs() && (0x42..=0x51).contains(&pass_type)) {
             return Probe::Ineligible("sin luz: pasada");
+        }
+        // (By pass type, so apart from `eligible_vtables`, which knows only the pair.)
+        if vtable == skin_probe::SKIN_SHADER
+            && trial.is_none()
+            && (skinned.is_none()
+                || !skin_probe::direct_pass(skin_probe::direct_level(), pass_type))
+        {
+            return Probe::Ineligible("shader");
         }
         let lighting30 = vtable == LIGHTING30;
         if lighting30 && !(follows_lighting30() && matches!(pass_type, 0x181 | 0x190)) {
@@ -2978,6 +3006,16 @@ fn geometry_supported(e: &Engine, geometry: Ptr<NiGeometry>) -> bool {
     )
 }
 
+/// Switch (b286): the skin shader's slots are the exe's and nothing wraps its own three.
+fn skin_shader_slots(e: &Engine, shader: u32) -> bool {
+    [SKIN_BEGIN_PASS, SKIN_GEOM_A, SKIN_PAIR_STAGES]
+        .iter()
+        .all(|&own| e.wraps_at(own).is_empty())
+        && SKIN_SLOTS
+            .iter()
+            .all(|&(slot, target)| crate::slot_target(e, shader, slot) == target)
+}
+
 fn check_vtable_pair(e: &Engine, geometry: Ptr<NiGeometry>, shader: u32) -> bool {
     if !geometry_supported(e, geometry) {
         return false;
@@ -2993,6 +3031,9 @@ fn check_vtable_pair(e: &Engine, geometry: Ptr<NiGeometry>, shader: u32) -> bool
             && LIGHTING30_SLOTS
                 .iter()
                 .all(|&(slot, target)| crate::slot_target(e, shader, slot) == target);
+    }
+    if e.global::<u32>(shader) == skin_probe::SKIN_SHADER {
+        return skin_probe::direct_level() != 0 && skin_shader_slots(e, shader);
     }
     crate::slot_target(e, shader, SLOT_BEGIN_PASS) == SHADOW_LIGHT_BEGIN_PASS
         && e.wraps_at(SHADOW_LIGHT_BEGIN_PASS).is_empty()
@@ -3966,6 +4007,26 @@ mod extract_tests {
         e.mem
             .set_u32(s_vt + SLOT_BEGIN_PASS, SHADOW_LIGHT_BEGIN_PASS + 0x10);
         assert!(!check_vtable_pair(&e, Ptr::new(geom), shader));
+    }
+
+    /// Switch (b286): the skin shader needs every slot the exe's; the shadow light's begin pass is not its own.
+    #[test]
+    fn skin_shader_requires_its_own_slots() {
+        let mut e = Engine::new();
+        let vt = e.mem.alloc(0x140);
+        let shader = e.mem.alloc(0x10);
+        e.mem.set_u32(shader, vt);
+        for (slot, target) in SKIN_SLOTS {
+            e.mem.set_u32(vt + slot, target);
+        }
+        assert!(skin_shader_slots(&e, shader));
+        for (slot, target) in SKIN_SLOTS {
+            e.mem.set_u32(vt + slot, target + 0x10);
+            assert!(!skin_shader_slots(&e, shader));
+            e.mem.set_u32(vt + slot, target);
+        }
+        e.mem.set_u32(vt + SLOT_BEGIN_PASS, SHADOW_LIGHT_BEGIN_PASS);
+        assert!(!skin_shader_slots(&e, shader));
     }
 
     /// The test of the distant land's vertex shader (`SLS2002`), a point of the land in a template captured from

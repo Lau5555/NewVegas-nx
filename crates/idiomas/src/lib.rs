@@ -115,7 +115,10 @@ fn archivos(carpeta: &Path) -> HashMap<String, PathBuf> {
 
 fn es_de_voces(nombre: &str) -> bool {
     match nombre.rsplit_once('.') {
-        Some((n, "bsa")) => n.contains("voices") || n.ends_with(" - sounds"),
+        // Las expansiones traen sus voces en «… - Main.bsa».
+        Some((n, "bsa")) => {
+            n.contains("voices") || n.ends_with(" - sounds") || n.ends_with(" - main")
+        }
         Some((n, "bik")) => n.starts_with("video\\"),
         _ => false,
     }

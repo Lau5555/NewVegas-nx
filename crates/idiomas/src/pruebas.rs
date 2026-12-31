@@ -192,6 +192,23 @@ fn voces_de_uno_y_textos_de_otro() {
     assert!(c.leer().faltaba);
 }
 
+/// Las voces de las expansiones vienen en «… - Main.bsa»; el resto de sus archivos no es de voces.
+#[test]
+fn las_voces_de_las_expansiones() {
+    let c = con_dos_idiomas("expansiones");
+    for n in ["DeadMoney - Main.bsa", "DeadMoney - Textures.bsa"] {
+        c.poner(&format!("Data/{n}"), b"en");
+        c.poner(&format!("idiomas/uno/Data/{n}"), b"es!");
+    }
+    let i = c.leer();
+    let uno = i.todos.iter().position(|i| i.carpeta == "uno").unwrap();
+    i.elegir(0, uno).unwrap();
+    let i = c.leer();
+    let capa = i.capa.as_ref().unwrap();
+    assert_eq!(std::fs::read(capa.real(&c.pedida("deadmoney - main.bsa")).unwrap()).unwrap(), b"es!");
+    assert!(capa.real(&c.pedida("deadmoney - textures.bsa")).is_none());
+}
+
 #[test]
 fn una_eleccion_que_ya_no_esta_es_el_original() {
     let c = con_dos_idiomas("falta");

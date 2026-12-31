@@ -1650,6 +1650,7 @@ impl crate::Host {
                 crate::uncap::screen(&self.engine),
                 crate::uncap::Screen::Play
             ));
+            crate::teclado::cuadro(&mut self.engine);
             static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             static MARKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let frame = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;

@@ -1884,6 +1884,13 @@ fn latido() {
                 avisar(&format!("[carga272] main volvió a avanzar tras {s} s (cuadro {frames})"));
             }
         }
+        // Con el teclado de la consola abierto no se presenta: no es un cuelgue.
+        #[cfg(target_os = "horizon")]
+        if engine_platform::teclado_nx::estado() == engine_platform::teclado_nx::Estado::Teclado {
+            last.1 = now;
+            quietos = 0;
+            continue;
+        }
         if presentados != last.0 {
             let parado = now.duration_since(last.1).as_secs();
             if avisos > 0 {

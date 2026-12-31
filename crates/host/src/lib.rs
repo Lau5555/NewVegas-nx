@@ -68,6 +68,8 @@ pub mod player_move;
 pub mod quit_audio_stop;
 pub mod report_place;
 pub mod save_out;
+#[cfg(target_os = "horizon")]
+mod teclado;
 pub mod scene_light;
 #[cfg(test)]
 mod start_up_tests;

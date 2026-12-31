@@ -45,7 +45,7 @@ const CP1252_HIGH: [u16; 32] = [
 ];
 
 /// A code page 1252 byte as its character.
-fn cp1252_char(b: u8) -> char {
+pub fn cp1252_char(b: u8) -> char {
     match b {
         0x80..=0x9f => char::from_u32(u32::from(CP1252_HIGH[usize::from(b - 0x80)])).unwrap_or('?'),
         _ => char::from(b),
@@ -53,7 +53,7 @@ fn cp1252_char(b: u8) -> char {
 }
 
 /// A character as its code page 1252 byte, `?` when the code page lacks it.
-fn cp1252_byte(c: char) -> u8 {
+pub fn cp1252_byte(c: char) -> u8 {
     let u = u32::from(c);
     if u < 0x80 || (0xa0..=0xff).contains(&u) {
         return u as u8;

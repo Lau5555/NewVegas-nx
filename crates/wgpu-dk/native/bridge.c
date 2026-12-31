@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include "overlay.h"
 #include "reserva.h"
+#include "teclado.h"
 
 enum {
     command_chunk_size = 16 * DK_MEMBLOCK_ALIGNMENT,

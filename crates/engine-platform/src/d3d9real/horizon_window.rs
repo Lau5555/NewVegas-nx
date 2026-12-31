@@ -814,6 +814,7 @@ fn pad_loop(mut pad: PadState) {
     let mut feed = PadFeed::new();
     let vibracion = crate::vibracion_nx::iniciar();
     let mut recorrido = Recorrido::desde_entorno();
+    let mut teclado = crate::teclado_nx::Filtro::default();
     let mut last = std::time::Instant::now();
     loop {
         std::thread::sleep(PAD_EVERY);
@@ -856,6 +857,18 @@ fn pad_loop(mut pad: PadState) {
                 continue;
             }
             botones = filtrados;
+        }
+        match teclado.leer(crate::teclado_nx::estado(), botones, ms) {
+            crate::teclado_nx::Lectura::Nada => {
+                feed.neutralizar();
+                continue;
+            }
+            crate::teclado_nx::Lectura::Pasa(vistos, pedido) => {
+                botones = vistos;
+                if pedido {
+                    crate::teclado_nx::pedir();
+                }
+            }
         }
         feed.step(botones, sticks, ms);
     }

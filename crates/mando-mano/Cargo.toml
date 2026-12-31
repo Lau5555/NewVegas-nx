@@ -1,0 +1,9 @@
+[package]
+name = "mando-mano"
+version = "0.1.0"
+description = "Aiming the first-person weapon with the right Joy-Con's motion sensor (NVSW_MANO_APUNTA=1, console only): the maths and the state the pad thread and the game share"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

@@ -196,6 +196,7 @@ const TESTS: &[(&str, State, &str, &str)] = &[
     ("NVSW_RETORNO", Untested, "Al volver de HOME ignora los botones hasta que los sueltes.", "Back from HOME, ignores held buttons until you release them."),
     ("NVSW_ZR_ESTIRADO", Untested, "Vuelve al disparo de antes, que puede unir dos toques rapidos.", "Brings back the old firing, which can merge two quick taps."),
     ("NVSW_GUARDADO_RAPIDO", Untested, "Guarda sin esperar a la SD: mas rapido, menos seguro si se corta.", "Saves without waiting for the SD: faster, less safe if it stops."),
+    ("NVSW_MANO_APUNTA", Untested, "Mueve el arma con el Joy-Con derecho. Clic derecho: centrar.", "Moves the gun with the right Joy-Con. Right stick click: center."),
     ("NVSW_RAYOS_PRFM", Untested, "Fisica: trae a la cache lo que van a necesitar los rayos.", "Physics: brings what the rays will need into the cache."),
     ("NVSW_EJES_FIJOS", Untested, "Fisica: codigo aparte para cada eje al mover objetos.", "Physics: separate code for each axis when moving objects."),
     ("NVSW_VELOCIDADES_PAR", Untested, "Fisica: lee menos veces la velocidad de cada par de cuerpos.", "Physics: reads the speed of each pair of bodies fewer times."),

@@ -138,6 +138,8 @@ const WOBBLE_INDEX_TABLE: u32 = 0x0118_a838;
 const IDENTITY_MATRIX: u32 = 0x011a_9448;
 
 const WOBBLE_RESULT_MATRIX: u32 = 0x011e_09ec;
+/// El modo de VATS (`weapon.rs`: `VATS_OBJECT` + 8); 0 fuera de VATS.
+const VATS_MODE: u32 = 0x011f_2258;
 
 const WOBBLE_SCALE_GLOBAL: u32 = 0x011a_3b2c;
 
@@ -535,6 +537,9 @@ pub fn player_character_add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter
 }
 
 fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
+    if mando_mano::activa() {
+        mando_mano::aplicar(None);
+    }
     let matrix = frame + WOBBLE_MATRIX;
     let base = frame + WOBBLE_BASE;
     let product = frame + WOBBLE_PRODUCT;
@@ -964,6 +969,7 @@ fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
         let y = scaled(e.mem.f32(angles + 4), scale);
         let z = scaled(e.mem.f32(angles + 8), scale);
         engine_core::typed_call!(crate::nimain::FAMILY, 0x00a5_9540, crate::nimain::matrix3::from_euler_angles_xyz(e, crate::word_as(WOBBLE_RESULT_MATRIX), crate::word_as(x), crate::word_as(y), crate::word_as(z)); registers WOBBLE_RESULT_MATRIX, x, y, z);
+        apuntar_con_la_mano(e, this, wobble);
         typed_call!(
             crate::animation::FAMILY,
             0x004f_0110,
@@ -978,6 +984,44 @@ fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
         let z = scaled(-e.mem.f32(angles + 8), scale);
         engine_core::typed_call!(crate::nimain::FAMILY, 0x00a5_9540, crate::nimain::matrix3::from_euler_angles_xyz(e, crate::word_as(WOBBLE_RESULT_MATRIX), crate::word_as(z), crate::word_as(y), crate::word_as(x)); registers WOBBLE_RESULT_MATRIX, z, y, x);
     }
+}
+
+/// Con `NVSW_MANO_APUNTA=1`, suma la mano derecha al pulso que está por copiarse en
+/// [`WOBBLE_RESULT_MATRIX`]: el hueso (`Bip01 Spine2` de primera persona) lleva los dos brazos y el
+/// arma, y la cámara no cuelga de él. No es del juego original. En VATS apunta el juego.
+fn apuntar_con_la_mano(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
+    if !mando_mano::activa() || e.mem.u32(VATS_MODE) != 0 {
+        return;
+    }
+    let Some(mano) = mando_mano::mano() else {
+        return;
+    };
+    let vista = typed_call!(
+        super::FAMILY,
+        0x0095_0bb0,
+        super::actor_update::player_3d(e, crate::word_as(this), 1u8)
+    );
+    let padre = e.mem.u32(hueso + 0x18);
+    if vista == 0 || padre == 0 {
+        return;
+    }
+    let vista = leer_matriz(e, vista + 0x68);
+    let padre = leer_matriz(e, padre + 0x68);
+    let local = leer_matriz(e, hueso + 0x34);
+    let Some(giro) = mando_mano::rotacion_del_hueso(vista, padre, local, mano) else {
+        return;
+    };
+    let pulso = leer_matriz(e, WOBBLE_RESULT_MATRIX);
+    let suma = mando_mano::producto(giro, pulso);
+    for (i, valor) in (0u32..).zip(suma.into_iter().flatten()) {
+        e.mem.set_f32(WOBBLE_RESULT_MATRIX + 4 * i, valor);
+    }
+    mando_mano::aplicar(Some(mano));
+}
+
+fn leer_matriz(e: &Engine, en: u32) -> mando_mano::Mat3 {
+    let fila = |f: u32| [0u32, 4, 8].map(|c| e.mem.f32(en + 12 * f + c));
+    [fila(0), fila(1), fila(2)]
 }
 
 // Typed from 00963730

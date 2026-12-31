@@ -46,6 +46,8 @@ const GAMEPAD_BUTTONS_PREVIOUS: u32 = 0x011f_35bc;
 const GAMEPAD_LEFT_TRIGGER_PREVIOUS: u32 = 0x011f_35be;
 const GAMEPAD_RIGHT_TRIGGER_PREVIOUS: u32 = 0x011f_35bf;
 const GAMEPAD_ACTIVE: u32 = 0x011f_35c8;
+/// The pointer to the main `OSInputGlobals`.
+const MAIN_STATE: u32 = 0x011f_35cc;
 const HALF: u32 = 0x0101_1588;
 
 /// Whether a gamepad is active.
@@ -153,7 +155,31 @@ pub fn control_state(e: &mut Engine, this: u32, control: i32, mode: u32) -> i32 
             }
         }
     }
+    // Los botones que cambian con la rueda de objetos y con correr (`mando_mano::controles`). En los menús, los del
+    // juego.
+    if gamepad && this == e.mem.u32(MAIN_STATE) {
+        if let Some(visto) = mando_mano::controles::contestar(control, mode) {
+            let en_menu = typed_call!(
+                crate::interface::FAMILY,
+                0x0070_2360,
+                crate::interface::interface_cpp::interface_is_in_menu_mode(e)
+            );
+            if !en_menu {
+                total = i32::from(visto);
+            }
+        }
+    }
+    // Atacar: la granada rápida (`mando_mano::atajos`) aprieta el gatillo por el jugador.
+    if control == 4 && total == 0 && mando_mano::atajos::ataca(mode) && this == e.mem.u32(MAIN_STATE) {
+        total = 1;
+    }
     total
+}
+
+/// Si el botón de un control está apretado en el mando, sin lo que cambia `mando_mano::controles`.
+pub(crate) fn mando_apretado(e: &mut Engine, this: u32, control: i32) -> bool {
+    let boton = e.mem.u8(at(this, GAMEPAD_BINDINGS, control));
+    typed_call!(FAMILY, 0x00a2_3e10, gamepad_state(e, this, boton.into(), 0))
 }
 
 // Typed from 00a24560

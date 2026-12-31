@@ -72,20 +72,18 @@ pub struct Ajustes {
     pub granada: bool,
     /// La ficha del arrojable elegido; 0, el que más tenga.
     pub arrojable: u32,
-    /// Mantener la cruceta muestra objetos del inventario.
+    /// Mantener el botón de la cámara muestra objetos del inventario, y la cruceta queda libre.
     pub rueda: bool,
-    /// Lo de cada lado de la cruceta: izquierda, derecha y abajo.
-    pub rueda_lados: [Lado; 3],
+    /// Lo que hace cada flecha con la rueda: izquierda, derecha y abajo.
+    pub flechas: [Flecha; 3],
     /// Con la rueda abierta el tiempo va más lento.
     pub rueda_lenta: bool,
-    /// Mantener el botón de correr va más rápido.
+    /// Mantener el botón de activar corre.
     pub correr: bool,
     /// Un lugar de [`VELOCIDADES`].
     pub correr_velocidad: u8,
     /// Los puntos de acción que gasta: 0 ninguno, 1 pocos, 2 normal, 3 muchos.
     pub correr_gasto: u8,
-    /// En diagonal se camina en diagonal, y no por el lado que más se empuja.
-    pub diagonal: bool,
 }
 
 /// Cuándo mueve el arma «Gyro Aim simple».
@@ -97,23 +95,40 @@ pub enum Cuando {
     SinLaMira,
 }
 
-/// Lo que muestra un lado de la cruceta en la rueda.
+/// Lo que hace una flecha con un toque, en el orden del menú y del archivo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Lado {
-    /// Los accesos directos, como en el juego.
-    Accesos,
-    Armas,
-    Ayudas,
-    Ropa,
+pub enum Flecha {
+    /// El acceso directo del juego.
+    Acceso,
+    Estimulante,
+    /// El arma que se llevaba antes.
+    Anterior,
+    /// El arrojable que sigue, para la granada rápida.
+    Arrojable,
+    Pipboy,
+    Linterna,
+    Municion,
+    Guardar,
+    Nada,
 }
 
 impl Cuando {
     pub const TODOS: [Cuando; 3] = [Cuando::Siempre, Cuando::ConLaMira, Cuando::SinLaMira];
 }
 
-impl Lado {
-    pub const TODOS: [Lado; 4] = [Lado::Accesos, Lado::Armas, Lado::Ayudas, Lado::Ropa];
+impl Flecha {
+    pub const TODAS: [Flecha; 9] = [
+        Flecha::Acceso,
+        Flecha::Estimulante,
+        Flecha::Anterior,
+        Flecha::Arrojable,
+        Flecha::Pipboy,
+        Flecha::Linterna,
+        Flecha::Municion,
+        Flecha::Guardar,
+        Flecha::Nada,
+    ];
 }
 
 /// En por ciento.
@@ -150,12 +165,11 @@ impl Ajustes {
         granada: false,
         arrojable: 0,
         rueda: false,
-        rueda_lados: [Lado::Armas, Lado::Ayudas, Lado::Ropa],
+        flechas: crate::controles::FLECHAS,
         rueda_lenta: false,
         correr: false,
         correr_velocidad: 1,
         correr_gasto: 2,
-        diagonal: false,
     };
 
     /// Por cuánto se multiplica el envión que hace falta para pegar.
@@ -330,10 +344,10 @@ pub fn poner_al_apuntar(n: u8) {
     AL_APUNTAR.store(n.min(2), Relaxed);
 }
 
-/// Lo que muestra un lado de la cruceta (izquierda, derecha y abajo). Lo que no existe no lo cambia.
-pub fn poner_lado(cual: usize, n: u8) {
-    if let Some(&lado) = Lado::TODOS.get(usize::from(n)) {
-        cambiar_ajustes(|a| a.rueda_lados[cual] = lado);
+/// Lo que hace una flecha (izquierda, derecha y abajo). Lo que no existe no lo cambia.
+pub fn poner_flecha(cual: usize, n: u8) {
+    if let Some(&flecha) = Flecha::TODAS.get(usize::from(n)) {
+        cambiar_ajustes(|a| a.flechas[cual] = flecha);
     }
 }
 
@@ -380,11 +394,11 @@ pub fn escribir() -> String {
     for (nombre, [toque, mantener]) in BOTONES.iter().zip(a.botones) {
         texto += &format!("{nombre}={}\n{nombre}{MANTENER}={}\n", toque as u8, mantener as u8);
     }
-    let [izquierda, derecha, abajo] = a.rueda_lados.map(|l| l as u8);
+    let [izquierda, derecha, abajo] = a.flechas.map(|f| f as u8);
     texto += &format!(
         "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
-         rueda={}\nrueda_izquierda={izquierda}\nrueda_derecha={derecha}\nrueda_abajo={abajo}\nrueda_lenta={}\n\
-         correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\ndiagonal={}\n",
+         rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
+         correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n",
         u8::from(a.simple),
         a.vertical,
         u8::from(a.invertir),
@@ -397,8 +411,7 @@ pub fn escribir() -> String {
         u8::from(a.rueda_lenta),
         u8::from(a.correr),
         a.correr_velocidad,
-        a.correr_gasto,
-        u8::from(a.diagonal)
+        a.correr_gasto
     );
     texto
 }
@@ -467,16 +480,15 @@ pub fn leer(texto: &str) {
             "giro" => cambiar_ajustes(|a| a.giro = n.min(2)),
             "granada" => cambiar_ajustes(|a| a.granada = n != 0),
             "rueda" => cambiar_ajustes(|a| a.rueda = n != 0),
-            "rueda_izquierda" => poner_lado(0, n),
-            "rueda_derecha" => poner_lado(1, n),
-            "rueda_abajo" => poner_lado(2, n),
+            "flecha_izquierda" => poner_flecha(0, n),
+            "flecha_derecha" => poner_flecha(1, n),
+            "flecha_abajo" => poner_flecha(2, n),
             "rueda_lenta" => cambiar_ajustes(|a| a.rueda_lenta = n != 0),
             "correr" => cambiar_ajustes(|a| a.correr = n != 0),
             "correr_velocidad" if usize::from(n) < VELOCIDADES.len() => {
                 cambiar_ajustes(|a| a.correr_velocidad = n);
             }
             "correr_gasto" => cambiar_ajustes(|a| a.correr_gasto = n.min(3)),
-            "diagonal" => cambiar_ajustes(|a| a.diagonal = n != 0),
             clave => {
                 if let Some((cual, forma)) = boton(clave) {
                     if let Some(&accion) = Accion::elegibles(forma).get(usize::from(n)) {
@@ -538,12 +550,11 @@ mod pruebas {
             granada: true,
             arrojable: 0x0100_4330,
             rueda: true,
-            rueda_lados: [Lado::Ropa, Lado::Accesos, Lado::Armas],
+            flechas: [Flecha::Nada, Flecha::Acceso, Flecha::Pipboy],
             rueda_lenta: true,
             correr: true,
             correr_velocidad: 4,
             correr_gasto: 0,
-            diagonal: true,
         };
         assert_eq!((otros.vertical(), otros.rapidez(), otros.gasto()), (-1.5, 2.0, 0.0));
         // Cada modo de apuntar deja afuera lo del otro.
@@ -569,7 +580,7 @@ mod pruebas {
         // Un archivo roto o de otra versión no cambia lo que no entiende.
         leer("campo=77\nsensibilidad=0\nsensibilidad=300\nreticula=x\notra=1\nbasura\n");
         // Acoplar no vale para un toque, y no hay acción 8.
-        leer("sl_derecho=7\nsr_derecho_mantener=8\nzl=1\ncuando=3\nrueda_abajo=4\nvertical=5\narrojable=-1\n");
+        leer("sl_derecho=7\nsr_derecho_mantener=8\nzl=1\ncuando=3\nflecha_abajo=9\nvertical=5\narrojable=-1\n");
         assert_eq!(escribir(), texto);
         for n in 0..=SENSIBILIDADES {
             poner_sensibilidad(n);

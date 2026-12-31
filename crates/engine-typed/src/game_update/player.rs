@@ -3735,12 +3735,14 @@ fn update_in_frame(e: &mut Engine, this: u32, delta: f32, frame: u32) {
         }
         // xNVSE's `GetControlState_VATSHook` (the call at 00942884): 0 with the mods' V.A.T.S.
         // disabled.
-        let quick_slot = typed_call!(
-            FAMILY,
-            0x00a2_4660,
-            controls::control_state(e, main_state, 0x10, 1)
-        ) > 0 // -0x309
-            && !alt_blocked(e, engine_core::extend::controls_alt::ENTER_VATS);
+        // La granada rápida (`mando_mano::atajos`) se queda con el botón mantenido y deja pasar el toque.
+        let quick_slot = mando_mano::atajos::vats(
+            typed_call!(
+                FAMILY,
+                0x00a2_4660,
+                controls::control_state(e, main_state, 0x10, 1)
+            ) > 0, // -0x309
+        ) && !alt_blocked(e, engine_core::extend::controls_alt::ENTER_VATS);
         let mut run_body = e.mem.u8(QUICK_MENU_HELD) != 0;
         if !run_body && quick_slot {
             run_body = !(typed_call!(FAMILY, 0x005a_03f0, readers::controls_disabled(e, this, 8))

@@ -1520,6 +1520,9 @@ fn approach_reporting(value: f32, target: f32, step: f32) -> (f32, bool) {
 /// Per-frame update of the player's two fields of view.
 pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
     super::manos::cada_cuadro(e, crate::word_as(this));
+    super::controles::cada_cuadro(e, crate::word_as(this), delta);
+    super::atajos::cada_cuadro(e, crate::word_as(this), delta);
+    crate::interface::rueda::vigilar(e);
     let enabled = typed_call!(
         crate::game_update::FAMILY,
         0x0040_8d60,

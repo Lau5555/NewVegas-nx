@@ -2121,7 +2121,7 @@ pub fn fn_004d4830(
 /// for each item stack the iteration gives (a new `ItemChange` the visitor
 /// owns), then the iterator is deleted (virtual-free through its scalar
 /// deleting destructor `004bf630`).
-fn for_each_fast_item(
+pub(crate) fn for_each_fast_item(
     e: &mut Engine,
     this: Ptr<InventoryChanges>,
     mut visit: impl FnMut(&mut Engine, u32) -> bool,

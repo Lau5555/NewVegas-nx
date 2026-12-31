@@ -945,6 +945,11 @@ fn pad_loop(mut pad: PadState) {
                 }
             }
         }
+        // Con la rueda de objetos abierta, la palanca derecha y su clic son de ella.
+        if mando_mano::rueda::leer(sticks[1], botones & NPAD_STICK_R != 0) {
+            sticks[1] = [0, 0];
+            botones &= !NPAD_STICK_R;
+        }
         if let Some(mano) = mano.as_mut() {
             let jugando = in_play() && foco && !d3d9_wgpu::frame_rate::panel::open();
             let entrada = mano.leer(jugando, pad.style_set, botones, mark);

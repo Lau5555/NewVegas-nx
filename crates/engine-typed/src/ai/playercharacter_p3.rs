@@ -2618,7 +2618,8 @@ pub fn player_character_update_menu_mode_button(
         crate::game_update::readers::controls(e, crate::word_as(owner))
     );
     let magic_target = this.addr() + MAGIC_TARGET_OFFSET;
-    if mando_mano::botones::tomar_linterna() && mando_mano::activa() {
+    let linterna = mando_mano::botones::tomar_linterna() && mando_mano::activa();
+    if mando_mano::controles::LINTERNA.tomar() || linterna {
         let pipboy = typed_call!(
             crate::interface::FAMILY,
             0x0070_5990,
@@ -2633,8 +2634,9 @@ pub fn player_character_update_menu_mode_button(
             toggle_pipboy_light(e, this);
         }
     }
-    // Port: mirarse la muñeca, o SL y SR, cuentan como el toque del botón.
+    // Port: mirarse la muñeca, SL y SR, o una flecha, cuentan como el toque del botón.
     let mut clicked = mando_mano::posturas::tomar_pipboy() && mando_mano::activa();
+    clicked |= mando_mano::controles::PIPBOY.tomar();
     if clicked {
         e.set(this, PlayerCharacter::bMenuModeButtonClicked, 1);
     } else if e.global::<u8>(MENU_MODE_BUTTON_FIRED) == 0

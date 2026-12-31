@@ -346,6 +346,8 @@ pub mod middle_high_process;
 pub mod middle_high_process_p2;
 pub mod middle_low_process;
 pub mod missileprojectile;
+pub mod atajos;
+pub mod controles;
 pub mod manos;
 pub mod mobile_object;
 pub mod mobile_object_dialogue;

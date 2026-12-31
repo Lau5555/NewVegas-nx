@@ -6,7 +6,7 @@ use super::*;
 use graficos::Fila;
 use idiomas::Lengua;
 use mando_mano::botones::Accion;
-use mando_mano::opciones::{self, Ajustes, Cuando};
+use mando_mano::opciones::{self, Ajustes, Cuando, Flecha};
 use std::sync::PoisonError;
 
 const APUNTAR: usize = 0;
@@ -48,9 +48,8 @@ const RUEDA_LENTA: usize = 40;
 const CORRER: usize = 41;
 const CORRER_VELOCIDAD: usize = 42;
 const CORRER_GASTO: usize = 43;
-const DIAGONAL: usize = 44;
 /// Cuántas filas hay.
-const FILAS: usize = 45;
+const FILAS: usize = 44;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
@@ -62,13 +61,13 @@ const GRUPOS: [&[usize]; 10] = [
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
     &[RUEDA, LADOS, LADOS + 1, ULTIMO_LADO, RUEDA_LENTA],
-    &[CORRER, CORRER_VELOCIDAD, CORRER_GASTO, DIAGONAL],
+    &[CORRER, CORRER_VELOCIDAD, CORRER_GASTO],
     &[ALTERNAR, SUAVIZADO],
     &[CAMPO, RETICULA, AL_APUNTAR],
 ];
 
 /// Las que no usan el sensor.
-const SIN_SENSOR: [usize; 13] = [
+const SIN_SENSOR: [usize; 12] = [
     GRANADA,
     ARROJABLE,
     RUEDA,
@@ -79,7 +78,6 @@ const SIN_SENSOR: [usize; 13] = [
     CORRER,
     CORRER_VELOCIDAD,
     CORRER_GASTO,
-    DIAGONAL,
     CAMPO,
     RETICULA,
 ];
@@ -116,8 +114,8 @@ struct Frases {
     giro: [&'static str; 3],
     /// El que más tenga, y el elegido que ya no lleva.
     arrojable: [&'static str; 2],
-    /// En el orden de `mando_mano::opciones::Lado`.
-    lados: [&'static str; 4],
+    /// En el orden de `mando_mano::opciones::Flecha`.
+    lados: [&'static str; Flecha::TODAS.len()],
     gasto: [&'static str; 4],
 }
 
@@ -173,15 +171,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Giro de la cámara",
                 "Granada rápida",
                 "Arrojable",
-                "Rueda de objetos",
+                "Rueda con L (vista: arriba)",
                 "Cruceta izquierda",
                 "Cruceta derecha",
                 "Cruceta abajo",
                 "Tiempo lento con la rueda",
-                "Correr manteniendo L",
+                "Correr manteniendo B",
                 "Velocidad al correr",
                 "Gasto de PA al correr",
-                "Caminar en diagonal",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -203,7 +200,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             cuando: ["Siempre", "Con la mira", "Sin la mira"],
             giro: ["Lento", "Normal", "Rápido"],
             arrojable: ["El que más tenga", "El de antes"],
-            lados: ["Accesos directos", "Armas", "Ayudas", "Ropa"],
+            lados: ["Acceso directo", "Estimulante", "Arma anterior", "Otro arrojable", "Pip-Boy", "Linterna", "Cambiar munición", "Guardar el arma", "Nada"],
             gasto: ["Nada", "Poco", "Normal", "Mucho"],
         },
         Some(Lengua::Frances) => &Frases {
@@ -256,15 +253,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Rotation de la caméra",
                 "Grenade rapide",
                 "Arme de jet",
-                "Roue d'objets",
+                "Roue avec L (vue : haut)",
                 "Croix gauche",
                 "Croix droite",
                 "Croix bas",
                 "Ralenti avec la roue",
-                "Courir en maintenant L",
+                "Courir en maintenant B",
                 "Vitesse de course",
                 "Coût en PA de la course",
-                "Marcher en diagonale",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -286,7 +282,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             cuando: ["Toujours", "En visée", "Hors visée"],
             giro: ["Lente", "Normale", "Rapide"],
             arrojable: ["La plus nombreuse", "La précédente"],
-            lados: ["Raccourcis", "Armes", "Aide", "Tenues"],
+            lados: ["Raccourci", "Stimpak", "Arme précédente", "Autre arme de jet", "Pip-Boy", "Lampe", "Changer munitions", "Ranger l'arme", "Rien"],
             gasto: ["Aucun", "Faible", "Normal", "Élevé"],
         },
         Some(Lengua::Italiano) => &Frases {
@@ -339,15 +335,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Rotazione della visuale",
                 "Granata rapida",
                 "Arma da lancio",
-                "Ruota degli oggetti",
+                "Ruota con L (visuale: su)",
                 "Croce sinistra",
                 "Croce destra",
                 "Croce giù",
                 "Rallenta con la ruota",
-                "Corri tenendo premuto L",
+                "Corri tenendo premuto B",
                 "Velocità di corsa",
                 "Costo in PA della corsa",
-                "Camminare in diagonale",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -369,7 +364,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             cuando: ["Sempre", "In mira", "Fuori mira"],
             giro: ["Lenta", "Normale", "Veloce"],
             arrojable: ["La più numerosa", "La precedente"],
-            lados: ["Scorciatoie", "Armi", "Aiuti", "Vestiti"],
+            lados: ["Scorciatoia", "Stimpak", "Arma precedente", "Altra da lancio", "Pip-Boy", "Torcia", "Cambia munizioni", "Riponi l'arma", "Niente"],
             gasto: ["Nessuno", "Basso", "Normale", "Alto"],
         },
         Some(Lengua::Aleman) => &Frases {
@@ -422,15 +417,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Kameradrehung",
                 "Schnelle Granate",
                 "Wurfwaffe",
-                "Objektrad",
+                "Objektrad: L, Sicht: oben",
                 "Steuerkreuz links",
                 "Steuerkreuz rechts",
                 "Steuerkreuz unten",
                 "Zeitlupe beim Objektrad",
-                "Sprinten mit L (halten)",
+                "Sprinten mit B (halten)",
                 "Sprinttempo",
                 "AP-Kosten beim Sprinten",
-                "Diagonal gehen",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -452,7 +446,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             cuando: ["Immer", "Beim Zielen", "Ohne Zielen"],
             giro: ["Langsam", "Normal", "Schnell"],
             arrojable: ["Die häufigste", "Die vorherige"],
-            lados: ["Schnelltasten", "Waffen", "Hilfsmittel", "Kleidung"],
+            lados: ["Schnelltaste", "Stimpak", "Vorherige Waffe", "Andere Wurfwaffe", "Pip-Boy", "Licht", "Munition wechseln", "Waffe wegstecken", "Nichts"],
             gasto: ["Keine", "Wenig", "Normal", "Viel"],
         },
         _ => &Frases {
@@ -505,15 +499,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Camera Turn Speed",
                 "Quick Throw",
                 "Throwable",
-                "Item Wheel",
+                "Item Wheel on L (View: Up)",
                 "D-Pad Left",
                 "D-Pad Right",
                 "D-Pad Down",
                 "Slow Time with Wheel",
-                "Sprint by Holding L",
+                "Sprint by Holding B",
                 "Sprint Speed",
                 "Sprint AP Cost",
-                "Diagonal Movement",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -535,7 +528,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             cuando: ["Always", "While aiming", "Not while aiming"],
             giro: ["Slow", "Normal", "Fast"],
             arrojable: ["Most carried", "Previous one"],
-            lados: ["Hotkeys", "Weapons", "Aid", "Apparel"],
+            lados: ["Hotkey", "Stimpak", "Previous Weapon", "Next Throwable", "Pip-Boy", "Light", "Switch Ammo", "Holster Weapon", "Nothing"],
             gasto: ["None", "Low", "Normal", "High"],
         },
     }
@@ -632,12 +625,11 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GRANADA => a.granada.into(),
         ARROJABLE => arrojables([""; 2]).0.iter().position(|&ficha| ficha == a.arrojable).unwrap_or(0),
         RUEDA => a.rueda.into(),
-        LADOS..=ULTIMO_LADO => a.rueda_lados[id - LADOS] as usize,
+        LADOS..=ULTIMO_LADO => a.flechas[id - LADOS] as usize,
         RUEDA_LENTA => a.rueda_lenta.into(),
         CORRER => a.correr.into(),
         CORRER_VELOCIDAD => a.correr_velocidad.into(),
         CORRER_GASTO => a.correr_gasto.into(),
-        DIAGONAL => a.diagonal.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -693,12 +685,11 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
             }
         }
         RUEDA => ajuste(|a, n| a.rueda = n != 0),
-        LADOS..=ULTIMO_LADO => opciones::poner_lado(id - LADOS, n),
+        LADOS..=ULTIMO_LADO => opciones::poner_flecha(id - LADOS, n),
         RUEDA_LENTA => ajuste(|a, n| a.rueda_lenta = n != 0),
         CORRER => ajuste(|a, n| a.correr = n != 0),
         CORRER_VELOCIDAD => ajuste(|a, n| a.correr_velocidad = n.min(VELOCIDADES.len() as u8 - 1)),
         CORRER_GASTO => ajuste(|a, n| a.correr_gasto = n.min(3)),
-        DIAGONAL => ajuste(|a, n| a.diagonal = n != 0),
         _ => {}
     }
 }

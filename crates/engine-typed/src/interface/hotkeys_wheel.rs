@@ -41,8 +41,8 @@ const MODEL_OBJECT: u32 = 0x011c_3b3c;
 /// The `HotKeysWheel` object's fields (0x34 bytes; the eight tile pointers at +4).
 const P_WHEEL: u32 = 0x00;
 const TILES: u32 = 4;
-const B_SELECTING_HOTKEY: u32 = 0x24;
-const LAST_HIGHLIGHTED: u32 = 0x28;
+pub(super) const B_SELECTING_HOTKEY: u32 = 0x24;
+pub(super) const LAST_HIGHLIGHTED: u32 = 0x28;
 const UT_HIGHLIGHTED_HOTKEY: u32 = 0x2c;
 const UT_HIGHLIGHTED_TEXT: u32 = 0x30;
 /// The number of hotkey tiles and the hotkey (1) that is never shown or used.
@@ -141,7 +141,7 @@ fn is_trait_true(e: &mut Engine, tile: u32, trait_id: i32) -> bool {
 }
 
 /// `InterfaceManager::CheckMenuButton` (cdecl: button, flag).
-fn check_menu_button(e: &mut Engine, button: u32) -> i32 {
+pub(super) fn check_menu_button(e: &mut Engine, button: u32) -> i32 {
     engine_core::typed_call!(
         crate::interface::FAMILY,
         0x0071_7a40,
@@ -155,7 +155,7 @@ fn check_menu_button(e: &mut Engine, button: u32) -> i32 {
 
 /// The first extra data list of an inventory entry: the first item of the list its first word
 /// points at, 0 for none.
-fn first_extra_data(e: &mut Engine, entry: u32) -> u32 {
+pub(super) fn first_extra_data(e: &mut Engine, entry: u32) -> u32 {
     let list = e.mem.u32(entry);
     if list == 0 {
         0
@@ -281,6 +281,7 @@ pub fn hotkeys_wheel_set_visible(e: &mut Engine, this: Ptr, visible: bool) {
     } else {
         let wheel = e.mem.u32(this.addr().wrapping_add(P_WHEEL));
         set_trait_from_int(e, wheel, TRAIT_VISIBLE, 0);
+        super::rueda::cerrar(e);
     }
 }
 
@@ -308,6 +309,7 @@ pub fn hotkeys_wheel_update_hotkey_list(e: &mut Engine, this: Ptr) {
         in_place::empty_string(e, text);
         if inventory != 0 {
             let entries = engine_core::typed_call!(crate::forms::FAMILY, 0x004b_f660, crate::forms::inventory_changes::fn_004bf660(e, crate::word_as(inventory), crate::word_as(0u32), crate::word_as(7u32)));
+            super::rueda::llenar(e, crate::word_as(inventory), crate::word_as(entries));
             for index in 0..HOTKEY_COUNT {
                 if index as i32 == SKIPPED_HOTKEY {
                     continue;
@@ -667,15 +669,7 @@ pub fn fn_00701e80(e: &mut Engine, this: Ptr) {
     );
     let entry = if inventory != 0 {
         let hotkey = e.mem.i32(this.addr().wrapping_add(LAST_HIGHLIGHTED));
-        engine_core::typed_call!(
-            crate::forms::FAMILY,
-            0x004b_f4b0,
-            crate::forms::inventory_changes::fn_004bf4b0(
-                e,
-                crate::word_as(inventory),
-                crate::word_as(hotkey)
-            )
-        )
+        super::rueda::objeto(e, crate::word_as(inventory), hotkey)
     } else {
         0
     };

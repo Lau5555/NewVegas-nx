@@ -28,18 +28,18 @@ const UNA_MANO: i32 = 1;
 const DOS_MANOS: i32 = 2;
 const PISTOLAS: std::ops::RangeInclusive<i32> = 3..=4;
 /// Lo que se tira o se deja en el suelo: granadas, minas y arrojadizas.
-const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
+pub(super) const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
 /// La ranura de las animaciones de ataque, y cuántos segundos antes de soltar la mina se la detiene:
 /// más que un cuadro lento.
 const RANURA_DEL_ATAQUE: u32 = 4;
 const ANTES_DE_SOLTAR: f64 = 0.1;
 /// En `ucControlsDisabled`: un guion no deja pelear, o no deja abrir el Pip-Boy.
-const PELEAR: u32 = 8;
+pub(super) const PELEAR: u32 = 8;
 const PIPBOY: u32 = 4;
 /// En las banderas del movimiento: ahora no se puede sacar el arma.
 const SIN_ARMA: u32 = 0x800;
 /// `Actor::pCurrentProcess`.
-const PROCESO: u32 = 0x68;
+pub(super) const PROCESO: u32 = 0x68;
 /// El estimulante, entre los objetos que el juego conoce por su número.
 const ESTIMULANTE: u32 = 0;
 /// Desde esta condición, en %, el arma atraviesa: por debajo el juego ya le baja el daño.
@@ -52,7 +52,7 @@ const FUERZA_DEL_TIRON: i32 = 5;
 const PERSONA: u8 = 0x2a;
 /// Los tipos de ficha que se equipan al recogerlos con la mano.
 const ROPA: u8 = 0x18;
-const ARMA: u8 = 0x28;
+pub(super) const ARMA: u8 = 0x28;
 /// Cuántas piezas iguales, cada una con su estado, se miran como mucho en el inventario.
 const PIEZAS: usize = 64;
 /// Si el jugador lleva algo agarrado.
@@ -104,8 +104,14 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
     golpear(e, this, arma);
     derribar(e, this);
-    curarse(e, this);
-    cambiar_municion_o_guardar(e, this);
+    if mando_mano::posturas::tomar_estimulante() {
+        curarse(e, this);
+    }
+    let municion = mando_mano::botones::tomar_municion();
+    let guardar = mando_mano::botones::tomar_guardar();
+    if municion || guardar {
+        cambiar_municion_o_guardar(e, this, guardar);
+    }
     let vista = gestos::tomar_vista();
     if let Some([giro, cabeceo]) = vista.filter(|_| e.mem.u32(VATS_MODE) == 0) {
         typed_call!(
@@ -262,11 +268,10 @@ fn es_fantasma(e: &mut Engine, actor: u32) -> bool {
     typed_call!(FAMILY, 0x008a_ce90, super::actor_life_state::is_ghost(e, Ptr::new(actor))) != 0
 }
 
-/// Un estimulante del inventario, al golpearse el pecho: lo mismo que usarlo desde el Pip-Boy.
-fn curarse(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+/// Un estimulante del inventario, al golpearse el pecho o con una flecha: lo mismo que usarlo desde el Pip-Boy.
+pub(super) fn curarse(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     let jugador = this.addr();
-    if !mando_mano::posturas::tomar_estimulante()
-        || e.mem.u32(VATS_MODE) != 0
+    if e.mem.u32(VATS_MODE) != 0
         || e.vcall(jugador, 0x22c, &args![0u32]).bool()
         || typed_call!(
             crate::game_update::FAMILY,
@@ -309,12 +314,9 @@ fn curarse(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     );
 }
 
-/// Lo que hacen el botón de la munición y el de recargar mantenido, desde SL y SR.
-fn cambiar_municion_o_guardar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
-    let municion = mando_mano::botones::tomar_municion();
-    let guardar = mando_mano::botones::tomar_guardar();
-    if !(municion || guardar)
-        || e.mem.u32(VATS_MODE) != 0
+/// Lo que hacen el botón de la munición o, con `guardar`, el de recargar mantenido: desde SL y SR, o con una flecha.
+pub(super) fn cambiar_municion_o_guardar(e: &mut Engine, this: Ptr<PlayerCharacter>, guardar: bool) {
+    if e.mem.u32(VATS_MODE) != 0
         || typed_call!(
             crate::game_update::FAMILY,
             0x005a_03f0,
@@ -457,7 +459,7 @@ pub fn equipar(e: &mut Engine, jugador: u32, pieza: u32, cuantas: u32, de: DeLaM
 }
 
 /// Las listas de datos (estado, mejoras) de las piezas de esa ficha que lleva el jugador.
-fn piezas(e: &mut Engine, jugador: u32, ficha: u32) -> Vec<u32> {
+pub(super) fn piezas(e: &mut Engine, jugador: u32, ficha: u32) -> Vec<u32> {
     let cambios = typed_call!(
         crate::forms::FAMILY,
         0x004b_f220,
@@ -486,7 +488,7 @@ fn piezas(e: &mut Engine, jugador: u32, ficha: u32) -> Vec<u32> {
     listas
 }
 
-fn salud_de(e: &mut Engine, lista: u32) -> f32 {
+pub(super) fn salud_de(e: &mut Engine, lista: u32) -> f32 {
     typed_call!(
         crate::extra_data::FAMILY,
         0x0041_86f0,
@@ -517,7 +519,7 @@ fn lugar(e: &mut Engine, actor: u32) -> Vec3 {
     std::array::from_fn(|i| e.mem.f32(en + 4 * i as u32))
 }
 
-fn arma_en_uso(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
+pub(super) fn arma_en_uso(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
     typed_call!(
         FAMILY,
         0x008a_1710,
@@ -527,7 +529,7 @@ fn arma_en_uso(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
     .u32()
 }
 
-fn tipo(e: &mut Engine, arma: u32) -> i32 {
+pub(super) fn tipo(e: &mut Engine, arma: u32) -> i32 {
     typed_call!(
         crate::cell_refs::FAMILY,
         0x0044_6390,

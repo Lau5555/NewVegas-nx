@@ -13,6 +13,7 @@ mod acople;
 pub mod atajos;
 pub mod botones;
 pub mod cambio;
+pub mod controles;
 pub mod gestos;
 pub mod opciones;
 pub mod posturas;

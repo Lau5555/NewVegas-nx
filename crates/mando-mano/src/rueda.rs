@@ -1,7 +1,7 @@
-//! La rueda de objetos: mantener la cruceta abre la rueda del juego y la palanca derecha elige el lugar.
+//! La rueda de objetos: mantener el botón de la cámara abre la rueda del juego y la palanca derecha elige el lugar.
 //! Acá está lo que se cuentan el hilo del mando y el juego.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, Ordering::Relaxed};
 
 /// Los lugares de la rueda del juego, en una grilla sin centro: 0 1 2 / 3 4 / 5 6 7.
 pub const LUGARES: usize = 8;
@@ -17,12 +17,16 @@ static ABIERTA: AtomicBool = AtomicBool::new(false);
 static ELEGIDO: AtomicU8 = AtomicU8::new(NADA);
 static CLIC: AtomicBool = AtomicBool::new(false);
 static PAGINA: AtomicBool = AtomicBool::new(false);
+static PEDIDA: AtomicBool = AtomicBool::new(false);
+static CATEGORIA: AtomicI8 = AtomicI8::new(0);
+static ACCESO: AtomicU8 = AtomicU8::new(NADA);
 
 /// El juego, en cada cuadro. Al abrirse no hay nada elegido.
 pub fn publicar(abierta: bool) {
     if ABIERTA.swap(abierta, Relaxed) != abierta {
         ELEGIDO.store(NADA, Relaxed);
         PAGINA.store(false, Relaxed);
+        CATEGORIA.store(0, Relaxed);
     }
 }
 
@@ -61,13 +65,47 @@ pub fn elegido() -> Option<u8> {
     Some(ELEGIDO.load(Relaxed)).filter(|&n| n != NADA)
 }
 
+/// El jugador, en cada cuadro: si se mantiene el botón de la rueda, para dónde se cambia de categoría y si se pide la
+/// página que sigue.
+pub fn pedir(rueda: bool, categoria: i32, pagina: bool) {
+    PEDIDA.store(rueda, Relaxed);
+    if categoria != 0 {
+        CATEGORIA.store(categoria.signum() as i8, Relaxed);
+    }
+    if pagina {
+        PAGINA.store(true, Relaxed);
+    }
+}
+
+pub fn pedida() -> bool {
+    PEDIDA.load(Relaxed)
+}
+
 /// El juego: si se pidió la página siguiente, una sola vez. Lo elegido era de la anterior.
 pub fn tomar_pagina() -> bool {
-    let si = PAGINA.swap(false, Relaxed);
-    if si {
+    let pidio = PAGINA.swap(false, Relaxed);
+    if pidio {
         ELEGIDO.store(NADA, Relaxed);
     }
-    si
+    pidio
+}
+
+/// El juego: para dónde se cambia de categoría, una sola vez; 0, no se cambia.
+pub fn tomar_categoria() -> i32 {
+    let pidio = CATEGORIA.swap(0, Relaxed);
+    if pidio != 0 {
+        ELEGIDO.store(NADA, Relaxed);
+    }
+    pidio.into()
+}
+
+/// Una flecha que usa el acceso directo del juego: el lugar.
+pub fn pedir_acceso(lugar: u8) {
+    ACCESO.store(lugar, Relaxed);
+}
+
+pub fn tomar_acceso() -> Option<u8> {
+    Some(ACCESO.swap(NADA, Relaxed)).filter(|&n| n != NADA)
 }
 
 #[cfg(test)]
@@ -92,6 +130,10 @@ mod pruebas {
         assert!(leer([0, L], true) && elegido() == Some(4), "arriba no hay objetos");
         leer([0, 0], true);
         assert!(tomar_pagina() && !tomar_pagina() && elegido().is_none());
+        pedir(true, -1, true);
+        assert!(pedida() && tomar_pagina() && tomar_categoria() == -1 && tomar_categoria() == 0);
+        pedir_acceso(3);
+        assert_eq!((tomar_acceso(), tomar_acceso()), (Some(3), None));
         leer([0, -L], true);
         publicar(true);
         assert_eq!(elegido(), Some(6));

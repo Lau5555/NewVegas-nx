@@ -8723,17 +8723,20 @@ pub fn hud_main_menu_update_hotkeys_wheel(e: &mut Engine, this: Ptr<HUDMainMenu>
         return;
     }
     let wheel = hotkey_wheel(e, this);
-    let highlighted = typed_call!(
-        crate::interface::FAMILY,
-        0x0070_1bd0,
-        crate::interface::hotkeys_wheel::hotkeys_wheel_move_highlight(
-            e,
-            crate::word_as(wheel),
-            crate::word_as(-1_i32)
-        )
-    )
-    .into_ret()
-    .i32();
+    let mut highlighted = match crate::interface::rueda::marcar(e, crate::word_as(wheel)) {
+        Some(lugar) => lugar,
+        None => typed_call!(
+                crate::interface::FAMILY,
+                0x0070_1bd0,
+                crate::interface::hotkeys_wheel::hotkeys_wheel_move_highlight(
+                    e,
+                    crate::word_as(wheel),
+                    crate::word_as(-1_i32)
+                )
+            )
+            .into_ret()
+            .i32(),
+    };
     if e.mem.u8(0x011d_9e90) == 0 && highlighted >= 0 {
         typed_call!(
             crate::interface::FAMILY,
@@ -8782,6 +8785,7 @@ pub fn hud_main_menu_update_hotkeys_wheel(e: &mut Engine, this: Ptr<HUDMainMenu>
         .into_ret()
         .bool()
     {
+        highlighted = crate::interface::rueda::abrir(e, crate::word_as(wheel), highlighted);
         typed_call!(
             crate::interface::FAMILY,
             0x0070_1760,
@@ -8819,15 +8823,7 @@ pub fn hud_main_menu_update_hotkeys_wheel(e: &mut Engine, this: Ptr<HUDMainMenu>
         let item = if inventory == 0 {
             0
         } else {
-            engine_core::typed_call!(
-                crate::forms::FAMILY,
-                0x004b_f4b0,
-                crate::forms::inventory_changes::fn_004bf4b0(
-                    e,
-                    crate::word_as(inventory),
-                    crate::word_as(highlighted)
-                )
-            )
+            crate::interface::rueda::objeto(e, inventory, highlighted)
         };
         let mut icon = 0;
         if item == 0 {

@@ -1094,7 +1094,9 @@ pub fn calculate_run_speed(e: &mut Engine, this: Ptr) -> f32 {
         let slot = slot.addr();
         e.mem.set_u32(slot, speed);
         e.call(0x005e_58f0, &args![0x2au32, actor, slot]);
-        quiet(e.mem.u32(slot))
+        let velocidad = quiet(e.mem.u32(slot));
+        // Port: la carrera de `mando_mano::controles`.
+        super::controles::velocidad(e, actor, velocidad)
     })
 }
 

@@ -661,7 +661,11 @@ fn publicar_mando(buttons: u64, sticks: [[i32; 2]; 2]) {
         // pierda ninguno de los dos (ver [`PULSADOS`]).
         let antes = ultimo.map_or(0, |m| bits_de(&m));
         let ahora = bits_de(&mando);
-        PULSADOS.fetch_or(ahora & !antes, Ordering::Relaxed);
+        // Lo que saltea los logos del arranque no le llega al juego.
+        let nuevos = ahora & !antes;
+        if nuevos != 0 && !engine_core::logos::apretado() {
+            PULSADOS.fetch_or(nuevos, Ordering::Relaxed);
+        }
         SOLTADOS.fetch_or(antes & !ahora, Ordering::Relaxed);
         // b259 (`NVSW_RASTRO_TIRO=1`): ZR es el bit 17.
         if ahora & !antes & (1 << 17) != 0 {

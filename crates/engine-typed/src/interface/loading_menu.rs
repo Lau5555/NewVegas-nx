@@ -1409,6 +1409,9 @@ fn start_title_music(e: &mut Engine) {
 // Typed from 00789820
 /// `LoadingMenu::Update`, no arguments: once per frame.
 pub fn loading_menu_update(e: &mut Engine, this: Ptr<LoadingMenu>) {
+    // Los logos del arranque: con uno en pantalla, cualquier botón los saltea.
+    let logos = e.mem.u8(INITIAL_LOAD) != 0 && e.get(this, LoadingMenu::usFlags) & 1 == 0;
+    let saltear = engine_core::logos::vuelta(logos);
     e.mem.set_u8(DO_TILE_UPDATE, 1);
     let pending = e.get(this, LoadingMenu::m_DelayedTipMatteUpdate);
     if pending & 1 != 0 {
@@ -1561,6 +1564,8 @@ pub fn loading_menu_update(e: &mut Engine, this: Ptr<LoadingMenu>) {
             0x0078_cc50,
             crate::interface::loading_menu::fn_0078cc50(e, crate::word_as(this))
         );
+    } else if saltear && saltear_logos(e, this) {
+        // Quedó lista la última pantalla; el cambio lo hace la vuelta siguiente.
     } else if !flag(e, this, 9) && now(e) >= e.get(this, LoadingMenu::uiNextBackgroundSwap) {
         swap_load_screen(e, this);
     }
@@ -1593,6 +1598,24 @@ pub fn loading_menu_update(e: &mut Engine, this: Ptr<LoadingMenu>) {
         0x0082_fb70,
         crate::audio::media::fn_0082fb70(e)
     );
+}
+
+/// Se apretó un botón con los logos del arranque en pantalla ([`engine_core::logos`]): pasa a la última pantalla como
+/// lo hace el menú principal (`0078aa90`). Si justo hay un cambio en marcha contesta `false` y se reintenta en la vuelta
+/// siguiente.
+fn saltear_logos(e: &mut Engine, this: Ptr<LoadingMenu>) -> bool {
+    if flag(e, this, 9) {
+        return false;
+    }
+    let salto = typed_call!(
+        crate::interface::FAMILY,
+        0x0078_aa90,
+        crate::interface::lanes::loadingmenu_clear(e, crate::word_as(this))
+    );
+    if salto {
+        engine_core::logos::hecho();
+    }
+    salto
 }
 
 fn playing_sequence(e: &mut Engine) -> bool {

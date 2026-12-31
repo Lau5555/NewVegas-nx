@@ -83,6 +83,7 @@ pub mod adelanto;
 #[cfg(test)]
 pub(crate) mod alloc_count;
 pub mod avisos;
+pub mod logos;
 pub mod piezas;
 pub mod rastro_suelo;
 pub mod rastro_tiro;

@@ -8,13 +8,19 @@ use engine_core::abi::RetVal;
 use engine_core::ptr::Ptr;
 use engine_core::{args, typed_call, Engine};
 use mando_mano::gestos::{self, Arma};
-use mando_mano::{Angulos, Mat3};
+use mando_mano::{Angulos, Mat3, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 
 /// Lleva los dos brazos y el arma; la cámara no cuelga de él.
 const HUESO_DEL_ARMA: &[u8] = b"Bip01 Spine2\0";
 const BRAZO_IZQUIERDO: &[u8] = b"Bip01 L UpperArm\0";
+const BRAZO_DERECHO: &[u8] = b"Bip01 R UpperArm\0";
+const MANO_IZQUIERDA: &[u8] = b"Bip01 L Hand\0";
+const MANO_DERECHA: &[u8] = b"Bip01 R Hand\0";
+const OJO: &[u8] = b"Camera1st\0";
+/// Cuánto pasa el arma, en cada cuadro, de ladearse sobre la mano a ladearse sobre el ojo.
+const HACIA_EL_OJO: f32 = 0.2;
 const TYPE_COLLISION_BASE: u32 = super::playercharacter_p3::TYPE_COLLISION_BASE;
 const TYPE_BLEND_COLLISION: u32 = super::playercharacter_p3::TYPE_BLEND_COLLISION;
 /// Los tipos de arma que se lanzan: granada y arrojadiza.
@@ -25,14 +31,18 @@ const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
 /// El hueso que lleva el arma y cuánto se corre en el mundo.
 static HUESO: AtomicU32 = AtomicU32::new(0);
 static CORRIDO: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+/// De 0 a 1: cuánto se está mirando por la mira de hierro.
+static EN_EL_OJO: AtomicU32 = AtomicU32::new(0);
 
 /// Lo que quedó puesto en los huesos en el cuadro anterior.
 #[derive(Clone, Copy, Default)]
 struct Puesto {
     arma: Option<Angulos>,
     brazo: bool,
+    /// El brazo derecho ladeado aparte del arma.
+    derecho: bool,
 }
-static PUESTO: Mutex<Puesto> = Mutex::new(Puesto { arma: None, brazo: false });
+static PUESTO: Mutex<Puesto> = Mutex::new(Puesto { arma: None, brazo: false, derecho: false });
 
 fn puesto() -> Puesto {
     *PUESTO.lock().unwrap_or_else(|v| v.into_inner())
@@ -47,7 +57,7 @@ fn anotar(p: Puesto) {
 pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     if !mando_mano::activa() {
         let antes = puesto();
-        if antes.arma.is_some() || antes.brazo {
+        if antes.arma.is_some() || antes.brazo || antes.derecho {
             soltar(e, this);
         }
         return;
@@ -166,15 +176,17 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
     let Some(mano) = mando_mano::mano() else {
         return;
     };
-    let vista = primera_persona(e, this);
+    let raiz = primera_persona(e, this);
     let padre = e.mem.u32(hueso + 0x18);
-    if vista == 0 || padre == 0 {
+    if raiz == 0 || padre == 0 {
         return;
     }
-    let vista = leer(e, vista + 0x68);
+    // Con los puños sueltos cada brazo se ladea por su cuenta.
+    let ladeo = if sueltos(e, this, gestos::arma()) { 0.0 } else { gestos::ladeo()[0] };
+    let vista = leer(e, raiz + 0x68);
     let padre = leer(e, padre + 0x68);
     let local = leer(e, hueso + 0x34);
-    let Some(giro) = mando_mano::rotacion_del_hueso(vista, padre, local, mano) else {
+    let Some(giro) = mando_mano::rotacion_del_hueso(vista, padre, local, mano, ladeo) else {
         return;
     };
     let pulso = leer(e, WOBBLE_RESULT_MATRIX);
@@ -182,10 +194,69 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
     mando_mano::aplicar(Some(mano));
     let adelante = mando_mano::desviar(vista.map(|f| f[1]), mano);
     let cuanto = gestos::avance();
-    for (lugar, eje) in CORRIDO.iter().zip(adelante) {
-        lugar.store((eje * cuanto).to_bits(), Relaxed);
+    let quieto = if ladeo == 0.0 {
+        [0.0; 3]
+    } else {
+        // Dónde quedaría el hueso sin ladear: de ahí se mide la mano.
+        let recto = mando_mano::rotacion_del_hueso(vista, padre, local, mano, 0.0).unwrap_or(giro);
+        let recto = mando_mano::producto(mando_mano::producto(padre, local), recto);
+        sin_correrse(e, this, raiz, hueso, vista, recto, mano, ladeo)
+    };
+    for ((lugar, eje), ladeado) in CORRIDO.iter().zip(adelante).zip(quieto) {
+        lugar.store((eje * cuanto + ladeado).to_bits(), Relaxed);
     }
     HUESO.store(hueso, Relaxed);
+}
+
+/// Lo que hay que correr el hueso ladeado para que gire en su lugar: sobre la mano que lleva el arma
+/// o, con la mira de hierro, sobre el ojo, así la mira no se va del medio.
+#[allow(clippy::too_many_arguments)]
+fn sin_correrse(
+    e: &mut Engine,
+    this: Ptr<PlayerCharacter>,
+    raiz: u32,
+    hueso: u32,
+    vista: Mat3,
+    recto: Mat3,
+    mano: Angulos,
+    ladeo: f32,
+) -> Vec3 {
+    let en_la_mira = typed_call!(
+        FAMILY,
+        0x008b_bc10,
+        super::actor_p6::iron_sights(e, crate::word_as(this))
+    ) != 0;
+    let parte = f32::from_bits(EN_EL_OJO.load(Relaxed));
+    let parte = (parte + if en_la_mira { HACIA_EL_OJO } else { -HACIA_EL_OJO }).clamp(0.0, 1.0);
+    EN_EL_OJO.store(parte.to_bits(), Relaxed);
+
+    let lugar = lugar_de(e, hueso);
+    let en_la_mano = match buscar(e, raiz, MANO_DERECHA) {
+        0 => [0.0; 3],
+        nodo => {
+            // La mano cuelga del hueso: en los ejes de él no cambia al girarlo ni al correrlo.
+            let propia = mando_mano::traer(leer(e, hueso + 0x68), resta(lugar_de(e, nodo), lugar));
+            mando_mano::corrido_del_ladeo(vista, mano, ladeo, mando_mano::llevar(recto, propia))
+        }
+    };
+    let ojo = if parte > 0.0 { buscar(e, raiz, OJO) } else { 0 };
+    if ojo == 0 {
+        return en_la_mano;
+    }
+    // El ojo no cuelga del hueso: se mide desde donde estaría sin el corrido del cuadro anterior.
+    let sin_correr = resta(lugar, corrido(hueso).unwrap_or_default());
+    let desde_el_ojo = resta(lugar_de(e, ojo), sin_correr);
+    let en_el_ojo = mando_mano::corrido_del_ladeo(vista, mano, ladeo, desde_el_ojo);
+    std::array::from_fn(|i| en_la_mano[i] + (en_el_ojo[i] - en_la_mano[i]) * parte)
+}
+
+/// Los puños y las armas de golpe de una mano: el otro brazo no sostiene nada.
+fn sueltos(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> bool {
+    if !arma.de_golpe {
+        return false;
+    }
+    let en_uso = arma_en_uso(e, this);
+    en_uso == 0 || tipo(e, en_uso) <= UNA_MANO
 }
 
 /// Después del pulso del arma: los puños y las armas de golpe, que el juego no mueve, y el otro brazo.
@@ -206,13 +277,39 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         return;
     };
     let antes = puesto();
-    let en_uso = arma_en_uso(e, this);
-    let suelto = arma.de_golpe && (en_uso == 0 || tipo(e, en_uso) <= UNA_MANO);
+    let suelto = sueltos(e, this, arma);
     let izquierda = mando_mano::izquierda().filter(|_| suelto);
     if izquierda.is_some() || antes.brazo {
         otro_brazo(e, this, antes.arma, derecha, izquierda);
     }
-    anotar(Puesto { arma: Some(derecha), brazo: izquierda.is_some() });
+    let ladeo = if suelto { gestos::ladeo()[0] } else { 0.0 };
+    if ladeo != 0.0 || antes.derecho {
+        if let Some((hueso, mezcla)) = hueso_con_mezcla(e, this, BRAZO_DERECHO) {
+            let giro = ladeo_del_brazo(e, this, hueso, MANO_DERECHA, ladeo);
+            poner_giro(e, mezcla, giro);
+        }
+    }
+    anotar(Puesto { arma: Some(derecha), brazo: izquierda.is_some(), derecho: ladeo != 0.0 });
+}
+
+/// El giro propio del brazo `hueso` para que su mano se ladee sin cambiar de lugar.
+fn ladeo_del_brazo(
+    e: &mut Engine,
+    this: Ptr<PlayerCharacter>,
+    hueso: u32,
+    mano: &[u8],
+    ladeo: f32,
+) -> Option<Mat3> {
+    if ladeo == 0.0 {
+        return None;
+    }
+    let raiz = primera_persona(e, this);
+    let mano = buscar(e, raiz, mano);
+    if mano == 0 {
+        return None;
+    }
+    let a_la_mano = resta(lugar_de(e, mano), lugar_de(e, hueso));
+    mando_mano::ladeo_del_brazo(leer(e, hueso + 0x68), a_la_mano, ladeo)
 }
 
 fn otro_brazo(
@@ -237,6 +334,14 @@ fn otro_brazo(
             izquierda,
         )
     });
+    // El ladeo va en los ejes del brazo, así que se suma después de apuntarlo.
+    let ladeo = ladeo_del_brazo(e, this, hueso, MANO_IZQUIERDA, gestos::ladeo()[1]);
+    let giro = giro.map(|giro| ladeo.map_or(giro, |ladeo| mando_mano::producto(giro, ladeo)));
+    poner_giro(e, mezcla, giro);
+}
+
+/// Sin giro, el hueso queda como lo pone el juego.
+fn poner_giro(e: &mut Engine, mezcla: u32, giro: Option<Mat3>) {
     match giro {
         Some(giro) => e.with_stack(0x24, |e, matriz| {
             escribir(e, matriz.addr(), giro);
@@ -251,7 +356,12 @@ fn soltar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     HUESO.store(0, Relaxed);
     mando_mano::aplicar(None);
     let antes = puesto();
-    for (si, nombre) in [(antes.arma.is_some(), HUESO_DEL_ARMA), (antes.brazo, BRAZO_IZQUIERDO)] {
+    let puestos = [
+        (antes.arma.is_some(), HUESO_DEL_ARMA),
+        (antes.brazo, BRAZO_IZQUIERDO),
+        (antes.derecho, BRAZO_DERECHO),
+    ];
+    for (si, nombre) in puestos {
         if si {
             if let Some((_, mezcla)) = hueso_con_mezcla(e, this, nombre) {
                 poner(e, mezcla, IDENTITY_MATRIX);
@@ -275,13 +385,11 @@ fn primera_persona(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
     )
 }
 
-/// El hueso de primera persona y el objeto que le suma un giro, que se le agrega si no tiene ninguno.
-fn hueso_con_mezcla(e: &mut Engine, this: Ptr<PlayerCharacter>, nombre: &[u8]) -> Option<(u32, u32)> {
-    let raiz = primera_persona(e, this);
+fn buscar(e: &mut Engine, raiz: u32, nombre: &[u8]) -> u32 {
     if raiz == 0 {
-        return None;
+        return 0;
     }
-    let hueso = e.with_stack(0x20, |e, texto| {
+    e.with_stack(0x20, |e, texto| {
         e.mem.write(texto.addr(), nombre);
         typed_call!(
             crate::dispatch::FAMILY,
@@ -293,7 +401,21 @@ fn hueso_con_mezcla(e: &mut Engine, this: Ptr<PlayerCharacter>, nombre: &[u8]) -
             )
         )
         .addr()
-    });
+    })
+}
+
+fn lugar_de(e: &Engine, nodo: u32) -> Vec3 {
+    [0u32, 4, 8].map(|i| e.mem.f32(nodo + 0x8c + i))
+}
+
+fn resta(a: Vec3, b: Vec3) -> Vec3 {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+/// El hueso de primera persona y el objeto que le suma un giro, que se le agrega si no tiene ninguno.
+fn hueso_con_mezcla(e: &mut Engine, this: Ptr<PlayerCharacter>, nombre: &[u8]) -> Option<(u32, u32)> {
+    let raiz = primera_persona(e, this);
+    let hueso = buscar(e, raiz, nombre);
     if hueso == 0 {
         return None;
     }

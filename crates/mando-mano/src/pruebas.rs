@@ -167,16 +167,16 @@ fn el_hueso_gira_alrededor_de_la_vista() {
     let vista = rotacion([70.0 * GRADO, 20.0 * GRADO]);
     let padre = por(vista, rotacion([5.0 * GRADO, 8.0 * GRADO]));
     let mano = [30.0 * GRADO, -12.0 * GRADO];
-    let m = rotacion_del_hueso(vista, padre, SPINE2, mano).unwrap();
+    let m = rotacion_del_hueso(vista, padre, SPINE2, mano, 0.0).unwrap();
     let antes = por(padre, SPINE2);
     let despues = por(antes, m);
     let esperado = por(por(por(vista, rotacion(mano)), traspuesta(vista)), antes);
     assert!(iguales(despues, esperado));
     assert!(iguales(
-        rotacion_del_hueso(vista, padre, SPINE2, [0.0; 2]).unwrap(),
+        rotacion_del_hueso(vista, padre, SPINE2, [0.0; 2], 0.0).unwrap(),
         UNO
     ));
-    assert!(rotacion_del_hueso([[0.0; 3]; 3], padre, SPINE2, mano).is_none());
+    assert!(rotacion_del_hueso([[0.0; 3]; 3], padre, SPINE2, mano, 0.0).is_none());
 }
 
 /// Los signos del juego: girar a la derecha suma en el eje x del hueso y mirar abajo resta en z.
@@ -184,9 +184,9 @@ fn el_hueso_gira_alrededor_de_la_vista() {
 fn coincide_con_los_ejes_del_pulso() {
     let recto = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
     let (s, c) = (20.0 * GRADO).sin_cos();
-    let giro = rotacion_del_hueso(UNO, UNO, recto, [20.0 * GRADO, 0.0]).unwrap();
+    let giro = rotacion_del_hueso(UNO, UNO, recto, [20.0 * GRADO, 0.0], 0.0).unwrap();
     assert!(iguales(giro, [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]]));
-    let abajo = rotacion_del_hueso(UNO, UNO, recto, [0.0, 20.0 * GRADO]).unwrap();
+    let abajo = rotacion_del_hueso(UNO, UNO, recto, [0.0, 20.0 * GRADO], 0.0).unwrap();
     assert!(iguales(abajo, [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]));
 }
 
@@ -262,4 +262,80 @@ fn lo_agarrado_va_hacia_donde_apunta_la_mano() {
     let igual = desviar([0.6, 0.0, 0.8], [0.0; 2]);
     assert!(cerca(igual[0], 0.6) && cerca(igual[2], 0.8));
     assert_eq!(desviar([0.0; 3], [0.2, 0.2]), [0.0; 3]);
+}
+
+/// Gira la muñeca `ladeo` grados, con la mano apuntando a `mano`.
+fn ladeada(agarre: Mat3, mano: Angulos, ladeo: f32) -> Salida {
+    let mut m = Mano::default();
+    m.paso(&lectura(agarre), 10.0, false);
+    let movida = lectura(por(por(rotacion(mano), ladeado(ladeo * GRADO)), agarre));
+    (0..200).map(|_| m.paso(&movida, 10.0, false).unwrap()).last().unwrap()
+}
+
+#[test]
+fn girar_la_muneca_ladea_sin_mover_la_punteria() {
+    for agarre in agarres() {
+        for mano in [[0.0; 2], [15.0 * GRADO, -10.0 * GRADO]] {
+            let derecho = ladeada(agarre, mano, 0.0);
+            assert_eq!(derecho.ladeo, 0.0, "apuntar no ladea");
+            for (gira, espera) in [(30.0, 26.0), (-30.0, -26.0), (3.0, 0.0), (80.0, 45.0), (-170.0, -45.0)] {
+                let s = ladeada(agarre, mano, gira);
+                assert!((s.ladeo / GRADO - espera).abs() < 0.2, "{gira} dio {}", s.ladeo / GRADO);
+                assert!(cerca(s.mano[0], derecho.mano[0]) && cerca(s.mano[1], derecho.mano[1]));
+            }
+        }
+    }
+}
+
+#[test]
+fn dado_vuelta_no_salta_de_lado() {
+    let mut m = Mano::default();
+    m.paso(&lectura(UNO), 10.0, false);
+    for gira in 0..230 {
+        let s = m.paso(&lectura(ladeado(gira as f32 * GRADO)), 10.0, false).unwrap();
+        assert!(s.ladeo >= 0.0, "{gira}: {}", s.ladeo);
+    }
+    assert!(cerca(m.ladeo, LIMITE_LADEO));
+}
+
+/// El cañón apunta a lo mismo, la mano no se corre y la derecha del arma baja.
+#[test]
+fn el_arma_se_ladea_sobre_la_mano() {
+    let vista = rotacion([70.0 * GRADO, 20.0 * GRADO]);
+    let padre = por(rotacion([75.0 * GRADO, 0.0]), rotacion([0.0, 10.0 * GRADO]));
+    let (mano, ladeo) = ([10.0 * GRADO, -5.0 * GRADO], 40.0 * GRADO);
+    let hueso = por(padre, hueso_exacto());
+    let recto = por(hueso, rotacion_del_hueso(vista, padre, hueso_exacto(), mano, 0.0).unwrap());
+    let girado = por(hueso, rotacion_del_hueso(vista, padre, hueso_exacto(), mano, ladeo).unwrap());
+    let arma = por(vista, rotacion(mano));
+    // Lo que en el arma recta mira adelante, y a la derecha, dónde queda.
+    let queda = |v: Vec3| aplicar_a(girado, traer(recto, aplicar_a(arma, v)));
+    let adelante = aplicar_a(arma, [0.0, 1.0, 0.0]);
+    assert!(queda([0.0, 1.0, 0.0]).iter().zip(adelante).all(|(a, b)| cerca(*a, b)));
+    let derecha = traer(arma, queda([1.0, 0.0, 0.0]));
+    assert!(cerca(derecha[0], ladeo.cos()) && cerca(derecha[2], -ladeo.sin()));
+    let en_el_hueso = [12.0, -7.0, 21.0];
+    let antes = llevar(recto, en_el_hueso);
+    let corrido = corrido_del_ladeo(vista, mano, ladeo, antes);
+    let despues = llevar(girado, en_el_hueso);
+    assert!((0..3).all(|i| cerca(despues[i] + corrido[i], antes[i])));
+}
+
+/// Como [`SPINE2`] pero sin redondear: acá se comparan distancias.
+fn hueso_exacto() -> Mat3 {
+    por(por(rotacion([80.0 * GRADO, 5.0 * GRADO]), ladeado(85.0 * GRADO)), rotacion([10.0 * GRADO, 0.0]))
+}
+
+#[test]
+fn el_brazo_gira_sobre_la_linea_a_la_mano() {
+    let brazo = por(rotacion([30.0 * GRADO, 0.0]), hueso_exacto());
+    let a_la_mano = [3.0, 20.0, -6.0];
+    let m = ladeo_del_brazo(brazo, a_la_mano, 40.0 * GRADO).unwrap();
+    let quieta = llevar(por(brazo, m), traer(brazo, a_la_mano));
+    assert!(quieta.iter().zip(a_la_mano).all(|(a, b)| cerca(*a, b)));
+    // Hacia el mismo lado que el arma: la derecha baja.
+    let recta = ladeo_del_brazo(UNO, [0.0, 9.0, 0.0], 40.0 * GRADO).unwrap();
+    assert!(iguales(recta, ladeado(40.0 * GRADO)));
+    assert!(ladeo_del_brazo(brazo, [0.0; 3], 1.0).is_none());
+    assert!(ladeo_del_brazo([[0.0; 3]; 3], a_la_mano, 1.0).is_none());
 }

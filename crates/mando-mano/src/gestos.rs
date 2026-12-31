@@ -49,6 +49,7 @@ pub struct Arma {
 
 static ARMA: AtomicU8 = AtomicU8::new(0);
 static AVANCE: AtomicU32 = AtomicU32::new(0);
+static LADEO: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 
 /// El juego, en cada cuadro.
@@ -78,6 +79,17 @@ pub fn publicar_avance(metros: f32) {
 /// El juego: lo mismo en sus unidades, positivo hacia adelante.
 pub fn avance() -> f32 {
     f32::from_bits(AVANCE.load(Relaxed)) * UNIDADES
+}
+
+/// El hilo del mando: cuánto se ladeó cada mano, la derecha primero.
+pub fn publicar_ladeo(manos: [f32; 2]) {
+    for (lugar, v) in LADEO.iter().zip(manos) {
+        lugar.store(v.to_bits(), Relaxed);
+    }
+}
+
+pub fn ladeo() -> [f32; 2] {
+    [0, 1].map(|i| f32::from_bits(LADEO[i].load(Relaxed)))
 }
 
 /// El hilo del mando: lo que hay que girar la vista, sumado a lo que el juego todavía no tomó.
@@ -150,6 +162,7 @@ impl Golpe {
 pub struct Pasada {
     /// Hacia dónde va el arma; `None` con la mira puesta: ahí la mano mueve la vista.
     pub mano: Option<Angulos>,
+    pub ladeo: f32,
     pub avance: f32,
     pub camara: Angulos,
     /// Para [`girar_vista`].
@@ -195,7 +208,7 @@ impl Derecha {
             if self.en_la_mira {
                 self.por_girar = self.puesta;
             }
-            self.mano.soltar();
+            self.mano.soltar_apuntado();
         }
         let s = self.mano.paso(muestra, ms, false)?;
         let avance = self.avance.paso(s.empuje, s.vuelta, ms);
@@ -210,6 +223,7 @@ impl Derecha {
         let antes = std::mem::replace(&mut self.cruda, s.cruda);
         let mut pasada = Pasada {
             mano: Some(s.mano),
+            ladeo: s.ladeo,
             avance,
             camara: s.camara,
             mirar: self.acercada,
@@ -251,14 +265,14 @@ impl Izquierda {
         self.golpe = Golpe::default();
     }
 
-    /// Hacia dónde apunta y si golpea.
-    pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<(Angulos, bool)> {
+    /// Hacia dónde apunta, cuánto se ladea y si golpea.
+    pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<(Angulos, f32, bool)> {
         if arma.guardada || !arma.de_golpe {
             self.soltar();
             return None;
         }
         let s = self.mano.paso(muestra, ms, recentrar)?;
-        Some((s.mano, self.golpe.paso(s.sacudida, true, ms)))
+        Some((s.mano, s.ladeo, self.golpe.paso(s.sacudida, true, ms)))
     }
 }
 
@@ -352,7 +366,7 @@ mod pruebas {
         assert_eq!(apretados, 10);
         assert!(!Derecha::default().paso(&empujada(2.5), 10.0, false, Arma::default()).unwrap().golpear);
         let mut i = Izquierda::default();
-        assert!(i.paso(&empujada(2.5), 10.0, false, punos).unwrap().1);
+        assert!(i.paso(&empujada(2.5), 10.0, false, punos).unwrap().2);
         assert!(i.paso(&empujada(2.5), 10.0, false, Arma { arrojadiza: true, ..Arma::default() }).is_none());
     }
 
@@ -370,5 +384,29 @@ mod pruebas {
         publicar_avance(-0.25);
         assert_eq!(avance(), -8.0);
         publicar_avance(0.0);
+        publicar_ladeo([0.5, -0.25]);
+        assert_eq!(ladeo(), [0.5, -0.25]);
+        publicar_ladeo([0.0; 2]);
+    }
+
+    #[test]
+    fn la_mira_telescopica_no_cambia_cual_es_la_mano_derecha() {
+        let ladeada = |l: f32| {
+            let (s, c) = l.sin_cos();
+            // Las filas son los ejes del mando.
+            let direccion = [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]];
+            Muestra { direccion, aceleracion: [s, 0.0, -c] }
+        };
+        let mut d = Derecha::default();
+        let hasta = |d: &mut Derecha, l: f32, en_la_mira: bool| {
+            let arma = Arma { con_mira: true, en_la_mira, ..Arma::default() };
+            (0..200).map(|_| d.paso(&ladeada(l), 10.0, false, arma).unwrap().ladeo).last().unwrap()
+        };
+        assert_eq!(hasta(&mut d, 0.0, false), 0.0);
+        let antes = hasta(&mut d, 0.5, false);
+        assert!(antes > 0.4, "{antes}");
+        hasta(&mut d, 0.5, true);
+        assert!((hasta(&mut d, 0.5, false) - antes).abs() < 1e-3);
+        assert_eq!(hasta(&mut d, 0.0, false), 0.0);
     }
 }

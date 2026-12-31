@@ -174,13 +174,14 @@ impl Sensor {
             self.izquierda.soltar();
         }
         mando_mano::publicar(pasada.mano);
-        mando_mano::publicar_izquierda(otra.map(|(mano, _)| mano));
+        mando_mano::publicar_izquierda(otra.map(|(mano, ..)| mano));
+        gestos::publicar_ladeo([pasada.ladeo, otra.map_or(0.0, |(_, ladeo, _)| ladeo)]);
         gestos::publicar_avance(pasada.avance);
         gestos::girar_vista(pasada.vista);
         Entrada {
             camara: pasada.camara,
             mirar: pasada.mirar,
-            golpear: pasada.golpear || otra.is_some_and(|(_, golpe)| golpe),
+            golpear: pasada.golpear || otra.is_some_and(|(.., golpe)| golpe),
         }
     }
 
@@ -190,6 +191,7 @@ impl Sensor {
         self.ultima = None;
         mando_mano::publicar(None);
         mando_mano::publicar_izquierda(None);
+        gestos::publicar_ladeo([0.0; 2]);
         gestos::publicar_avance(0.0);
         Entrada::default()
     }

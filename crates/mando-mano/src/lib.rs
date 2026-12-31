@@ -25,6 +25,11 @@ pub const LIMITE: Angulos = [24.0 * GRADO, 18.0 * GRADO];
 const DESCANSO_GIRO: f32 = 75.0 * GRADO;
 const DESCANSO_ABAJO: f32 = 50.0 * GRADO;
 const DESCANSO_ARRIBA: f32 = 75.0 * GRADO;
+/// Hasta dónde se ladea el brazo al girar la muñeca, y cuánto se gira sin querer al apuntar.
+pub const LIMITE_LADEO: f32 = 45.0 * GRADO;
+const ZONA_LADEO: f32 = 4.0 * GRADO;
+/// Casi dado vuelta, el signo del ladeo salta de un lado al otro: sigue del lado en que estaba.
+const DADO_VUELTA: f32 = 120.0 * GRADO;
 /// Desde esta parte del límite la mano empieza a mover la cámara, y en cuánto más llega al máximo.
 const BORDE: f32 = 0.8;
 const ANCHO_BORDE: f32 = 10.0 * GRADO;
@@ -52,6 +57,8 @@ pub struct Muestra {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Salida {
     pub mano: Angulos,
+    /// Cuánto giró la muñeca, positivo como las agujas del reloj visto por el jugador.
+    pub ladeo: f32,
     /// Para sumar a la palanca derecha (-1 a 1), con los signos de los ángulos.
     pub camara: Angulos,
     /// Los ángulos sin filtro ni límite.
@@ -70,6 +77,9 @@ pub struct Salida {
 pub struct Mano {
     centro: Option<Centro>,
     filtrada: Angulos,
+    /// Lo que quedaba a la derecha al centrar, en los ejes del mando, y el ladeo con filtro.
+    derecha: Option<Vec3>,
+    ladeo: f32,
     traspuesta: bool,
     anterior: Option<Mat3>,
 }
@@ -113,9 +123,37 @@ fn rotacion(mano: Angulos) -> Mat3 {
     )
 }
 
+/// El ladeo, positivo como las agujas del reloj, alrededor de "adelante".
+fn ladeado(ladeo: f32) -> Mat3 {
+    let (s, c) = ladeo.sin_cos();
+    [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+}
+
+/// Cuánto se apartó `derecha` de la horizontal, alrededor de `adelante` (los dos en el mundo).
+fn ladeo_de(adelante: Vec3, derecha: Vec3) -> f32 {
+    let largo = adelante[0].hypot(adelante[1]).max(1e-3);
+    let [x, y] = [adelante[1] / largo, -adelante[0] / largo];
+    let arriba = [y * adelante[2], -x * adelante[2], x * adelante[1] - y * adelante[0]];
+    (-punto(derecha, arriba)).atan2(punto(derecha, [x, y, 0.0]))
+}
+
+/// Un paso del filtro, con la misma respuesta aunque el hilo del mando se atrase.
+fn filtrar(actual: f32, meta: f32, ms: f32) -> f32 {
+    let falta = meta - actual;
+    let cerca = (falta.abs() / CAMBIO_RAPIDO).clamp(FILTRO_MINIMO, 1.0);
+    actual + falta * (1.0 - (1.0 - cerca).powf((ms / PASO_MS).max(0.0)))
+}
+
 impl Mano {
     /// Olvida el centro: la próxima lectura lo fija de nuevo.
     pub fn soltar(&mut self) {
+        self.soltar_apuntado();
+        self.derecha = None;
+        self.ladeo = 0.0;
+    }
+
+    /// Lo mismo sin olvidar cuál es la muñeca derecha: la gravedad la dice siempre.
+    pub fn soltar_apuntado(&mut self) {
         self.centro = None;
         self.filtrada = [0.0; 2];
         self.anterior = None;
@@ -135,7 +173,11 @@ impl Mano {
         }
         let centrada = self.centro.is_none();
         if centrada {
+            let antes = self.traspuesta;
             self.elegir_convencion(muestra);
+            if antes != self.traspuesta {
+                self.derecha = None;
+            }
         }
         // Las columnas son los ejes del mando: lleva del mando al mundo.
         let al_mundo = if self.traspuesta {
@@ -152,20 +194,31 @@ impl Mano {
         let giro = (v[0] * fy - v[1] * fx).atan2(v[0] * fx + v[1] * fy);
         let cabeceo = -v[2].clamp(-1.0, 1.0).asin();
         let descansa = giro.abs() > DESCANSO_GIRO || !(-DESCANSO_ARRIBA..=DESCANSO_ABAJO).contains(&cabeceo);
+        let derecha = *self
+            .derecha
+            .get_or_insert_with(|| aplicar_a(traspuesta(al_mundo), [fy, -fx, 0.0]));
+        let ladeo = ladeo_de(v, aplicar_a(al_mundo, derecha));
+        let ladeo = if descansa {
+            0.0
+        } else if ladeo.abs() > DADO_VUELTA && self.ladeo != 0.0 {
+            LIMITE_LADEO.copysign(self.ladeo)
+        } else {
+            sin_temblor(ladeo, ZONA_LADEO, LIMITE_LADEO)
+        };
+        self.ladeo = filtrar(self.ladeo, ladeo, ms);
+        if ladeo == 0.0 && self.ladeo.abs() < 0.05 * GRADO {
+            self.ladeo = 0.0;
+        }
         let objetivo = if descansa {
             [0.0; 2]
         } else {
             [
-                sin_temblor(giro, LIMITE[0]),
-                sin_temblor(cabeceo, LIMITE[1]),
+                sin_temblor(giro, ZONA_MUERTA, LIMITE[0]),
+                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1]),
             ]
         };
         for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
-            let falta = meta - *actual;
-            let cerca = (falta.abs() / CAMBIO_RAPIDO).clamp(FILTRO_MINIMO, 1.0);
-            // La misma respuesta aunque el hilo del mando se atrase.
-            let parte = 1.0 - (1.0 - cerca).powf((ms / PASO_MS).max(0.0));
-            *actual += falta * parte;
+            *actual = filtrar(*actual, meta, ms);
         }
         let camara = if descansa { [0.0; 2] } else { [camara(giro, 0), camara(cabeceo, 1)] };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
@@ -178,6 +231,7 @@ impl Mano {
         });
         Some(Salida {
             mano: self.filtrada,
+            ladeo: self.ladeo,
             camara,
             cruda: [giro, cabeceo],
             empuje: propia[0] * fx + propia[1] * fy,
@@ -224,8 +278,8 @@ fn centrar(al_mundo: Mat3) -> Option<Centro> {
     Some(Centro { adelante, frente })
 }
 
-fn sin_temblor(angulo: f32, limite: f32) -> f32 {
-    let fuera = (angulo.abs() - ZONA_MUERTA).max(0.0);
+fn sin_temblor(angulo: f32, zona: f32, limite: f32) -> f32 {
+    let fuera = (angulo.abs() - zona).max(0.0);
     fuera.min(limite).copysign(angulo)
 }
 
@@ -241,12 +295,59 @@ fn camara(angulo: f32, eje: usize) -> f32 {
 /// La rotación que hay que agregar, en los ejes propios de un hueso, para que gire con la mano
 /// alrededor de los ejes de la vista: `vista` y `padre` son rotaciones del mundo, `local` la del
 /// hueso respecto de su padre.
-pub fn rotacion_del_hueso(vista: Mat3, padre: Mat3, local: Mat3, mano: Angulos) -> Option<Mat3> {
+/// Se ladea primero, así gira sobre el cañón y sigue apuntando a lo mismo.
+pub fn rotacion_del_hueso(
+    vista: Mat3,
+    padre: Mat3,
+    local: Mat3,
+    mano: Angulos,
+    ladeo: f32,
+) -> Option<Mat3> {
     let hueso = por(traspuesta(vista), por(padre, local));
-    let m = por(traspuesta(hueso), por(rotacion(mano), hueso));
-    // Una matriz de ceros (un esqueleto sin actualizar) borraría los brazos.
+    entera(por(traspuesta(hueso), por(por(rotacion(mano), ladeado(ladeo)), hueso)))
+}
+
+/// Una matriz de ceros (un esqueleto sin actualizar) borraría los brazos.
+fn entera(m: Mat3) -> Option<Mat3> {
     let entera = m.iter().all(|f| (punto(*f, *f) - 1.0).abs() < 0.02);
     (finita(&m) && entera).then_some(m)
+}
+
+/// Lo que hay que correr en el mundo un hueso ladeado para que `hasta` (un punto del mundo, medido
+/// desde el hueso con el arma ya apuntada y sin ladear) quede quieto.
+pub fn corrido_del_ladeo(vista: Mat3, mano: Angulos, ladeo: f32, hasta: Vec3) -> Vec3 {
+    let arma = por(vista, rotacion(mano));
+    let quieto = aplicar_a(traspuesta(arma), hasta);
+    let girado = aplicar_a(ladeado(ladeo), quieto);
+    let corrido = aplicar_a(arma, std::array::from_fn(|i| quieto[i] - girado[i]));
+    if corrido.iter().all(|v| v.is_finite()) { corrido } else { [0.0; 3] }
+}
+
+/// Gira un brazo sobre la línea del hombro a la mano, que queda en su lugar: `brazo` es la rotación
+/// del hueso en el mundo y `a_la_mano` va del hombro a la mano. En los ejes propios del hueso.
+pub fn ladeo_del_brazo(brazo: Mat3, a_la_mano: Vec3, ladeo: f32) -> Option<Mat3> {
+    let eje = aplicar_a(traspuesta(brazo), a_la_mano);
+    let largo = punto(eje, eje).sqrt();
+    if !largo.is_finite() || largo < 1e-3 {
+        return None;
+    }
+    let [x, y, z] = eje.map(|v| v / largo);
+    let (s, c) = ladeo.sin_cos();
+    let r = 1.0 - c;
+    entera([
+        [c + x * x * r, x * y * r - z * s, x * z * r + y * s],
+        [y * x * r + z * s, c + y * y * r, y * z * r - x * s],
+        [z * x * r - y * s, z * y * r + x * s, c + z * z * r],
+    ])
+}
+
+/// `v` llevado por `m`, y de vuelta.
+pub fn llevar(m: Mat3, v: Vec3) -> Vec3 {
+    aplicar_a(m, v)
+}
+
+pub fn traer(m: Mat3, v: Vec3) -> Vec3 {
+    aplicar_a(traspuesta(m), v)
 }
 
 /// Lo mismo para el brazo izquierdo, que cuelga del hueso que ya mueve la derecha: `puesta` es lo que
@@ -261,9 +362,7 @@ pub fn rotacion_del_otro_brazo(
 ) -> Option<Mat3> {
     let sin_mover = por(traspuesta(rotacion(puesta)), por(traspuesta(vista), por(padre, local)));
     let movido = por(rotacion(derecha), sin_mover);
-    let m = por(traspuesta(movido), por(rotacion(izquierda), sin_mover));
-    let entera = m.iter().all(|f| (punto(*f, *f) - 1.0).abs() < 0.02);
-    (finita(&m) && entera).then_some(m)
+    entera(por(traspuesta(movido), por(rotacion(izquierda), sin_mover)))
 }
 
 /// `direccion` (del mundo, de largo 1) girada con la mano: hacia dónde se sostiene lo agarrado.

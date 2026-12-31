@@ -36,6 +36,12 @@ pub struct Ajustes {
     /// Cuánto hay que mover la mano para pegar: 0 poco, 1 normal, 2 mucho.
     pub esfuerzo: u8,
     pub lanzar: bool,
+    /// Un arma de mano en buena condición alcanza también a los que están detrás.
+    pub atravesar: bool,
+    /// Con ZL y un tirón, la persona que se mira se cae.
+    pub derribar: bool,
+    /// Con ZL y A se equipa lo que lleva la mano izquierda.
+    pub equipar: bool,
     /// ZL agarra con un toque y suelta con otro, sin mantenerlo.
     pub alternar: bool,
     /// Para manos que tiemblan: 0 normal, 1 alto, 2 máximo.
@@ -50,6 +56,9 @@ impl Ajustes {
         golpes: true,
         esfuerzo: 1,
         lanzar: true,
+        atravesar: true,
+        derribar: true,
+        equipar: true,
         alternar: false,
         suavizado: 0,
     };
@@ -176,7 +185,8 @@ pub fn escribir() -> String {
     let a = ajustes();
     format!(
         "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
-         girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\nalternar={}\nsuavizado={}\n",
+         girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\n\
+         atravesar={}\nderribar={}\nequipar={}\nalternar={}\nsuavizado={}\n",
         u8::from(apuntar()),
         por_ciento(),
         CAMPOS[usize::from(campo())],
@@ -188,6 +198,9 @@ pub fn escribir() -> String {
         u8::from(a.golpes),
         a.esfuerzo,
         u8::from(a.lanzar),
+        u8::from(a.atravesar),
+        u8::from(a.derribar),
+        u8::from(a.equipar),
         u8::from(a.alternar),
         a.suavizado
     )
@@ -228,6 +241,9 @@ pub fn leer(texto: &str) {
             "golpes" => cambiar_ajustes(|a| a.golpes = n != 0),
             "esfuerzo" => cambiar_ajustes(|a| a.esfuerzo = n.min(2)),
             "lanzar" => cambiar_ajustes(|a| a.lanzar = n != 0),
+            "atravesar" => cambiar_ajustes(|a| a.atravesar = n != 0),
+            "derribar" => cambiar_ajustes(|a| a.derribar = n != 0),
+            "equipar" => cambiar_ajustes(|a| a.equipar = n != 0),
             "alternar" => cambiar_ajustes(|a| a.alternar = n != 0),
             "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
             _ => {}
@@ -260,6 +276,9 @@ mod pruebas {
             golpes: false,
             esfuerzo: 2,
             lanzar: false,
+            atravesar: false,
+            derribar: false,
+            equipar: false,
             alternar: true,
             suavizado: 1,
         };

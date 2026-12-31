@@ -170,7 +170,10 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
 /// A quién más alcanza el golpe después del primero, con un arma de mano en buena condición. Sólo
 /// enemigos: a un compañero o a quien no pelea no le llega de rebote.
 fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 2] {
-    if !(arma.una_mano || arma.dos_manos) || condicion(e, this) < ATRAVIESA {
+    if !mando_mano::opciones::ajustes().atravesar
+        || !(arma.una_mano || arma.dos_manos)
+        || condicion(e, this) < ATRAVIESA
+    {
         return [0; 2];
     }
     let primero = typed_call!(
@@ -253,6 +256,7 @@ fn es_fantasma(e: &mut Engine, actor: u32) -> bool {
 /// jugador; ya caída, la mano la agarra como a un cuerpo.
 fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     if !gestos::tomar_tiron()
+        || !mando_mano::opciones::ajustes().derribar
         || e.mem.u32(VATS_MODE) != 0
         || typed_call!(
             crate::game_update::FAMILY,
@@ -305,6 +309,7 @@ pub struct DeLaMano {
 pub fn soltar_para_equipar(e: &mut Engine, jugador: u32, pieza: u32) -> Option<DeLaMano> {
     if pieza == 0
         || !mando_mano::activa()
+        || !mando_mano::opciones::ajustes().equipar
         || !gestos::agarrando()
         || e.mem.u32(jugador + 0x63c) != 1
         || e.mem.u32(jugador + 0x638) != pieza

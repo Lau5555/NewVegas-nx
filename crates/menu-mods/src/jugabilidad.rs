@@ -16,11 +16,16 @@ const AVANCE: usize = 4;
 const GOLPES: usize = 5;
 const ESFUERZO: usize = 6;
 const LANZAR: usize = 7;
-const ALTERNAR: usize = 8;
-const SUAVIZADO: usize = 9;
-const CAMPO: usize = 10;
-const RETICULA: usize = 11;
-const AL_APUNTAR: usize = 12;
+const ATRAVESAR: usize = 8;
+const DERRIBAR: usize = 9;
+const EQUIPAR: usize = 10;
+const ALTERNAR: usize = 11;
+const SUAVIZADO: usize = 12;
+const CAMPO: usize = 13;
+const RETICULA: usize = 14;
+const AL_APUNTAR: usize = 15;
+/// Cuántas filas hay.
+const FILAS: usize = 16;
 
 /// Las que no usan el sensor.
 const SIN_SENSOR: [usize; 2] = [CAMPO, RETICULA];
@@ -36,7 +41,7 @@ struct Frases {
     /// Movimiento, combate, accesibilidad y pantalla.
     grupos: [&'static str; 4],
     /// Los textos de las filas, por su número.
-    filas: [&'static str; 13],
+    filas: [&'static str; FILAS],
     no_si: [&'static str; 2],
     esfuerzo: [&'static str; 3],
     zl: [&'static str; 2],
@@ -59,6 +64,9 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Golpear con movimiento",
                 "Fuerza para golpear",
                 "Lanzar con movimiento",
+                "Atravesar enemigos",
+                "Derribar con un tirón",
+                "Equipar lo agarrado con A",
                 "Agarrar con ZL",
                 "Suavizar el pulso",
                 "Campo de visión",
@@ -83,6 +91,9 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Frapper par mouvements",
                 "Force pour frapper",
                 "Lancer par mouvements",
+                "Transpercer l'ennemi",
+                "Renverser en tirant",
+                "Équiper objet tenu avec A",
                 "Saisir avec ZL",
                 "Lisser les tremblements",
                 "Champ de vision",
@@ -107,6 +118,9 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Colpire col movimento",
                 "Forza per colpire",
                 "Lanciare col movimento",
+                "Trapassare i nemici",
+                "Atterrare con uno strattone",
+                "Equipaggia oggetto con A",
                 "Afferrare con ZL",
                 "Attenua il tremolio",
                 "Campo visivo",
@@ -131,6 +145,9 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Schlagen per Bewegung",
                 "Kraft zum Schlagen",
                 "Werfen per Bewegung",
+                "Gegner durchbohren",
+                "Umreißen per Ruck",
+                "Gehaltenes mit A anlegen",
                 "Greifen mit ZL",
                 "Zittern glätten",
                 "Sichtfeld",
@@ -155,6 +172,9 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Motion Melee",
                 "Melee Swing Force",
                 "Motion Throwing",
+                "Pierce Through Enemies",
+                "Pull Enemies Down",
+                "Equip Held Item with A",
                 "Grab with ZL",
                 "Smooth Hand Tremor",
                 "Field of View",
@@ -182,7 +202,7 @@ fn filas(con_sensor: bool, f: &'static Frases) -> Vec<Fila> {
         grupo: Some(
             f.grupos[match id {
                 APUNTAR..=AVANCE => 0,
-                GOLPES..=LANZAR => 1,
+                GOLPES..=EQUIPAR => 1,
                 ALTERNAR | SUAVIZADO => 2,
                 _ => 3,
             }],
@@ -213,6 +233,9 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GOLPES => a.golpes.into(),
         ESFUERZO => a.esfuerzo.into(),
         LANZAR => a.lanzar.into(),
+        ATRAVESAR => a.atravesar.into(),
+        DERRIBAR => a.derribar.into(),
+        EQUIPAR => a.equipar.into(),
         ALTERNAR => a.alternar.into(),
         SUAVIZADO => a.suavizado.into(),
         CAMPO => opciones::campo().into(),
@@ -234,6 +257,9 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         GOLPES => ajuste(|a, n| a.golpes = n != 0),
         ESFUERZO => ajuste(|a, n| a.esfuerzo = n.min(2)),
         LANZAR => ajuste(|a, n| a.lanzar = n != 0),
+        ATRAVESAR => ajuste(|a, n| a.atravesar = n != 0),
+        DERRIBAR => ajuste(|a, n| a.derribar = n != 0),
+        EQUIPAR => ajuste(|a, n| a.equipar = n != 0),
         ALTERNAR => ajuste(|a, n| a.alternar = n != 0),
         SUAVIZADO => ajuste(|a, n| a.suavizado = n.min(2)),
         CAMPO => opciones::poner_campo(n),
@@ -281,7 +307,7 @@ mod pruebas {
         for fila in filas(true, frases(None)) {
             for valor in 0..fila.valores.len() {
                 let otras =
-                    |id: usize| (0..13).filter(|&i| i != id).map(estado_de_jugabilidad).collect::<Vec<_>>();
+                    |id: usize| (0..FILAS).filter(|&i| i != id).map(estado_de_jugabilidad).collect::<Vec<_>>();
                 let antes = otras(fila.id);
                 elegir_jugabilidad(fila.id, valor);
                 assert_eq!(estado_de_jugabilidad(fila.id), (valor, false), "{}", fila.texto);

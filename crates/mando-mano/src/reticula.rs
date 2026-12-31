@@ -1,5 +1,6 @@
 //! La retícula propia: el juego publica dónde va y cuánto se abre, `d3d9-wgpu` la dibuja.
 
+use super::opciones::{self, AlApuntar};
 use super::{aplicar_a, rotacion, Angulos};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -9,7 +10,10 @@ const POR_DISPARO: f32 = 0.012;
 const TOPE_DISPARO: f32 = 0.05;
 const CIERRE: f32 = 0.18;
 /// Una publicación más vieja es de una partida que ya no se dibuja (menú, carga).
-const VIGENCIA: Duration = Duration::from_millis(150);
+const VIGENCIA: Duration = Duration::from_millis(300);
+
+/// Lo más lejos del centro que se dibuja.
+const BORDE: f32 = 0.92;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reticula {
@@ -50,6 +54,12 @@ pub fn retroceso() -> f32 {
     d.map_or(0.0, |d| queda(d, Instant::now()))
 }
 
+/// Si se tiene que ver también con la mira de hierro: el juego ahí la esconde porque el arma está en el
+/// medio, y con la mano no lo está.
+pub fn con_la_mira() -> bool {
+    super::activa() && opciones::al_apuntar() == AlApuntar::Sigue
+}
+
 /// Dónde cae en la pantalla lo que apunta la mano. `tangentes`: las de medio campo de visión, a lo
 /// ancho y a lo alto.
 pub fn en_pantalla(mano: Angulos, tangentes: [f32; 2]) -> [f32; 2] {
@@ -57,7 +67,8 @@ pub fn en_pantalla(mano: Angulos, tangentes: [f32; 2]) -> [f32; 2] {
     if d[1] < 0.1 || tangentes.iter().any(|t| !t.is_finite() || *t < 0.01) {
         return [0.0; 2];
     }
-    [d[0] / d[1] / tangentes[0], d[2] / d[1] / tangentes[1]]
+    // Sin salirse: en el borde se sigue viendo para qué lado apunta.
+    [d[0] / d[1] / tangentes[0], d[2] / d[1] / tangentes[1]].map(|v| v.clamp(-BORDE, BORDE))
 }
 
 /// La abertura para un cono de `angulo` radianes.
@@ -78,6 +89,7 @@ mod pruebas {
         assert_eq!(en_pantalla([0.0; 2], t), [0.0; 2]);
         let [x, y] = en_pantalla([0.3, 0.2], t);
         assert!(x > 0.29 && y < -0.39, "derecha y abajo: {x} {y}");
+        assert_eq!(en_pantalla([0.6, -0.5], [0.4, 0.3]), [BORDE; 2], "no se va de la pantalla");
         assert_eq!(en_pantalla([0.3, 0.2], [f32::NAN, 1.0]), [0.0; 2]);
     }
 

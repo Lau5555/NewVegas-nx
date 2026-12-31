@@ -2783,7 +2783,9 @@ pub fn hud_main_menu_set_menu_mode(e: &mut Engine, requested_mode: i32) {
         e.mem.set_u32(menu + 0x1bc, flags & !8);
     }
     let player = e.mem.u32(0x011d_ea3c);
+    // No es del juego original: con la mano, la retícula se ve también con la mira de hierro.
     if player != 0
+        && !mando_mano::reticula::con_la_mira()
         && e.call(0x0077_21a0, &engine_core::args![Ptr::<()>::new(player)])
             .u32()
             != 0

@@ -29,6 +29,7 @@ use engine_core::{entry, AbiFn};
 
 pub mod compass;
 pub mod idle;
+mod reticula;
 
 /// This family's bit: what each `typed_call!` of it names.
 pub const FAMILY: FamilyId = FamilyId::new(13);

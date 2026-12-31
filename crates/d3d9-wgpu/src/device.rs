@@ -12538,6 +12538,27 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         self.fps_overlay = Some(overlay);
     }
 
+    /// La retícula propia ([`mando_mano::reticula`]), con el dibujo del contador
+    /// ([`Device::draw_frame_rate`]).
+    fn draw_reticle(
+        &mut self,
+        view: &wgpu::TextureView,
+        (format, width, height): (wgpu::TextureFormat, u32, u32),
+        reticle: &mando_mano::reticula::Reticula,
+    ) {
+        self.end_pass();
+        let cache = self.pipeline_cache.as_ref().map(|c| c.cache.clone());
+        let mut overlay = match self.fps_overlay.take() {
+            Some(o) if o.format == format => o,
+            _ => frame_rate::Overlay::new(&self.device, format, cache.as_ref()),
+        };
+        let (device, queue) = (self.device.clone(), self.queue.clone());
+        let span = self.span_begin(Kind::Other);
+        overlay.draw_reticle(&device, &queue, self.encoder(), view, (width, height), reticle);
+        self.span_end(span);
+        self.fps_overlay = Some(overlay);
+    }
+
     /// El panel de ajustes ([`frame_rate::panel`]) en el frame de la ventana, como el contador
     /// ([`Device::draw_frame_rate`]): su dibujo se hace con el contador o solo si él se ve.
     fn draw_settings_panel(
@@ -13022,6 +13043,11 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 );
                 self.span_end(copy_span);
                 window_shot = Some((buffer, row, cw, ch));
+            }
+            // La retícula propia, debajo de todo lo demás del port. El juego deja de publicarla en los
+            // menús y al cargar.
+            if let Some(reticle) = mando_mano::reticula::actual() {
+                self.draw_reticle(&view, (format, cw, ch), &reticle);
             }
             // The frame-rate counter last, over the game's frame and the loading screen: after
             // the window's capture above and before the present, never in the back buffer (what

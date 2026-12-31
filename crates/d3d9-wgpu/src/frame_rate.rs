@@ -376,6 +376,60 @@ pub(crate) struct Overlay {
     panel_image: Option<(u64, (u32, u32), wgpu::BindGroup)>,
     /// The notes, made ahead ([`Overlay::prepare_notes`]).
     notes: Option<Notes>,
+    /// La retícula propia ([`mando_mano::reticula`]): sus quads y el grupo que los lleva.
+    reticle: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+/// La retícula: el punto, cuatro rayitas y el borde oscuro de cada uno, que va debajo.
+const RETICLE_QUADS: usize = 10;
+
+/// Los quads de `r` en una ventana de `size` píxeles. Todo cae en píxeles enteros, para que las rayitas
+/// no cambien de grosor cuando se abren.
+fn reticle_layout(
+    r: &mando_mano::reticula::Reticula,
+    (width, height): (u32, u32),
+) -> [[f32; QUAD_FLOATS]; RETICLE_QUADS] {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    // A 720 líneas: rayitas de 10 x 2 píxeles y nunca a menos de 4 del centro.
+    let unit = (h / 720.0).max(0.5);
+    let thick = (2.0 * unit).round().max(1.0);
+    let long = (10.0 * unit).round().max(3.0);
+    let open = (r.abertura * h / 2.0).max(4.0 * unit).round();
+    let edge = unit.round().max(1.0);
+    let half = (thick / 2.0).floor();
+    // Desde la esquina de arriba a la izquierda, con y hacia abajo.
+    let x = ((r.centro[0] + 1.0) * w / 2.0).round();
+    let y = ((1.0 - r.centro[1]) * h / 2.0).round();
+    let marks = [
+        [x - half, y - half, thick, thick],
+        [x - half - open - long, y - half, long, thick],
+        [x - half + thick + open, y - half, long, thick],
+        [x - half, y - half - open - long, thick, long],
+        [x - half, y - half + thick + open, thick, long],
+    ];
+    let quad = |[left, top, wide, tall]: [f32; 4], [red, green, blue]: [f32; 3], alpha: f32| {
+        [
+            left / w * 2.0 - 1.0,
+            1.0 - (top + tall) / h * 2.0,
+            wide / w * 2.0,
+            tall / h * 2.0,
+            -1.0,
+            0.0,
+            0.0,
+            0.0,
+            red,
+            green,
+            blue,
+            alpha,
+        ]
+    };
+    let mut out = [[0.0; QUAD_FLOATS]; RETICLE_QUADS];
+    for (i, m) in marks.into_iter().enumerate() {
+        let around = [m[0] - edge, m[1] - edge, m[2] + 2.0 * edge, m[3] + 2.0 * edge];
+        out[i] = quad(around, [0.0; 3], 0.45);
+        out[i + marks.len()] = quad(m, r.color, 0.9);
+    }
+    out
 }
 
 /// Los quads del panel ([`panel`]) como mucho: velo, borde, recuadro, cabecera, barra de la fila
@@ -667,7 +721,80 @@ impl Overlay {
             }),
             panel_image: None,
             notes: None,
+            reticle: None,
         }
+    }
+
+    /// La retícula propia sobre el frame que ya tiene el juego. Un solo dibujo, y sin leer imagen.
+    pub(crate) fn draw_reticle(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        reticle: &mando_mano::reticula::Reticula,
+    ) {
+        if self.reticle.is_none() {
+            let quads = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("reticle"),
+                size: (RETICLE_QUADS * QUAD_BYTES) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            // El sombreador es el del contador y pide una imagen: acá no pinta nada.
+            crate::made_here::texture();
+            let blank = crate::loading::texture(device, queue, (1, 1, &[255; 4]));
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("reticle"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&blank),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: quads.as_entire_binding(),
+                    },
+                ],
+            });
+            self.reticle = Some((quads, group));
+        }
+        let Some((quads, group)) = &self.reticle else {
+            return;
+        };
+        let mut bytes = [0u8; RETICLE_QUADS * QUAD_BYTES];
+        let marks = reticle_layout(reticle, size);
+        for (at, value) in bytes.chunks_exact_mut(4).zip(marks.iter().flatten()) {
+            at.copy_from_slice(&value.to_le_bytes());
+        }
+        d3d9_stream::hitch::timed(d3d9_stream::hitch::Call::WriteBuffer, || {
+            queue.write_buffer(quads, 0, &bytes)
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("reticle"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..4, 0..RETICLE_QUADS as u32);
     }
 
     /// El panel de ajustes ([`panel`]) sobre el frame que ya tiene el juego (y el contador, si se
@@ -3648,6 +3775,34 @@ pub mod panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cada rayita del mismo grosor a cualquier abertura, simétrica alrededor del centro y con su borde debajo.
+    #[test]
+    fn la_reticula_se_abre_pareja_y_en_pixeles_enteros() {
+        let size = (1280u32, 720u32);
+        let px = |q: &[f32; QUAD_FLOATS]| {
+            let left = (q[0] + 1.0) * 640.0;
+            let bottom = (1.0 - q[1]) * 360.0;
+            [left, bottom - q[3] * 360.0, q[2] * 640.0, q[3] * 360.0]
+        };
+        for abertura in [0.0, 0.013, 0.05, 0.31] {
+            let r = mando_mano::reticula::Reticula { centro: [0.1, -0.2], abertura, color: [0.2, 0.9, 0.4] };
+            let quads = reticle_layout(&r, size);
+            for v in quads.iter().flat_map(px) {
+                assert!((v - v.round()).abs() < 1e-2, "{v}");
+            }
+            let [dot, left, right, up, down] = [5, 6, 7, 8, 9].map(|i| px(&quads[i]).map(f32::round));
+            assert_eq!([dot[2], dot[3]], [2.0, 2.0]);
+            assert_eq!([left[2], left[3], up[2], up[3]], [10.0, 2.0, 2.0, 10.0]);
+            assert_eq!(dot[0] - (left[0] + left[2]), right[0] - (dot[0] + dot[2]));
+            assert_eq!(dot[1] - (up[1] + up[3]), down[1] - (dot[1] + dot[3]));
+            assert!(right[0] - (dot[0] + dot[2]) >= 4.0);
+            // El centro pedido: (704, 432) desde arriba a la izquierda.
+            assert_eq!([dot[0] + 1.0, dot[1] + 1.0], [704.0, 432.0]);
+            let edge = px(&quads[1]).map(f32::round);
+            assert_eq!(edge, [left[0] - 1.0, left[1] - 1.0, 12.0, 4.0]);
+        }
+    }
 
     fn ms(v: u64) -> Duration {
         Duration::from_millis(v)

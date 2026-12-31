@@ -232,6 +232,7 @@ pub fn do_idle(e: &mut Engine, this: Ptr) {
         &args![scene, landmarks, objectives, ticks_pool],
     );
     hud_tiles_update(e, this);
+    super::reticula::actualizar(e, this);
     engine_core::typed_call!(
         crate::interface::FAMILY,
         0x0077_21c0,

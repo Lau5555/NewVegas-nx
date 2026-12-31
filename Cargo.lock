@@ -440,6 +440,7 @@ version = "0.1.0"
 dependencies = [
  "d3d9-stream",
  "esm",
+ "mando-mano",
  "mods-carpeta",
  "naga",
  "objc2-quartz-core 0.3.2",

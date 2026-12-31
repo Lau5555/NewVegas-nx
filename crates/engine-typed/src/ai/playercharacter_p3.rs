@@ -135,11 +135,11 @@ const EYE_HEIGHT_SCALE: u32 = 0x0102_90b0;
 
 const WOBBLE_INDEX_TABLE: u32 = 0x0118_a838;
 
-const IDENTITY_MATRIX: u32 = 0x011a_9448;
+pub(super) const IDENTITY_MATRIX: u32 = 0x011a_9448;
 
-const WOBBLE_RESULT_MATRIX: u32 = 0x011e_09ec;
+pub(super) const WOBBLE_RESULT_MATRIX: u32 = 0x011e_09ec;
 /// El modo de VATS (`weapon.rs`: `VATS_OBJECT` + 8); 0 fuera de VATS.
-const VATS_MODE: u32 = 0x011f_2258;
+pub(super) const VATS_MODE: u32 = 0x011f_2258;
 
 const WOBBLE_SCALE_GLOBAL: u32 = 0x011a_3b2c;
 
@@ -163,9 +163,9 @@ const AIM_NODE_NAME: u32 = 0x0102_cb10;
 
 const DEFAULT_WOBBLE_NODE_NAME: u32 = 0x0102_0594;
 
-const TYPE_COLLISION_BASE: u32 = 0x0126_7e64;
+pub(super) const TYPE_COLLISION_BASE: u32 = 0x0126_7e64;
 
-const TYPE_BLEND_COLLISION: u32 = 0x0126_81cc;
+pub(super) const TYPE_BLEND_COLLISION: u32 = 0x0126_81cc;
 
 const CONTAINER_RESET_VALUE: u32 = 0x0101_2054;
 
@@ -495,7 +495,7 @@ fn scaled(value: f32, scale: f32) -> f32 {
     to_float(f64::from(value) * f64::from(scale))
 }
 
-fn attach_blend_collision_object(e: &mut Engine, wobble: u32, copy_from: u32) {
+pub(super) fn attach_blend_collision_object(e: &mut Engine, wobble: u32, copy_from: u32) {
     let block = typed_call!(
         crate::crt::FAMILY,
         0x00aa_13e0,
@@ -534,6 +534,7 @@ pub fn player_character_add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter
     e.with_stack(WOBBLE_FRAME_SIZE, |e, frame| {
         add_gun_wobble(e, this, frame.addr());
     });
+    super::manos::terminar(e, this);
 }
 
 fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
@@ -969,7 +970,7 @@ fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
         let y = scaled(e.mem.f32(angles + 4), scale);
         let z = scaled(e.mem.f32(angles + 8), scale);
         engine_core::typed_call!(crate::nimain::FAMILY, 0x00a5_9540, crate::nimain::matrix3::from_euler_angles_xyz(e, crate::word_as(WOBBLE_RESULT_MATRIX), crate::word_as(x), crate::word_as(y), crate::word_as(z)); registers WOBBLE_RESULT_MATRIX, x, y, z);
-        apuntar_con_la_mano(e, this, wobble);
+        super::manos::apuntar(e, this, wobble);
         typed_call!(
             crate::animation::FAMILY,
             0x004f_0110,
@@ -984,44 +985,6 @@ fn add_gun_wobble(e: &mut Engine, this: Ptr<PlayerCharacter>, frame: u32) {
         let z = scaled(-e.mem.f32(angles + 8), scale);
         engine_core::typed_call!(crate::nimain::FAMILY, 0x00a5_9540, crate::nimain::matrix3::from_euler_angles_xyz(e, crate::word_as(WOBBLE_RESULT_MATRIX), crate::word_as(z), crate::word_as(y), crate::word_as(x)); registers WOBBLE_RESULT_MATRIX, z, y, x);
     }
-}
-
-/// Con `NVSW_MANO_APUNTA=1`, suma la mano derecha al pulso que está por copiarse en
-/// [`WOBBLE_RESULT_MATRIX`]: el hueso (`Bip01 Spine2` de primera persona) lleva los dos brazos y el
-/// arma, y la cámara no cuelga de él. No es del juego original. En VATS apunta el juego.
-fn apuntar_con_la_mano(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
-    if !mando_mano::activa() || e.mem.u32(VATS_MODE) != 0 {
-        return;
-    }
-    let Some(mano) = mando_mano::mano() else {
-        return;
-    };
-    let vista = typed_call!(
-        super::FAMILY,
-        0x0095_0bb0,
-        super::actor_update::player_3d(e, crate::word_as(this), 1u8)
-    );
-    let padre = e.mem.u32(hueso + 0x18);
-    if vista == 0 || padre == 0 {
-        return;
-    }
-    let vista = leer_matriz(e, vista + 0x68);
-    let padre = leer_matriz(e, padre + 0x68);
-    let local = leer_matriz(e, hueso + 0x34);
-    let Some(giro) = mando_mano::rotacion_del_hueso(vista, padre, local, mano) else {
-        return;
-    };
-    let pulso = leer_matriz(e, WOBBLE_RESULT_MATRIX);
-    let suma = mando_mano::producto(giro, pulso);
-    for (i, valor) in (0u32..).zip(suma.into_iter().flatten()) {
-        e.mem.set_f32(WOBBLE_RESULT_MATRIX + 4 * i, valor);
-    }
-    mando_mano::aplicar(Some(mano));
-}
-
-fn leer_matriz(e: &Engine, en: u32) -> mando_mano::Mat3 {
-    let fila = |f: u32| [0u32, 4, 8].map(|c| e.mem.f32(en + 12 * f + c));
-    [fila(0), fila(1), fila(2)]
 }
 
 // Typed from 00963730

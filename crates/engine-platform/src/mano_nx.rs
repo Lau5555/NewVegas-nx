@@ -1,6 +1,7 @@
-//! El sensor del Joy-Con derecho para apuntar con la mano (`mando_mano`). Lo lee el hilo del mando;
-//! con el modo inmersivo apagado no se enciende nada.
-use mando_mano::{Mano, Muestra, Vec3};
+//! Los sensores de los dos Joy-Con para jugar con las manos (`mando_mano`). Los lee el hilo del mando;
+//! con «Apuntar con el mando» apagado no se enciende nada.
+use mando_mano::gestos::{self, Derecha, Izquierda};
+use mando_mano::{Angulos, Muestra, Vec3};
 use std::time::Instant;
 
 /// `HidNpadIdType_No1` y `HidNpadStyleTag_NpadJoyDual`: los dos Joy-Con sueltos del jugador.
@@ -8,7 +9,6 @@ const JUGADOR: u32 = 0;
 const JOY_DUAL: u32 = 1 << 2;
 /// Atributos de libnx: el Joy-Con izquierdo y el derecho, conectados.
 const LOS_DOS: u32 = 1 << 2 | 1 << 4;
-const DERECHO: usize = 1;
 const CLIC_DERECHO: u64 = 1 << 5;
 /// Cuántas veces se anota el centro en `log.txt`.
 const ANOTACIONES: u32 = 4;
@@ -37,7 +37,7 @@ unsafe extern "C" {
     fn hidGetSixAxisSensorStates(handle: u32, states: *mut Estado, count: usize) -> usize;
 }
 
-/// Con el modo inmersivo encendido, perder uno de los Joy-Con sueltos en plena partida pone la pausa.
+/// Apuntando con la mano, perder uno de los Joy-Con sueltos en plena partida pone la pausa.
 #[derive(Default)]
 pub struct Desconexion {
     estaban: bool,
@@ -53,7 +53,7 @@ impl Desconexion {
     pub fn mirar(&mut self, estilos: u32, atributos: u32, jugando: bool) {
         let estan = estilos & JOY_DUAL != 0 && atributos & LOS_DOS == LOS_DOS;
         let antes = std::mem::replace(&mut self.estaban, estan);
-        if antes && !estan && jugando && engine_core::inmersivo::encendido() {
+        if antes && !estan && jugando && mando_mano::activa() {
             self.pausa = Self::APRETADO;
             engine_core::inmersivo::pedir_aviso();
         }
@@ -67,33 +67,56 @@ impl Desconexion {
     }
 }
 
+/// Lo que la mano le suma al mando en una lectura.
+#[derive(Default)]
+pub struct Entrada {
+    /// A la palanca derecha, de -1 a 1: a la derecha y hacia abajo.
+    pub camara: Angulos,
+    /// Apuntar, como ZL.
+    pub mirar: bool,
+    /// Golpear, como ZR.
+    pub golpear: bool,
+}
+
 pub struct Sensor {
-    sensor: u32,
-    mano: Mano,
+    /// El izquierdo puede faltar: sólo mueve el otro puño.
+    izquierdo: Option<u32>,
+    derecho: u32,
+    derecha: Derecha,
+    izquierda: Izquierda,
     ultima: Option<Instant>,
     clic: bool,
     anotadas: u32,
 }
 
 impl Sensor {
-    /// Enciende el sensor. Con hid ya armado.
+    /// Enciende los sensores. Con hid ya armado.
     pub fn iniciar(anotar: impl Fn(&str)) -> Option<Self> {
         let mut sensores = [0u32; 2];
         // SAFETY: `sensores` tiene el lugar para los dos que se piden.
         let rc = unsafe { hidGetSixAxisSensorHandles(sensores.as_mut_ptr(), 2, JUGADOR, JOY_DUAL) };
-        let sensor = sensores[DERECHO];
-        let encendido = if rc == 0 {
+        let encender = |sensor: u32| {
+            if rc != 0 {
+                return rc;
+            }
             // SAFETY: el identificador lo acaba de dar libnx.
             unsafe { hidStartSixAxisSensor(sensor) }
-        } else {
-            rc
         };
+        let [izquierdo, derecho] = sensores;
+        let (rc_derecho, rc_izquierdo) = (encender(derecho), encender(izquierdo));
         anotar(&format!(
-            "[horizon] mano: sensor derecho 0x{rc:08x} / 0x{encendido:08x}"
+            "[horizon] mano: sensores 0x{rc:08x}, derecho 0x{rc_derecho:08x}, izquierdo 0x{rc_izquierdo:08x}"
         ));
-        (encendido == 0).then(|| Self {
-            sensor,
-            mano: Mano::default(),
+        let izquierdo = (rc_izquierdo == 0).then_some(izquierdo);
+        if rc_derecho != 0 {
+            detener(izquierdo);
+            return None;
+        }
+        Some(Self {
+            izquierdo,
+            derecho,
+            derecha: Derecha::default(),
+            izquierda: Izquierda::default(),
             ultima: None,
             clic: false,
             anotadas: 0,
@@ -103,63 +126,88 @@ impl Sensor {
     /// No es un `Drop`: con el proceso cerrando, hid ya no está y la llamada lo abortaría.
     pub fn apagar(mut self) {
         self.soltar();
-        // SAFETY: el identificador es el que se encendió.
-        unsafe { hidStopSixAxisSensor(self.sensor) };
+        detener(Some(self.derecho));
+        detener(self.izquierdo);
     }
 
-    /// Lee la mano y la publica; contesta cuánto sumar a la palanca derecha. `jugando`: en partida,
-    /// sin menús. Los dos Joy-Con tienen que estar sueltos: `padUpdate` suma los estilos de No1 y
-    /// los de la consola, y sólo No1 puede dar `JOY_DUAL`.
+    /// Lee las manos y las publica. `jugando`: en partida, sin menús. Los dos Joy-Con tienen que
+    /// estar sueltos: `padUpdate` suma los estilos de No1 y los de la consola, y sólo No1 puede dar
+    /// `JOY_DUAL`.
     pub fn leer(
         &mut self,
         jugando: bool,
         estilos: u32,
         botones: u64,
         anotar: impl Fn(&str),
-    ) -> f32 {
+    ) -> Entrada {
         let clic = botones & CLIC_DERECHO != 0;
         let antes = std::mem::replace(&mut self.clic, clic);
         let pedido = clic && !antes;
         let muestra = (jugando && estilos & JOY_DUAL != 0)
-            .then(|| self.muestra())
+            .then(|| muestra(self.derecho))
             .flatten();
-        let Some(muestra) = muestra else {
+        let Some(muestra_derecha) = muestra else {
             return self.soltar();
         };
         let ahora = Instant::now();
         let ms = self.ultima.replace(ahora).map_or(0.0, |antes| {
             ahora.duration_since(antes).as_secs_f32() * 1000.0
         });
-        let Some(salida) = self.mano.paso(&muestra, ms, pedido) else {
+        let arma = gestos::arma();
+        let Some(pasada) = self.derecha.paso(&muestra_derecha, ms, pedido, arma) else {
             return self.soltar();
         };
-        if salida.centrada && self.anotadas < ANOTACIONES {
+        if pasada.centrada && self.anotadas < ANOTACIONES {
             self.anotadas += 1;
             anotar(&format!(
                 "[horizon] mano: centro; ejes {:.2?} gravedad {:.2?} al reves {}",
-                muestra.direccion,
-                muestra.aceleracion,
-                self.mano.traspuesta()
+                muestra_derecha.direccion,
+                muestra_derecha.aceleracion,
+                self.derecha.traspuesta()
             ));
         }
-        mando_mano::publicar(Some(salida.mano));
-        salida.camara
+        let otra = self
+            .izquierdo
+            .and_then(muestra)
+            .and_then(|m| self.izquierda.paso(&m, ms, pedido, arma));
+        if otra.is_none() {
+            self.izquierda.soltar();
+        }
+        mando_mano::publicar(pasada.mano);
+        mando_mano::publicar_izquierda(otra.map(|(mano, _)| mano));
+        gestos::publicar_avance(pasada.avance);
+        gestos::girar_vista(pasada.vista);
+        Entrada {
+            camara: pasada.camara,
+            mirar: pasada.mirar,
+            golpear: pasada.golpear || otra.is_some_and(|(_, golpe)| golpe),
+        }
     }
 
-    fn soltar(&mut self) -> f32 {
-        self.mano.soltar();
+    fn soltar(&mut self) -> Entrada {
+        self.derecha.soltar();
+        self.izquierda.soltar();
         self.ultima = None;
         mando_mano::publicar(None);
-        0.0
+        mando_mano::publicar_izquierda(None);
+        gestos::publicar_avance(0.0);
+        Entrada::default()
     }
+}
 
-    fn muestra(&self) -> Option<Muestra> {
-        let mut estado = Estado::default();
-        // SAFETY: `estado` tiene la forma de libnx y se pide uno solo.
-        let leidos = unsafe { hidGetSixAxisSensorStates(self.sensor, &mut estado, 1) };
-        (leidos == 1 && estado.attributes & CONECTADO != 0).then_some(Muestra {
-            direccion: estado.direction,
-            aceleracion: estado.acceleration,
-        })
+fn detener(sensor: Option<u32>) {
+    if let Some(sensor) = sensor {
+        // SAFETY: el identificador es el que se encendió.
+        unsafe { hidStopSixAxisSensor(sensor) };
     }
+}
+
+fn muestra(sensor: u32) -> Option<Muestra> {
+    let mut estado = Estado::default();
+    // SAFETY: `estado` tiene la forma de libnx y se pide uno solo.
+    let leidos = unsafe { hidGetSixAxisSensorStates(sensor, &mut estado, 1) };
+    (leidos == 1 && estado.attributes & CONECTADO != 0).then_some(Muestra {
+        direccion: estado.direction,
+        aceleracion: estado.acceleration,
+    })
 }

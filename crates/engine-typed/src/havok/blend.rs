@@ -1149,6 +1149,14 @@ pub fn bhk_blend_collision_object_add_rotation_update_world_data(
             .u32();
         copy_matrix_words(e, product, node + 0x68);
     });
+    // No es del juego original: la mano acerca o aleja el arma.
+    if let Some(corrido) = crate::ai::manos::corrido(node) {
+        for (i, suma) in (0u32..).zip(corrido) {
+            let eje = node + 0x8c + 4 * i;
+            let valor = e.mem.f32(eje);
+            e.mem.set_f32(eje, valor + suma);
+        }
+    }
 }
 
 // Typed from 00c90090

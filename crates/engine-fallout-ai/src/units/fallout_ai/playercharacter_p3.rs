@@ -4078,6 +4078,18 @@ fn update_spring_in_frame(e: &mut Engine, f: Frame, this: Ptr<PlayerCharacter>) 
         ACTOR_GET_EYE_VECTOR,
         &args![this, eye_position, eye_direction, 1u32],
     );
+    // No es del juego original: con «Apuntar con el mando» lo que se lleva va donde apunta la mano, y
+    // acercarla o alejarla lo trae o lo lleva. El tipo 3 no es una cosa en la mano.
+    if mando_mano::activa() && e.get(this, PlayerCharacter::eGrabType) != 3 {
+        if let Some(mano) = mando_mano::mano() {
+            let ejes = [0u32, 4, 8].map(|eje| eye_direction + eje);
+            let hacia = mando_mano::desviar(ejes.map(|eje| e.mem.f32(eje)), mano);
+            for (eje, valor) in ejes.into_iter().zip(hacia) {
+                e.mem.set_f32(eje, valor);
+            }
+            length += mando_mano::gestos::avance();
+        }
+    }
     let ray = f.at(0xffff_ff10);
     e.call(FUNCTION_004A3C20, &args![ray]);
     let spring = spring_of(e);

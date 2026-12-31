@@ -7,6 +7,8 @@ rust-version.workspace = true
 description = "FalloutNV.exe translated function by function: fallout/ai"
 
 [dependencies]
+# Llevar cosas con la mano derecha.
+mando-mano = { path = "../mando-mano" }
 engine-core = { path = "../engine-core" }
 engine-gamebryo = { path = "../engine-gamebryo" }
 engine-bs = { path = "../engine-bs" }

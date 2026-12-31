@@ -589,6 +589,7 @@ dependencies = [
  "engine-speedtree",
  "frame-model",
  "jip",
+ "mando-mano",
  "nvse",
 ]
 

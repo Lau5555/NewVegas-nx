@@ -891,10 +891,25 @@ fn pad_loop(mut pad: PadState) {
         }
         if let Some(mano) = mano.as_mut() {
             let jugando = in_play() && foco && !d3d9_wgpu::frame_rate::panel::open();
-            let camara = mano.leer(jugando, pad.style_set, botones, mark);
-            // Con la mano en el borde la vista sigue girando, como si se empujara la palanca.
-            let x = sticks[1][0] + (camara * 32767.0) as i32;
-            sticks[1][0] = x.clamp(-32767, 32767);
+            let entrada = mano.leer(jugando, pad.style_set, botones, mark);
+            let arma = mando_mano::gestos::arma();
+            // Con la mano en el borde la vista sigue girando, como si se empujara la palanca. El
+            // «Invert Y» del juego vale para la palanca, no para la mano.
+            let abajo = if arma.invertida { 1.0 } else { -1.0 };
+            let [x, y] = entrada.camara;
+            for (eje, suma) in sticks[1].iter_mut().zip([x, y * abajo]) {
+                *eje = (*eje + (suma * 32767.0) as i32).clamp(-32767, 32767);
+            }
+            if jugando && arma.guardada && botones & NPAD_ZL != 0 {
+                // Con el arma guardada ZL no hace nada en el juego: agarra lo que se mira.
+                botones = botones & !NPAD_ZL | NPAD_STICK_R;
+            }
+            if entrada.mirar {
+                botones |= NPAD_ZL;
+            }
+            if entrada.golpear {
+                botones |= NPAD_ZR;
+            }
         }
         if desconexion.apretar(ms) {
             botones |= NPAD_PLUS;

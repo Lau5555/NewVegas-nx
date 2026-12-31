@@ -1214,6 +1214,9 @@ fn fire(e: &mut Engine, this: Ptr<TesObjectWeap>, reference: Ptr, frame: u32) {
     if !actor.is_null() && e.mem.u32(actor.addr() + ACTOR_BLOCKS_FIRING_OFFSET) != 0 {
         return;
     }
+    if actor.addr() == player {
+        mando_mano::reticula::disparo();
+    }
     let process = if actor.is_null() {
         0
     } else {
@@ -1600,7 +1603,7 @@ fn fire_from_node(e: &mut Engine, shot: &mut Fire) {
         .into_ret()
         .f32();
         e.mem.set_f32(frame + FIRE_ANGLE_X, looking);
-        // `NVSW_MANO_APUNTA=1`: la bala sale hacia donde la mano llevó el arma.
+        // Con «Apuntar con el mando» la bala sale hacia donde la mano llevó el arma.
         if mode == 0 && mando_mano::activa() {
             if let Some(mano) = mando_mano::aplicada() {
                 let [giro, cabeceo] = mando_mano::angulos_de_tiro(looking, mano);
@@ -1811,7 +1814,30 @@ fn fire_debug_cylinder(e: &mut Engine, shot: &Fire) {
 /// the weapon item has it), converted to radians, then adjusted by the
 /// ammo.
 fn fire_base_spread(e: &mut Engine, shot: &Fire) -> f32 {
-    let stat = if shot.actor.is_null() {
+    weapon_spread(e, shot.this, shot.actor, shot.held, 1)
+}
+
+/// El medio cono, en radianes, en el que caería ahora un disparo de `actor`: la cuenta del juego, con
+/// el valor que él guarda para el HUD. 0 sin arma o con una de golpe.
+pub(crate) fn dispersion(e: &mut Engine, actor: Ptr) -> f32 {
+    let process = typed_call!(leaf::FAMILY, 0x008d_8520, leaf::word_at_68(e, actor));
+    let held = if process == 0 { 0 } else { e.vcall(process, 0x148, &args![]).u32() };
+    let weapon = if held == 0 { 0 } else { e.mem.u32(held + 8) };
+    if weapon == 0 || (mando_mano::activa() && mando_mano::gestos::arma().de_golpe) {
+        return 0.0;
+    }
+    weapon_spread(e, Ptr::new(weapon), actor, held, 0)
+}
+
+/// [`fire_base_spread`] con el valor `selector` de `gun_skill` para el actor.
+fn weapon_spread(
+    e: &mut Engine,
+    this: Ptr<TesObjectWeap>,
+    actor: Ptr,
+    held: u32,
+    selector: u32,
+) -> f32 {
+    let stat = if actor.is_null() {
         let pointer = typed_call!(
             crate::game_update::FAMILY,
             0x0040_3e20,
@@ -1829,37 +1855,37 @@ fn fire_base_spread(e: &mut Engine, shot: &Fire) -> f32 {
             0x008b_0dd0,
             crate::ai::actor_reactions::gun_skill(
                 e,
-                crate::word_as(shot.actor),
-                crate::word_as(1u32)
+                crate::word_as(actor),
+                crate::word_as(selector)
             )
         )
         .into_ret()
         .f32()
     };
     let mut use_mod = false;
-    if !shot.actor.is_null()
-        && typed_call!(leaf::FAMILY, 0x008d_8520, leaf::word_at_68(e, shot.actor)) != 0
-        && shot.held != 0
-        && e.call(ITEM_HAS_MOD_EFFECT, &args![shot.held, 3u32]).bool()
+    if !actor.is_null()
+        && typed_call!(leaf::FAMILY, 0x008d_8520, leaf::word_at_68(e, actor)) != 0
+        && held != 0
+        && e.call(ITEM_HAS_MOD_EFFECT, &args![held, 3u32]).bool()
     {
         use_mod = true;
     }
     let minimum = e
         .inline_helper()
-        .call(0x0052_4b80, &args![shot.this, use_mod])
+        .call(0x0052_4b80, &args![this, use_mod])
         .f32();
     let range = e
         .inline_helper()
-        .call(0x0052_4be0, &args![shot.this, use_mod])
+        .call(0x0052_4be0, &args![this, use_mod])
         .f32();
     let radians: f64 = e.global(DEGREES_TO_RADIANS);
     let mut spread = ((x87_step(range as f64) * stat as f64 + minimum as f64) * radians).single();
-    if !shot.actor.is_null()
-        && typed_call!(leaf::FAMILY, 0x008d_8520, leaf::word_at_68(e, shot.actor)) != 0
+    if !actor.is_null()
+        && typed_call!(leaf::FAMILY, 0x008d_8520, leaf::word_at_68(e, actor)) != 0
     {
-        let ammo = current_ammo(e, shot.this, shot.actor);
+        let ammo = current_ammo(e, this, actor);
         let word = if ammo != 0 {
-            let ammo = current_ammo(e, shot.this, shot.actor);
+            let ammo = current_ammo(e, this, actor);
             typed_call!(
                 crate::ai::FAMILY,
                 0x0092_3000,

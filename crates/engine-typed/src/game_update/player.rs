@@ -4001,6 +4001,9 @@ fn update_in_frame(e: &mut Engine, this: u32, delta: f32, frame: u32) {
                         0x0070_2360,
                         interface::interface_cpp::interface_is_in_menu_mode(e)
                     ) && e.mem.u8(VIEW_TOGGLE_ALLOWED) != 0
+                        // El modo inmersivo del port es sólo en primera persona: no deja salir de ella.
+                        && !(engine_core::inmersivo::encendido()
+                            && e.mem.u8(this.wrapping_add(F_ACTUALLY_THIRD_PERSON)) == 0)
                     {
                         moved_flag = true;
                         e.mem.set_u8(VIEW_TOGGLE_HELD, 1);

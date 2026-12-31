@@ -1,4 +1,4 @@
-//! Apuntar con la mano derecha (`NVSW_MANO_APUNTA=1`, sólo en la consola): la cuenta que lleva la
+//! Apuntar con la mano derecha (el modo inmersivo, sólo en la consola): la cuenta que lleva la
 //! orientación del Joy-Con derecho a dos ángulos, y el estado que comparten el hilo del mando (los
 //! publica) y el juego (los aplica al arma y a la bala). Sin dependencias, para probarla en la PC.
 //!
@@ -6,7 +6,7 @@
 //! hacia abajo. Ejes: x a la derecha, y adelante, z arriba; las matrices van por filas y se
 //! aplican a vectores columna, como las `NiMatrix3`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 pub type Vec3 = [f32; 3];
@@ -263,11 +263,19 @@ impl Celda {
 static MANO: Celda = Celda::nueva();
 static APLICADA: Celda = Celda::nueva();
 
-/// `NVSW_MANO_APUNTA=1`, sólo en la consola. Se lee una vez.
+static ENCENDIDA: AtomicBool = AtomicBool::new(false);
+
+/// El modo inmersivo, al encenderse o apagarse.
+pub fn encender(si: bool) {
+    ENCENDIDA.store(si, Ordering::Relaxed);
+}
+
+/// Con el modo inmersivo encendido o con `NVSW_MANO_APUNTA=1` (para pruebas; se lee una vez). Sólo en la consola.
 pub fn activa() -> bool {
     static ACTIVA: OnceLock<bool> = OnceLock::new();
     cfg!(target_os = "horizon")
-        && *ACTIVA.get_or_init(|| std::env::var("NVSW_MANO_APUNTA").as_deref() == Ok("1"))
+        && (ENCENDIDA.load(Ordering::Relaxed)
+            || *ACTIVA.get_or_init(|| std::env::var("NVSW_MANO_APUNTA").as_deref() == Ok("1")))
 }
 
 /// El hilo del mando: hacia dónde apunta la mano, o `None` si no manda.

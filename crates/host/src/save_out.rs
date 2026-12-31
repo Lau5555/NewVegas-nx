@@ -24,6 +24,7 @@
 //! OneDrive's Documents or AppData is refused, and nothing is written.
 
 use engine::Engine;
+use engine_core::inmersivo::{es_aparte, CARPETA};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -36,12 +37,41 @@ fn out_dir() -> Option<&'static Path> {
             PathBuf::from(std::env::var_os("NV_SAVE_OUT")?),
             &refused_here,
         )?;
-        for name in clean_parts(&dir) {
+        for name in [dir.clone(), dir.join(CARPETA)]
+            .iter()
+            .flat_map(|d| clean_parts(d))
+        {
             println!("NV_SAVE_OUT: removed {name}, a copy cut short by an earlier run's end");
         }
         Some(dir)
     })
     .as_deref()
+}
+
+/// The folder of `dir` the save `key` goes to: the immersive mode's saves have their own
+/// (`engine_core::inmersivo`), so that they never replace the others.
+fn folder_of(dir: &Path, key: &[u8]) -> PathBuf {
+    if es_aparte(key) {
+        dir.join(CARPETA)
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// Makes the immersive mode's save folder. `false` when its saves could not be kept.
+pub fn make_immersive_folder() -> bool {
+    let Some(dir) = out_dir().map(|dir| dir.join(CARPETA)) else {
+        return false;
+    };
+    if refused_here(&dir).is_some() {
+        return false;
+    }
+    let made = dir.is_dir() || std::fs::create_dir(&dir).is_ok();
+    #[cfg(not(windows))]
+    if let Some(parent) = dir.parent() {
+        engine_platform::host_paths::forget(parent);
+    }
+    made
 }
 
 /// `NV_SAVE_OUT`'s folder `dir` unless `check` refuses it, said to the player ([`warn_refused`]).
@@ -693,11 +723,12 @@ pub fn jobs(e: &Engine, watch: &mut Watch, dir: Option<&Path>, prefs: Option<&Pa
                     .get(key)
                     .map_or(name, |entry| entry.name.clone());
                 watch.names.insert(key.clone(), name.clone());
+                let dir = folder_of(dir, key);
                 Job::Write {
                     key: key.clone(),
-                    dir: Some(dir.to_path_buf()),
                     target: dir.join(&name),
                     temporary: dir.join(format!("{name}.part")),
+                    dir: Some(dir),
                     bytes: bytes.clone(),
                     copied: Some(name),
                 }
@@ -732,7 +763,7 @@ pub fn jobs(e: &Engine, watch: &mut Watch, dir: Option<&Path>, prefs: Option<&Pa
             #[cfg(windows)]
             let _ = written;
             jobs.push(Job::Remove {
-                target: dir.join(&name),
+                target: folder_of(dir, key).join(&name),
                 name,
             });
         }
@@ -1259,6 +1290,36 @@ mod tests {
             look(&e, &mut watch, Some(&dir), None),
             vec!["NV_SAVE_OUT: copied quicksave.fos".to_string()]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn immersive_saves_go_to_their_own_folder() {
+        let dir = std::env::temp_dir().join(format!("nv-save-out-inm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut e = Engine::new();
+        let (own, other) = (
+            br"c:\scratch\saves\quicksave.fos".as_slice(),
+            br"c:\scratch\saves\inmersivo\quicksave.fos".as_slice(),
+        );
+        put(&mut e, own, b"one");
+        put(&mut e, other, b"two");
+        let mut watch = Watch::default();
+        assert_eq!(look(&e, &mut watch, Some(&dir), None).len(), 2);
+        let read = |file: PathBuf| std::fs::read(file).ok();
+        let (first, second) = (
+            dir.join("quicksave.fos"),
+            dir.join(CARPETA).join("quicksave.fos"),
+        );
+        assert_eq!(read(first.clone()).as_deref(), Some(b"one".as_slice()));
+        assert_eq!(read(second.clone()).as_deref(), Some(b"two".as_slice()));
+        let disk = &mut engine_platform::state_mut(&mut e.kernel.platform).disk;
+        disk.files.remove(other);
+        disk.deleted.insert(other.to_vec());
+        disk.changed(other);
+        look(&e, &mut watch, Some(&dir), None);
+        assert_eq!(read(first).as_deref(), Some(b"one".as_slice()));
+        assert_eq!(read(second), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

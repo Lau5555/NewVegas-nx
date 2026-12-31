@@ -819,7 +819,9 @@ fn pad_loop(mut pad: PadState) {
     let vibracion = crate::vibracion_nx::iniciar();
     let mut recorrido = Recorrido::desde_entorno();
     let mut teclado = crate::teclado_nx::Filtro::default();
-    let mut mano = crate::mano_nx::Sensor::iniciar(mark);
+    let mut mano: Option<crate::mano_nx::Sensor> = None;
+    let mut mano_pedida = false;
+    let mut desconexion = crate::mano_nx::Desconexion::default();
     let mut last = std::time::Instant::now();
     loop {
         std::thread::sleep(PAD_EVERY);
@@ -834,6 +836,18 @@ fn pad_loop(mut pad: PadState) {
         let now = std::time::Instant::now();
         let ms = now.duration_since(last).as_secs_f64() * 1000.0;
         last = now;
+        desconexion.mirar(pad.style_set, pad.attributes, in_play());
+        // Una vez por cambio: si el sensor no arranca, no se insiste en cada lectura.
+        let pedida = mando_mano::activa();
+        if pedida != mano_pedida {
+            mano_pedida = pedida;
+            if let Some(sensor) = mano.take() {
+                sensor.apagar();
+            }
+            if pedida {
+                mano = crate::mano_nx::Sensor::iniciar(mark);
+            }
+        }
         let mut sticks = pad.sticks;
         if let Some(r) = recorrido.as_mut() {
             r.sticks(now, &mut sticks);
@@ -881,6 +895,9 @@ fn pad_loop(mut pad: PadState) {
             // Con la mano en el borde la vista sigue girando, como si se empujara la palanca.
             let x = sticks[1][0] + (camara * 32767.0) as i32;
             sticks[1][0] = x.clamp(-32767, 32767);
+        }
+        if desconexion.apretar(ms) {
+            botones |= NPAD_PLUS;
         }
         feed.step(botones, sticks, ms);
     }

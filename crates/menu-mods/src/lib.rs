@@ -12,11 +12,13 @@
 //! Cada cambio se guarda en el momento, con un aviso corto, y vale desde el próximo arranque.
 //!
 //! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón. «Language», dentro de
-//! «Settings», es de [`idioma`], y los renglones nuevos de «Controls», de [`controles`].
+//! «Settings», es de [`idioma`]; los renglones nuevos de «Controls», de [`controles`], y «Immersive Mode», arriba de
+//! todo, de [`inmersivo`].
 
 mod actualizar;
 mod controles;
 mod idioma;
+mod inmersivo;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
 pub use controles::{
@@ -27,6 +29,9 @@ pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
 };
 pub use idiomas::Cual;
+pub use inmersivo::{
+    agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO,
+};
 
 use engine_core::{args, Engine};
 use idioma::{GUARDANDO, VALOR, VALOR_DE_FABRICA};
@@ -144,6 +149,7 @@ struct Estado {
     actualizar: Option<actualizar::Pagina>,
     idioma: idioma::Idioma,
     controles: controles::Controles,
+    inmersivo: inmersivo::Inmersivo,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -168,6 +174,7 @@ impl Estado {
             actualizar: None,
             idioma: idioma::Idioma::nuevo(),
             controles: controles::Controles::nuevo(),
+            inmersivo: inmersivo::Inmersivo::nuevo(),
             opciones: Vec::new(),
             textos: Vec::new(),
         }
@@ -211,7 +218,10 @@ pub fn abrir(e: &mut Engine) {
 
 /// Antes de `DoClick`: `true` si el clic era de la página y ya se atendió.
 pub fn clic(e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
-    con_estado(|s| s.clic(e, menu, codigo, tile) || s.clic_actualizar(e, menu, codigo, tile))
+    con_estado(|s| {
+        s.inmersivo.elegida(tile);
+        s.clic(e, menu, codigo, tile) || s.clic_actualizar(e, menu, codigo, tile)
+    })
 }
 
 /// Después de `DoIdle`, en cada cuadro del menú: saca el aviso cuando pasó su tiempo.

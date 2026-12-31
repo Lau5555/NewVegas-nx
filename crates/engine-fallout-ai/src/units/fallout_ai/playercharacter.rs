@@ -8686,6 +8686,7 @@ fn apply_look_input(
             && !e.get(this, PlayerCharacter::bTemp1stPerson)
             && !e.get(this, PlayerCharacter::b3rdPerson)
             && zoom < 0
+            && !engine_core::inmersivo::encendido()
             && e.call(0x005a_03f0, &args![this, 0x10u32]).u8() == 0
         {
             e.call(0x0095_0110, &args![this, 0u32]);

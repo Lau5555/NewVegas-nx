@@ -8506,6 +8506,7 @@ fn apply_look_input(
             && !e.get(this, PlayerCharacter::bTemp1stPerson)
             && !e.get(this, PlayerCharacter::b3rdPerson)
             && zoom < 0
+            && !engine_core::inmersivo::encendido()
             && typed_call!(
                 crate::game_update::FAMILY,
                 0x005a_03f0,

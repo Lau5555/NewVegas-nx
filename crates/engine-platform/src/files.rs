@@ -333,8 +333,14 @@ pub fn is_full_path(name: &[u8]) -> bool {
 }
 
 /// `name` as a full path: a relative name is in the current directory
-/// (`Kernel::current_directory`).
+/// (`Kernel::current_directory`). In the port's immersive mode a name inside the save folder is one
+/// in its own subfolder (`engine_core::inmersivo`).
 pub fn full_path(e: &Engine, name: &[u8]) -> Vec<u8> {
+    let path = plain_full_path(e, name);
+    engine_core::inmersivo::desviar(&path).unwrap_or(path)
+}
+
+fn plain_full_path(e: &Engine, name: &[u8]) -> Vec<u8> {
     if is_full_path(name) {
         return name.to_vec();
     }

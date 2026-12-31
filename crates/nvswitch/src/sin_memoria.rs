@@ -4,10 +4,11 @@
 //! `stderr.txt`, que perdió su final. Con el pedazo libre más grande al lado del total libre se distingue un heap
 //! agotado (poco libre) de uno partido (mucho libre, sin un pedazo que alcance).
 
-/// Cada cuántos informes de 30 s recorrer el heap. Cero omite sólo la consulta
-/// periódica. Ante una reserva fallida siempre se mide, independientemente de esto.
+/// Cada cuántos informes de 30 s recorrer el heap; de fábrica, cada 5 minutos: recorrerlo frena a los
+/// demás hilos 25-44 ms (medido en la b284). Cero omite sólo la consulta periódica. Ante una reserva
+/// fallida siempre se mide, independientemente de esto.
 pub fn intervalo_heap(valor: Option<&str>) -> u32 {
-    valor.and_then(|s| s.trim().parse().ok()).unwrap_or(1)
+    valor.and_then(|s| s.trim().parse().ok()).unwrap_or(10)
 }
 
 pub fn muestra_heap(cada: u32, informe: u32, medir: impl FnOnce() -> String) -> String {
@@ -85,11 +86,12 @@ mod tests {
 
     #[test]
     fn intervalo_del_heap_conserva_el_registro_normal() {
-        for valor in [None, Some(""), Some("-1"), Some("abc"), Some("4294967296"), Some("1")] {
+        for valor in [None, Some(""), Some("-1"), Some("abc"), Some("4294967296")] {
             let cada = intervalo_heap(valor);
-            assert_eq!(cada, 1);
-            assert_eq!(muestra_heap(cada, 1, || "original".into()), "original");
+            assert_eq!(cada, 10);
+            assert_eq!(muestra_heap(cada, 10, || "original".into()), "original");
         }
+        assert_eq!(intervalo_heap(Some("1")), 1);
     }
 
     #[test]

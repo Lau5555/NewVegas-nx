@@ -1361,6 +1361,7 @@ dependencies = [
  "actualizador",
  "engine-core",
  "idiomas",
+ "mando-mano",
  "mods-carpeta",
 ]
 

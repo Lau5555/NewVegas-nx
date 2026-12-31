@@ -10,6 +10,7 @@ rust-version.workspace = true
 actualizador = { path = "../actualizador" }
 engine-core = { path = "../engine-core" }
 idiomas = { path = "../idiomas" }
+mando-mano = { path = "../mando-mano" }
 mods-carpeta = { path = "../mods-carpeta" }
 
 [dev-dependencies]

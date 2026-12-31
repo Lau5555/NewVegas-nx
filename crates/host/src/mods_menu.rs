@@ -7,6 +7,9 @@
 //! «Language», inside «Settings», picks the language of the texts and that of the voices among those
 //! whose files are there (`idiomas`; it too only on the Switch host).
 //!
+//! «Immersive Mode», above everything, turns on the hand aiming of the right Joy-Con and the mode's own
+//! saves (`engine_core::inmersivo`; only on the Switch, and off at every start).
+//!
 //! A fix of the `fixes` preset ([`crate::fixes`]): **not 1:1 with FalloutNV.exe**; in the
 //! `vanilla` preset nothing here runs. The page is `crates/menu-mods`; without
 //! `mods_carpeta::instalar` (only the Switch host calls it) the menu stays as it was.
@@ -20,8 +23,8 @@ use engine::units::fallout_interface::startmenu::{
 };
 
 /// The row in [`crate::fixes::FIXES`]. `install` also registers [`menu_mods::ABRIR`],
-/// [`menu_mods::ABRIR_ACTUALIZAR`], [`menu_mods::ABRIR_IDIOMA`] and the change functions of the two
-/// languages, the new options' own functions: outside the exe's image, so they are not addresses of
+/// [`menu_mods::ABRIR_ACTUALIZAR`], [`menu_mods::ABRIR_IDIOMA`],
+/// [`menu_mods::ALTERNAR_INMERSIVO`] and the change functions of the two languages, the new options' own functions: outside the exe's image, so they are not addresses of
 /// the game's.
 pub const FIX: Fix = Fix {
     name: "Mods in the main menu",
@@ -35,8 +38,8 @@ pub const FIX: Fix = Fix {
     ],
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
               turned on and off and put in order, Settings gets a Language page for the texts \
-              and the voices, from the next start on, and Controls gets the rumble's strength \
-              and, where the build has it, motion aiming",
+              and the voices, from the next start on, and Controls gets the rumble's \
+              strength; on the Switch, an immersive mode with hand aiming and its own saves",
     install,
 };
 
@@ -73,6 +76,10 @@ fn install(e: &mut Engine) {
         let (_, f) = engine::entry!(0x7ff0_0db0, change_motion_aiming(Ptr));
         e.register(menu_mods::CAMBIAR_MANO, f);
     }
+    if !e.is_registered(menu_mods::ALTERNAR_INMERSIVO) {
+        let (_, f) = engine::entry!(0x7ff0_0dc0, toggle_immersive());
+        e.register(menu_mods::ALTERNAR_INMERSIVO, f);
+    }
 }
 
 fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
@@ -83,6 +90,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
 fn create_menu_elements(e: &mut Engine) {
     start_menu_create_menu_elements(e);
     menu_mods::agregar_opcion(e);
+    menu_mods::agregar_inmersivo(e, &IMMERSIVE);
     menu_mods::agregar_controles(e, &PAD);
 }
 
@@ -96,6 +104,7 @@ fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     start_menu_do_idle(e, this);
     menu_mods::cuadro(e);
     menu_mods::cuadro_controles(e, &PAD);
+    menu_mods::cuadro_inmersivo(e);
 }
 
 fn choose_settings(e: &mut Engine) {
@@ -124,14 +133,23 @@ fn change_voices(e: &mut Engine, option: Ptr) {
     menu_mods::cambiar_idioma(e, option.addr(), menu_mods::Cual::Voces);
 }
 
-/// The quick menu's own values, so both menus always show the same.
+fn toggle_immersive(e: &mut Engine) {
+    menu_mods::alternar_inmersivo(e, &IMMERSIVE);
+}
+
+const IMMERSIVE: menu_mods::Inmersion = menu_mods::Inmersion {
+    disponible: || cfg!(target_os = "horizon"),
+    preparar: crate::save_out::make_immersive_folder,
+};
+
+/// The quick menu's own values, so both menus always show the same. Hand aiming has no row: it is
+/// part of the immersive mode (the quick menu keeps it alone, for tests).
 const PAD: menu_mods::Mando = menu_mods::Mando {
     vibracion: panel::vibration,
     poner_vibracion: panel::set_vibration,
-    mano: || panel::experiment(MOTION_AIMING),
-    poner_mano: |on| panel::set_experiment(MOTION_AIMING, on),
+    mano: || None,
+    poner_mano: |_| false,
 };
-const MOTION_AIMING: &str = "NVSW_MANO_APUNTA";
 
 fn change_rumble(e: &mut Engine, option: Ptr) {
     menu_mods::cambiar_vibracion(e, option.addr(), &PAD);

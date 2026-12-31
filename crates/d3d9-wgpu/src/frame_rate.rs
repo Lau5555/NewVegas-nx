@@ -1267,18 +1267,26 @@ pub mod panel {
         write(&vibration_path(), &format!("{}\n", VIBRATION_NAMES[usize::from(level)])).is_ok()
     }
 
-    fn controls_path() -> PathBuf {
-        root().join("controles.txt")
+    /// Uno por personaje; el 0 conserva el nombre de cuando era uno solo.
+    fn controls_path(character: u32) -> PathBuf {
+        root().join(match character {
+            0 => "controles.txt".to_string(),
+            n => format!("controles-{n}.txt"),
+        })
     }
 
     /// b285: lo que «Controls» guarda aparte de la vibración; el texto lo arma y lo lee `mando-mano`.
-    pub fn controls() -> String {
-        std::fs::read_to_string(controls_path()).unwrap_or_default()
+    /// `None` sólo si ese personaje todavía no tiene: uno que no se pudo leer no se pisa.
+    pub fn controls(character: u32) -> Option<String> {
+        match std::fs::read_to_string(controls_path(character)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            leido => Some(leido.unwrap_or_default()),
+        }
     }
 
     /// `true` si quedó escrito.
-    pub fn set_controls(text: &str) -> bool {
-        write(&controls_path(), text).is_ok()
+    pub fn set_controls(character: u32, text: &str) -> bool {
+        write(&controls_path(character), text).is_ok()
     }
 
     fn change_vibration(level: usize) {
@@ -2802,7 +2810,7 @@ pub mod panel {
             (settings_path(), ""),
             (fallout_path(), "nv-rs"),
             (prefs_path(), ""),
-            (controls_path(), ""),
+            (controls_path(0), ""),
             (vibration_path(), ""),
             (language_path(), ""),
         ]

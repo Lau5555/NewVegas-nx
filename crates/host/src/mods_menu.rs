@@ -109,7 +109,7 @@ fn install(e: &mut Engine) {
         e.register(menu_mods::ABRIR_JUGABILIDAD, f);
         let (_, f) = engine::entry!(0x7ff0_0e40, change_gameplay(Ptr));
         e.register(menu_mods::CAMBIAR_JUGABILIDAD, f);
-        menu_mods::leer_jugabilidad(&panel::controls());
+        menu_mods::leer_jugabilidad(&panel::controls(0).unwrap_or_default());
     }
     if !e.is_registered(menu_mods::ALTERNAR_INMERSIVO) {
         let (_, f) = engine::entry!(0x7ff0_0dc0, toggle_immersive());
@@ -262,9 +262,9 @@ const GAMEPLAY: menu_mods::Panel = menu_mods::Panel {
 };
 
 fn save_gameplay() -> Result<(), String> {
-    match panel::set_controls(&menu_mods::jugabilidad_escrita()) {
+    match panel::set_controls(engine_core::inmersivo::personaje(), &menu_mods::jugabilidad_escrita()) {
         true => Ok(()),
-        false => Err("controles.txt was not written".into()),
+        false => Err("the Tweaks file was not written".into()),
     }
 }
 
@@ -283,7 +283,23 @@ const SAVES: menu_mods::Partidas = menu_mods::Partidas {
     disponible: || cfg!(target_os = "horizon"),
     carpeta: crate::save_out::mode_folder,
     preparar: crate::save_out::make_character_folder,
+    ajustes: character_settings,
 };
+
+/// Each character has their own Tweaks. One without a file starts from character 0's, or from the
+/// ones in use if it is new, and keeps them from then on whatever the others change.
+fn character_settings(n: u32, new: bool) {
+    let own = if new { None } else { panel::controls(n) };
+    if let Some(text) = own {
+        return menu_mods::leer_jugabilidad(&text);
+    }
+    if !new {
+        menu_mods::leer_jugabilidad(&panel::controls(0).unwrap_or_default());
+    }
+    if new || n != 0 {
+        panel::set_controls(n, &menu_mods::jugabilidad_escrita());
+    }
+}
 
 /// The vibration is the quick menu's own value, so both menus always show the same.
 const PAD: menu_mods::Mando = menu_mods::Mando {

@@ -49,6 +49,8 @@ pub struct Partidas {
     pub carpeta: fn(bool) -> Option<PathBuf>,
     /// Deja lista la carpeta de un personaje. `false` si no se podrían guardar.
     pub preparar: fn(bool, u32) -> bool,
+    /// Pone los ajustes de «Tweaks» de un personaje. Con `true` es nuevo: empieza con los que están puestos.
+    pub ajustes: fn(u32, bool),
 }
 
 struct Frases {
@@ -298,14 +300,15 @@ impl Estado {
         let sirve = |&n: &u32| ranuras.iter().any(|r| r.numero == n) || (n == activo && hay_partidas(e));
         let nuevo = usado.filter(sirve).or_else(|| ranuras.iter().max_by_key(|r| r.fecha).map(|r| r.numero));
         let nuevo = nuevo.unwrap_or(0);
-        nuevo != activo && self.usar_personaje(e, nuevo)
+        nuevo != activo && self.usar_personaje(e, p, nuevo, false)
     }
 
-    fn usar_personaje(&mut self, e: &mut Engine, n: u32) -> bool {
+    fn usar_personaje(&mut self, e: &mut Engine, p: &Partidas, n: u32, nuevo: bool) -> bool {
         let carpeta = carpeta_de_partidas(e);
         let bien = modo::elegir_personaje(n, &carpeta);
         if bien {
             self.personajes.usado[usize::from(modo::encendido())] = Some(n);
+            (p.ajustes)(n, nuevo);
         }
         bien
     }
@@ -319,7 +322,7 @@ impl Estado {
         self.personajes.ranuras = listar((p.carpeta)(inmersivo));
         let ocupados = self.personajes.numeros();
         let libre = (0..=modo::ULTIMO_PERSONAJE).find(|n| !ocupados.contains(n));
-        let hecho = libre.is_some_and(|n| (p.preparar)(inmersivo, n) && self.usar_personaje(e, n));
+        let hecho = libre.is_some_and(|n| (p.preparar)(inmersivo, n) && self.usar_personaje(e, p, n, true));
         if hecho {
             // Si muere antes de guardar, el juego no tiene que volver a una partida del otro.
             leer_partidas(e);
@@ -406,7 +409,7 @@ impl Estado {
             todos.iter().rfind(|&&n| n < activo).or(todos.last())
         };
         let siguiente = siguiente.copied().unwrap_or(0);
-        if siguiente == activo || !self.usar_personaje(e, siguiente) {
+        if siguiente == activo || !self.usar_personaje(e, p, siguiente, false) {
             return;
         }
         // Como al salir de la página: las filas nombran partidas que dejan de existir al leer las otras.

@@ -149,6 +149,16 @@ pub fn poner_adaptable(si: bool) {
     ADAPTABLE.store(si, Relaxed);
 }
 
+impl AlApuntar {
+    /// Lo que corresponde ahora: sin la mano no hay a quién seguir, pero apagada es apagada siempre.
+    pub fn con_la_mano(self, activa: bool) -> Self {
+        match self {
+            Self::Sigue if !activa => Self::Estandar,
+            otro => otro,
+        }
+    }
+}
+
 pub fn al_apuntar() -> AlApuntar {
     match AL_APUNTAR.load(Relaxed) {
         1 => AlApuntar::Apagada,
@@ -181,6 +191,16 @@ pub fn escribir() -> String {
         u8::from(a.alternar),
         a.suavizado
     )
+}
+
+/// Todo lo que se guarda, como sin archivo.
+pub fn de_fabrica() {
+    poner_apuntar(false);
+    poner_sensibilidad(SENSIBILIDAD_DE_FABRICA);
+    poner_campo(0);
+    poner_adaptable(false);
+    poner_al_apuntar(AlApuntar::Sigue as u8);
+    cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);
 }
 
 /// Pone lo guardado. Lo que falte o no se entienda queda como venía.
@@ -221,6 +241,13 @@ mod pruebas {
 
     /// Una sola prueba: el estado es de todo el proceso.
     #[test]
+    fn apagada_vale_tambien_sin_la_mano() {
+        use AlApuntar::{Apagada, Estandar, Sigue};
+        assert_eq!([Sigue, Apagada, Estandar].map(|m| m.con_la_mano(false)), [Estandar, Apagada, Estandar]);
+        assert_eq!([Sigue, Apagada, Estandar].map(|m| m.con_la_mano(true)), [Sigue, Apagada, Estandar]);
+    }
+
+    #[test]
     fn se_guarda_y_se_lee_igual() {
         assert_eq!(por_grado(), 2.0, "de fábrica, el doble que la mano");
         // Un archivo de antes de «Tweaks» deja los gestos como estaban.
@@ -238,7 +265,8 @@ mod pruebas {
         };
         cambiar_ajustes(|a| *a = otros);
         let texto = escribir();
-        cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);
+        de_fabrica();
+        assert_eq!((ajustes(), apuntar(), por_grado()), (Ajustes::DE_FABRICA, false, 2.0));
         leer(&texto);
         assert_eq!(ajustes(), otros);
         cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);

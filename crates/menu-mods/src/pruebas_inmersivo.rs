@@ -75,7 +75,7 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
 
     // Sin dónde guardar no se enciende, y el menú sigue andando.
     p.s.inmersivo.elegida(FILA);
-    let personajes = Partidas { disponible: || true, carpeta: |_| None, preparar: |_, _| false };
+    let personajes = Partidas { disponible: || true, carpeta: |_| None, preparar: |_, _| false, ajustes: |_, _| {} };
     let sin_sd = Inmersion { disponible: || true, preparar: || false };
     p.s.alternar_inmersivo(&mut p.e, &sin_sd, &personajes, f);
     assert!(!modo::encendido() && leidas.get() == 0);

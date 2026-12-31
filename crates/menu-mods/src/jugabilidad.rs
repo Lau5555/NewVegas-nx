@@ -260,8 +260,9 @@ pub fn jugabilidad_escrita() -> String {
     opciones::escribir()
 }
 
-/// Lo guardado, al arrancar.
+/// Lo guardado, al arrancar o al cambiar de personaje. Lo que falte queda de fábrica, no como lo tenía el otro.
 pub fn leer_jugabilidad(texto: &str) {
+    opciones::de_fabrica();
     opciones::leer(texto);
 }
 

@@ -16,6 +16,7 @@ const RESALTADA: u32 = 0x4010;
 
 thread_local! {
     static CARPETA: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
+    static AJUSTES: RefCell<Vec<(u32, bool)>> = const { RefCell::new(Vec::new()) };
     static ENTRA: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -26,6 +27,7 @@ const PARTIDAS: Partidas = Partidas {
         let c = CARPETA.with_borrow(|c| c.join(modo::carpeta_de_personaje(n)));
         ENTRA.get() && std::fs::create_dir_all(c).is_ok()
     },
+    ajustes: |n, nuevo| AJUSTES.with_borrow_mut(|a| a.push((n, nuevo))),
 };
 
 fn cabecera(nombre: &[u8]) -> Vec<u8> {
@@ -131,6 +133,7 @@ fn cada_personaje_tiene_su_lugar_y_se_pasa_de_uno_a_otro() {
     // Una partida nueva va aparte, y no queda ninguna del otro para volver al morir.
     p.s.personaje_nuevo(&mut p.e, &PARTIDAS);
     assert_eq!((modo::personaje(), cuenta.get()), (1, (1, 0)));
+    assert_eq!(AJUSTES.take(), [(1, true)], "empieza con los ajustes puestos");
     assert!(!inmersivo::hay_partidas(&p.e));
     // Empezar otra vez sin haber guardado usa el mismo lugar.
     p.s.personaje_nuevo(&mut p.e, &PARTIDAS);
@@ -227,6 +230,8 @@ fn izquierda_y_derecha_cambian_y_la_fila_muestra_la_ultima_partida() {
         p.cuadro();
         assert!(p.texto(FILA).starts_with(&[b'<', b' ', b'A' + quien as u8, b' ']));
     }
+    let puestos = [(1, false), (2, false), (0, false), (2, false), (1, false), (0, false)];
+    assert!(AJUSTES.take().ends_with(&puestos), "cada uno con sus ajustes");
     assert!(!p.s.mando_personajes(&mut p.e, menu, 1), "arriba y abajo son del juego");
 
     // La lista: la fila, la partida más nueva y otra.

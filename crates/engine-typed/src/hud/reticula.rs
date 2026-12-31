@@ -44,7 +44,7 @@ static ESTADO_ACTUAL: Mutex<Estado> =
 pub fn actualizar(e: &mut Engine, hud: u32) {
     let adaptable = opciones::adaptable();
     let mano = mando_mano::aplicada().filter(|_| mando_mano::activa());
-    let modo = mano.map_or(AlApuntar::Estandar, |_| opciones::al_apuntar());
+    let modo = opciones::al_apuntar().con_la_mano(mano.is_some());
     let tile = e.mem.u32(hud + RETICULA);
     // El motor se llama sin el candado: `actualizar` corre sólo en el hilo del juego.
     let mut estado = std::mem::replace(

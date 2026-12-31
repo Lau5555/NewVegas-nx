@@ -1605,7 +1605,11 @@ fn fire_from_node(e: &mut Engine, shot: &mut Fire) {
         e.mem.set_f32(frame + FIRE_ANGLE_X, looking);
         // Con «Apuntar con el mando» la bala sale hacia donde la mano llevó el arma.
         if mode == 0 && mando_mano::activa() {
-            if let Some(mano) = mando_mano::aplicada() {
+            // Una arrojadiza sale después de soltar el gatillo: va hacia donde la mano la soltó.
+            let soltada = mando_mano::gestos::tiro()
+                .filter(|_| mando_mano::gestos::arma().arrojadiza)
+                .map(|tiro| tiro.hacia);
+            if let Some(mano) = soltada.or_else(mando_mano::aplicada) {
                 let [giro, cabeceo] = mando_mano::angulos_de_tiro(looking, mano);
                 e.mem.set_f32(frame + FIRE_ANGLE_Z, angle + giro);
                 e.mem.set_f32(frame + FIRE_ANGLE_X, cabeceo);

@@ -7,7 +7,7 @@ use super::FAMILY;
 use engine_core::abi::RetVal;
 use engine_core::ptr::Ptr;
 use engine_core::{args, typed_call, Engine};
-use mando_mano::gestos::{self, Arma};
+use mando_mano::gestos::{self, Arma, Fuerza};
 use mando_mano::{Angulos, Mat3, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -29,11 +29,17 @@ const UNA_MANO: i32 = 1;
 /// Pistolas, y lo que se tira o se deja en el suelo.
 const PISTOLAS: std::ops::RangeInclusive<i32> = 3..=4;
 const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
+/// En `ucControlsDisabled`: un guion no deja pelear.
+const PELEAR: u32 = 8;
 const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
 
 /// El hueso que lleva el arma y cuánto se corre en el mundo.
-static HUESO: AtomicU32 = AtomicU32::new(0);
-static CORRIDO: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static HUESO: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+static CORRIDO: [[AtomicU32; 3]; 3] = [const { [const { AtomicU32::new(0) }; 3] }; 3];
+/// Cada lugar de [`HUESO`]: el que lleva el arma y los dos brazos.
+const DEL_ARMA: usize = 0;
+const DERECHO: usize = 1;
+const IZQUIERDO: usize = 2;
 /// De 0 a 1: cuánto se está mirando por la mira de hierro.
 static EN_EL_OJO: AtomicU32 = AtomicU32::new(0);
 
@@ -42,7 +48,7 @@ static EN_EL_OJO: AtomicU32 = AtomicU32::new(0);
 struct Puesto {
     arma: Option<Angulos>,
     brazo: bool,
-    /// El brazo derecho ladeado aparte del arma.
+    /// El brazo derecho ladeado o adelantado aparte del arma.
     derecho: bool,
 }
 static PUESTO: Mutex<Puesto> = Mutex::new(Puesto { arma: None, brazo: false, derecho: false });
@@ -70,6 +76,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     if arma.guardada {
         soltar(e, this);
     }
+    golpear(e, this, arma);
     let vista = gestos::tomar_vista();
     if let Some([giro, cabeceo]) = vista.filter(|_| e.mem.u32(VATS_MODE) == 0) {
         typed_call!(
@@ -81,6 +88,46 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
             FAMILY,
             0x0093_1d30,
             super::mobile_object::turn_by(e, crate::word_as(this), crate::word_as(giro))
+        );
+    }
+}
+
+/// Los golpes de cada mano, con los puños o un arma de una mano: el golpe del juego (daño, sonido y lo
+/// que haya adelante) sin su animación, porque el brazo ya lo movió el jugador.
+fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
+    let golpes = gestos::tomar_golpes();
+    if !arma.suelta
+        || arma.guardada
+        || golpes == [None; 2]
+        || mando_mano::mano().is_none()
+        || e.mem.u32(VATS_MODE) != 0
+        || typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PELEAR)
+        )
+    {
+        return;
+    }
+    for golpe in golpes.into_iter().flatten() {
+        // Atacando con el gatillo, recargando, cubriéndose o cambiando de arma, manda el juego.
+        let haciendo = typed_call!(
+            FAMILY,
+            0x008a_7570,
+            super::actor_steps::anim_action(e, crate::word_as(this))
+        );
+        if haciendo != -1 {
+            return;
+        }
+        typed_call!(
+            FAMILY,
+            0x0089_9200,
+            super::actor_p3::fn_00899200(
+                e,
+                crate::word_as(this),
+                crate::word_as(u32::from(golpe == Fuerza::Fuerte)),
+                crate::word_as(1u32)
+            )
         );
     }
 }
@@ -119,14 +166,16 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         0x0070_9cc0,
         crate::interface::interface_cpp_p3::fn_00709cc0(e)
     );
+    let en_tercera = e.get(this, PlayerCharacter::b3rdPerson) != 0;
     Arma {
         con_mira: !de_golpe && tiene_mira(e, proceso, arma),
         // En tercera persona tampoco se ve el arma de la mano: también se mueve la vista.
-        en_la_mira: mira_visible || e.get(this, PlayerCharacter::b3rdPerson) != 0,
+        en_la_mira: mira_visible || en_tercera,
         de_golpe,
         una_mano,
         otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
         arrojadiza: LANZADAS.contains(&clase),
+        suelta: de_golpe && clase <= UNA_MANO && !en_tercera,
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,
     }
@@ -189,7 +238,8 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
         return;
     }
     // Con los puños sueltos cada brazo se ladea por su cuenta.
-    let ladeo = if sueltos(e, this, gestos::arma()) { 0.0 } else { gestos::ladeo()[0] };
+    let suelto = sueltos(e, this, gestos::arma());
+    let ladeo = if suelto { 0.0 } else { gestos::ladeo()[0] };
     let vista = leer(e, raiz + 0x68);
     let padre = leer(e, padre + 0x68);
     let local = leer(e, hueso + 0x34);
@@ -200,7 +250,8 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
     escribir(e, WOBBLE_RESULT_MATRIX, mando_mano::producto(giro, pulso));
     mando_mano::aplicar(Some(mano));
     let adelante = mando_mano::desviar(vista.map(|f| f[1]), mano);
-    let [cuanto, _] = gestos::avance();
+    // Sueltos, cada brazo avanza por su lado: ver `terminar`.
+    let cuanto = if suelto { 0.0 } else { gestos::avance()[0] };
     let quieto = if ladeo == 0.0 {
         [0.0; 3]
     } else {
@@ -209,10 +260,29 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
         let recto = mando_mano::producto(mando_mano::producto(padre, local), recto);
         sin_correrse(e, this, raiz, hueso, vista, recto, mano, ladeo)
     };
-    for ((lugar, eje), ladeado) in CORRIDO.iter().zip(adelante).zip(quieto) {
-        lugar.store((eje * cuanto + ladeado).to_bits(), Relaxed);
+    correr(DEL_ARMA, hueso, std::array::from_fn(|i| adelante[i] * cuanto + quieto[i]));
+}
+
+/// Desde ahora `hueso` se dibuja corrido.
+fn correr(cual: usize, hueso: u32, cuanto: Vec3) {
+    for (lugar, eje) in CORRIDO[cual].iter().zip(cuanto) {
+        lugar.store(eje.to_bits(), Relaxed);
     }
-    HUESO.store(hueso, Relaxed);
+    HUESO[cual].store(hueso, Relaxed);
+}
+
+/// Adelanta un brazo suelto hacia donde apunta su mano.
+fn adelantar(e: &mut Engine, this: Ptr<PlayerCharacter>, cual: usize, hacia: Angulos, cuanto: f32) {
+    let nombre = if cual == DERECHO { BRAZO_DERECHO } else { BRAZO_IZQUIERDO };
+    let hueso = if cuanto == 0.0 { None } else { hueso_con_mezcla(e, this, nombre) };
+    match hueso {
+        Some((hueso, _)) => {
+            let vista = primera_persona(e, this);
+            let adelante = leer(e, vista + 0x68).map(|f| f[1]);
+            correr(cual, hueso, mando_mano::desviar(adelante, hacia).map(|eje| eje * cuanto));
+        }
+        None => HUESO[cual].store(0, Relaxed),
+    }
 }
 
 /// Lo que hay que correr el hueso ladeado para que gire en su lugar: sobre la mano que lleva el arma
@@ -293,13 +363,25 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         otro_brazo(e, this, antes.arma, derecha, izquierda);
     }
     let ladeo = if suelto { gestos::ladeo()[0] } else { 0.0 };
-    if ladeo != 0.0 || antes.derecho {
+    let [avance, avance_izquierdo] = if suelto { gestos::avance() } else { [0.0; 2] };
+    let derecho = ladeo != 0.0 || avance != 0.0;
+    if derecho || antes.derecho {
         if let Some((hueso, mezcla)) = hueso_con_mezcla(e, this, BRAZO_DERECHO) {
             let giro = ladeo_del_brazo(e, this, hueso, MANO_DERECHA, ladeo);
             poner_giro(e, mezcla, giro);
         }
     }
-    anotar(Puesto { arma: Some(derecha), brazo: izquierda.is_some(), derecho: ladeo != 0.0 });
+    adelantar(e, this, DERECHO, derecha, avance);
+    // Agarrando algo, lo que se acerca o se aleja es lo agarrado.
+    let punio = mando_mano::izquierda().filter(|_| !arma.una_mano && !gestos::agarrando());
+    adelantar(
+        e,
+        this,
+        IZQUIERDO,
+        punio.unwrap_or_default(),
+        punio.map_or(0.0, |_| avance_izquierdo),
+    );
+    anotar(Puesto { arma: Some(derecha), brazo: izquierda.is_some(), derecho });
 }
 
 /// El giro propio del brazo `hueso` para que su mano se ladee sin cambiar de lugar.
@@ -363,7 +445,9 @@ fn poner_giro(e: &mut Engine, mezcla: u32, giro: Option<Mat3>) {
 
 /// Deja los brazos como los pone el juego. Sin esto el último giro quedaría en el Pip-Boy, por ejemplo.
 fn soltar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
-    HUESO.store(0, Relaxed);
+    for hueso in &HUESO {
+        hueso.store(0, Relaxed);
+    }
     mando_mano::aplicar(None);
     let antes = puesto();
     let puestos = [
@@ -381,10 +465,10 @@ fn soltar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     anotar(Puesto::default());
 }
 
-/// Lo que hay que correr `hueso` en el mundo, si es el que lleva el arma.
+/// Lo que hay que correr `hueso` en el mundo, si es el que lleva el arma o un brazo suelto.
 pub fn corrido(hueso: u32) -> Option<[f32; 3]> {
-    (hueso != 0 && HUESO.load(Relaxed) == hueso)
-        .then(|| [0, 1, 2].map(|i| f32::from_bits(CORRIDO[i].load(Relaxed))))
+    let cual = HUESO.iter().position(|h| hueso != 0 && h.load(Relaxed) == hueso)?;
+    Some([0, 1, 2].map(|i| f32::from_bits(CORRIDO[cual][i].load(Relaxed))))
 }
 
 fn primera_persona(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {

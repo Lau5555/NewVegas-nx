@@ -5147,6 +5147,14 @@ pub fn fn_009bca60(
                 let value = (x87_step(value as f64) * e.mem.f32(scale) as f64
                     + e.mem.f32(offset) as f64)
                     .single();
+                // Con «Apuntar con el mando» la fuerza es la del envión de la mano al soltarla.
+                let value = match mando_mano::gestos::tomar_tiro() {
+                    Some(tiro) if mando_mano::activa() => {
+                        let minima = e.mem.f32(offset).clamp(0.0, 1.0);
+                        minima + (1.0 - minima) * tiro.fuerza
+                    }
+                    _ => value,
+                };
                 let clamped = to_float(f64::from(typed_call!(
                     crate::draw_f::FAMILY,
                     0x0040_ebd0,

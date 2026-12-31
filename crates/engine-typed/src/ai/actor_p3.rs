@@ -9807,20 +9807,25 @@ pub fn fn_00899200(e: &mut Engine, this: Ptr<Actor>, flag_a: u8, flag_b: u8) {
         {
             let process = e.get(this, Actor::pCurrentProcess).addr();
             let sequence = e.vcall(process, PROCESS_SLOT_ANIM_SEQUENCE, &args![]).u32();
-            let transform = engine_core::typed_call!(
-                crate::animation::FAMILY,
-                0x0048_f7f0,
-                crate::animation::anim_object::sequence_group(e, crate::word_as(sequence))
-            )
-            .addr();
-            match typed_call!(
-                animation::FAMILY,
-                0x005f_2420,
-                animation::anim_group::kind(e, word_as(transform))
-            )
-            .into_ret()
-            .u32()
-            {
+            // No es del juego original: el golpe de la mano (`manos.rs`) llega sin ninguna animación.
+            let group = if sequence == 0 {
+                0
+            } else {
+                let transform = engine_core::typed_call!(
+                    crate::animation::FAMILY,
+                    0x0048_f7f0,
+                    crate::animation::anim_object::sequence_group(e, crate::word_as(sequence))
+                )
+                .addr();
+                typed_call!(
+                    animation::FAMILY,
+                    0x005f_2420,
+                    animation::anim_group::kind(e, word_as(transform))
+                )
+                .into_ret()
+                .u32()
+            };
+            match group {
                 0x38 | 0x64 | 0x65 => kind = 1,
                 0x3e => kind = 2,
                 _ => {}

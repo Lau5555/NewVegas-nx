@@ -18,19 +18,19 @@ pub type Mat3 = [Vec3; 3];
 /// `[giro, cabeceo]`.
 pub type Angulos = [f32; 2];
 
-const GRADO: f32 = std::f32::consts::PI / 180.0;
+use std::f32::consts::PI;
+const GRADO: f32 = PI / 180.0;
 /// Hasta dónde se mueve el arma respecto de la vista (con 35 y 25 el brazo se iba de la pantalla).
 pub const LIMITE: Angulos = [24.0 * GRADO, 18.0 * GRADO];
+/// Lo que se le suma a [`LIMITE`] al golpear o tirar.
+const AMPLIO: f32 = 0.6;
 /// Más allá de esto la mano está descansando, no apuntando: el arma vuelve al centro. El brazo se
 /// descansa hacia abajo; hacia arriba se le da más lugar.
 const DESCANSO_GIRO: f32 = 75.0 * GRADO;
 const DESCANSO_ABAJO: f32 = 50.0 * GRADO;
 const DESCANSO_ARRIBA: f32 = 75.0 * GRADO;
-/// Hasta dónde se ladea el brazo al girar la muñeca, y cuánto se gira sin querer al apuntar.
-pub const LIMITE_LADEO: f32 = 45.0 * GRADO;
+/// Lo que la muñeca gira sin querer al apuntar. Desde el triple, el brazo se ladea lo mismo que ella.
 const ZONA_LADEO: f32 = 4.0 * GRADO;
-/// Casi dado vuelta, el signo del ladeo salta de un lado al otro: sigue del lado en que estaba.
-const DADO_VUELTA: f32 = 120.0 * GRADO;
 /// Desde esta parte del límite la mano empieza a mover la cámara, y en cuánto más llega al máximo.
 const BORDE: f32 = 0.8;
 const ANCHO_BORDE: f32 = 10.0 * GRADO;
@@ -85,6 +85,8 @@ pub struct Mano {
     anterior: Option<Mat3>,
     /// Lo que el arma gira de más (o de menos) por cada grado de la mano; en 0 la sigue igual.
     de_mas: f32,
+    /// Lo que se agranda [`LIMITE`]: un golpe es más amplio que apuntar.
+    alcance_de_mas: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -140,6 +142,11 @@ fn ladeo_de(adelante: Vec3, derecha: Vec3) -> f32 {
     (-punto(derecha, arriba)).atan2(punto(derecha, [x, y, 0.0]))
 }
 
+/// El mismo ángulo, entre -180 y 180 grados.
+fn media_vuelta(angulo: f32) -> f32 {
+    angulo - (angulo / (2.0 * PI)).round() * 2.0 * PI
+}
+
 /// Un paso del filtro, con la misma respuesta aunque el hilo del mando se atrase.
 fn filtrar(actual: f32, meta: f32, ms: f32) -> f32 {
     let falta = meta - actual;
@@ -165,6 +172,11 @@ impl Mano {
     /// Cuánto gira el arma por cada grado de la mano ([`opciones::por_grado`]). Dura hasta que se cambie.
     pub fn poner_sensibilidad(&mut self, por_grado: f32) {
         self.de_mas = por_grado - 1.0;
+    }
+
+    /// Con `amplio` la mano llega más lejos: para golpear y tirar, no para apuntar.
+    pub fn poner_amplio(&mut self, amplio: bool) {
+        self.alcance_de_mas = if amplio { AMPLIO } else { 0.0 };
     }
 
     fn por_grado(&self) -> f32 {
@@ -212,29 +224,30 @@ impl Mano {
         let ladeo = ladeo_de(v, aplicar_a(al_mundo, derecha));
         let ladeo = if descansa {
             0.0
-        } else if ladeo.abs() > DADO_VUELTA && self.ladeo != 0.0 {
-            LIMITE_LADEO.copysign(self.ladeo)
         } else {
-            sin_temblor(ladeo, ZONA_LADEO, LIMITE_LADEO)
+            (sin_temblor(ladeo, ZONA_LADEO, PI).abs() * 1.5).min(ladeo.abs()).copysign(ladeo)
         };
-        self.ladeo = filtrar(self.ladeo, ladeo, ms);
+        // Por el lado más corto: dando la vuelta entera pasa de 180 a -180 sin desandar el camino.
+        let meta = self.ladeo + media_vuelta(ladeo - self.ladeo);
+        self.ladeo = media_vuelta(filtrar(self.ladeo, meta, ms));
         if ladeo == 0.0 && self.ladeo.abs() < 0.05 * GRADO {
             self.ladeo = 0.0;
         }
         // El pulso se filtra sobre la mano, antes de la sensibilidad: así se siente igual con cualquiera.
         let por_grado = self.por_grado();
+        let alcance = 1.0 + self.alcance_de_mas;
         let objetivo = if descansa {
             [0.0; 2]
         } else {
             [
-                sin_temblor(giro, ZONA_MUERTA, LIMITE[0] / por_grado),
-                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1] / por_grado),
+                sin_temblor(giro, ZONA_MUERTA, LIMITE[0] * alcance / por_grado),
+                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1] * alcance / por_grado),
             ]
         };
         for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
             *actual = filtrar(*actual, meta, ms);
         }
-        let camara = if descansa { [0.0; 2] } else { [camara(giro * por_grado, 0), camara(cabeceo * por_grado, 1)] };
+        let camara = if descansa { [0.0; 2] } else { [camara(giro * por_grado / alcance, 0), camara(cabeceo * por_grado / alcance, 1)] };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
         let marca = aplicar_a(al_mundo, muestra.aceleracion);
         let propia = [-marca[0], -marca[1], -marca[2] - 1.0];

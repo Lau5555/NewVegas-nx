@@ -278,7 +278,7 @@ fn girar_la_muneca_ladea_sin_mover_la_punteria() {
         for mano in [[0.0; 2], [15.0 * GRADO, -10.0 * GRADO]] {
             let derecho = ladeada(agarre, mano, 0.0);
             assert_eq!(derecho.ladeo, 0.0, "apuntar no ladea");
-            for (gira, espera) in [(30.0, 26.0), (-30.0, -26.0), (3.0, 0.0), (80.0, 45.0), (-170.0, -45.0)] {
+            for (gira, espera) in [(30.0, 30.0), (-30.0, -30.0), (3.0, 0.0), (8.0, 6.0), (80.0, 80.0), (-170.0, -170.0)] {
                 let s = ladeada(agarre, mano, gira);
                 assert!((s.ladeo / GRADO - espera).abs() < 0.2, "{gira} dio {}", s.ladeo / GRADO);
                 assert!(cerca(s.mano[0], derecho.mano[0]) && cerca(s.mano[1], derecho.mano[1]));
@@ -288,14 +288,34 @@ fn girar_la_muneca_ladea_sin_mover_la_punteria() {
 }
 
 #[test]
-fn dado_vuelta_no_salta_de_lado() {
-    let mut m = Mano::default();
-    m.paso(&lectura(UNO), 10.0, false);
-    for gira in 0..230 {
-        let s = m.paso(&lectura(ladeado(gira as f32 * GRADO)), 10.0, false).unwrap();
-        assert!(s.ladeo >= 0.0, "{gira}: {}", s.ladeo);
+fn la_muneca_da_la_vuelta_entera_sin_saltos() {
+    for lado in [1.0, -1.0] {
+        let mut m = Mano::default();
+        m.paso(&lectura(UNO), 10.0, false);
+        let mut antes = 0.0;
+        for gira in 0..=720 {
+            let s = m.paso(&lectura(ladeado(lado * gira as f32 * GRADO)), 10.0, false).unwrap();
+            let paso = media_vuelta(s.ladeo - antes) * lado / GRADO;
+            assert!((-0.01..4.0).contains(&paso), "{gira}: {paso}");
+            antes = s.ladeo;
+        }
+        for _ in 0..200 {
+            m.paso(&lectura(UNO), 10.0, false);
+        }
+        assert_eq!(m.ladeo, 0.0, "y vuelve a quedar derecha");
     }
-    assert!(cerca(m.ladeo, LIMITE_LADEO));
+}
+
+#[test]
+fn para_golpear_la_mano_llega_mas_lejos() {
+    let hasta = |amplio: bool| {
+        let mut m = Mano::default();
+        m.poner_amplio(amplio);
+        m.paso(&lectura(UNO), 10.0, false);
+        let lejos = lectura(rotacion([60.0 * GRADO, 0.0]));
+        (0..200).map(|_| m.paso(&lejos, 10.0, false).unwrap()).last().unwrap().mano[0]
+    };
+    assert!(cerca(hasta(false), LIMITE[0]) && cerca(hasta(true), LIMITE[0] * 1.6));
 }
 
 /// El cañón apunta a lo mismo, la mano no se corre y la derecha del arma baja.

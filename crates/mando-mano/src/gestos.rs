@@ -3,8 +3,9 @@
 //! dice qué lleva el jugador con [`publicar_arma`].
 
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Lo que se puede alejar o acercar la mano, en metros, y a cuántas unidades del juego equivale uno.
 const ALCANCE: f32 = 0.25;
@@ -31,6 +32,23 @@ const SALTO: f32 = 20.0 * GRADO;
 const GOLPE: f32 = 1.8;
 const APRETADO_MS: f32 = 100.0;
 const ESPERA_MS: f32 = 350.0;
+/// Un corte, en radianes por segundo de la punta: girar la muñeca sin moverla no cuenta.
+const CORTE: f32 = 9.0;
+/// Cuántas veces [`GOLPE`] o [`CORTE`] es un golpe fuerte, y cuánto se sigue midiendo para saberlo.
+const FUERTE: f32 = 2.0;
+const MIDIENDO_MS: f32 = 50.0;
+/// Lo que hay que esperar después de uno suave y de uno fuerte.
+const ESPERAS_MS: [f32; 2] = [300.0, 600.0];
+/// Moviendo el arma así de rápido se está pegando: la vista no gira con la mano.
+const PEGANDO: f32 = 2.0;
+
+/// Lo que hay que mover la mano para tirar con toda la fuerza: gravedades y radianes por segundo.
+const TIRO_FUERTE: [f32; 2] = [4.0, 14.0];
+/// Con menos que esta parte no hubo gesto y la fuerza la pone el juego.
+const TIRO_MINIMO: f32 = 0.12;
+/// Lo que tarda en olvidarse el envión, y lo que vale un tiro hasta que el arma sale de la mano.
+const ENVION_MS: f32 = 150.0;
+const VIGENCIA_DEL_TIRO: Duration = Duration::from_secs(3);
 
 /// Qué lleva el jugador.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,12 +64,14 @@ pub struct Arma {
     /// Se lleva con una sola mano (también pistolas y arrojadizas): la izquierda puede agarrar.
     pub otra_libre: bool,
     pub arrojadiza: bool,
+    /// Puños o un arma de golpe de una mano, en primera persona: pega el movimiento, sin animación.
+    pub suelta: bool,
     pub guardada: bool,
     /// «Invert Y» del juego.
     pub invertida: bool,
 }
 
-static ARMA: AtomicU8 = AtomicU8::new(0);
+static ARMA: AtomicU16 = AtomicU16::new(0);
 static AVANCE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 /// Hay delante algo que la mano izquierda puede agarrar; el mando la quiere cerrada; el juego la cerró.
 static AGARRABLE: AtomicBool = AtomicBool::new(false);
@@ -64,8 +84,9 @@ static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 pub fn publicar_arma(a: Arma) {
     let todas = [
         a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano, a.otra_libre,
+        a.suelta,
     ];
-    ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u8::from(si)), Relaxed);
+    ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u16::from(si)), Relaxed);
 }
 
 pub fn arma() -> Arma {
@@ -80,7 +101,64 @@ pub fn arma() -> Arma {
         invertida: si(5),
         una_mano: si(6),
         otra_libre: si(7),
+        suelta: si(8),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Fuerza {
+    Suave = 1,
+    Fuerte,
+}
+
+static GOLPES: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
+
+/// El hilo del mando: lo que pegó cada mano, la derecha primero.
+pub fn publicar_golpes(manos: [Option<Fuerza>; 2]) {
+    for (lugar, golpe) in GOLPES.iter().zip(manos) {
+        if let Some(golpe) = golpe {
+            lugar.fetch_max(golpe as u8, Relaxed);
+        }
+    }
+}
+
+/// El juego: los golpes que todavía no dio. Una sola vez.
+pub fn tomar_golpes() -> [Option<Fuerza>; 2] {
+    [0, 1].map(|i| match GOLPES[i].swap(0, Relaxed) {
+        0 => None,
+        1 => Some(Fuerza::Suave),
+        _ => Some(Fuerza::Fuerte),
+    })
+}
+
+/// Cómo se soltó una arrojadiza.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tiro {
+    /// Hacia dónde, respecto de la vista.
+    pub hacia: Angulos,
+    /// De 0 a 1.
+    pub fuerza: f32,
+}
+
+static TIRO: Mutex<Option<(Instant, Tiro)>> = Mutex::new(None);
+
+/// El hilo del mando, al soltar el gatillo; `None` al apretarlo.
+pub fn publicar_tiro(t: Option<Tiro>) {
+    *TIRO.lock().unwrap_or_else(PoisonError::into_inner) = t.map(|t| (Instant::now(), t));
+}
+
+/// El juego, al salir el arma de la mano.
+pub fn tiro() -> Option<Tiro> {
+    let (cuando, t) = (*TIRO.lock().unwrap_or_else(PoisonError::into_inner))?;
+    (cuando.elapsed() < VIGENCIA_DEL_TIRO).then_some(t)
+}
+
+/// Lo mismo, una sola vez.
+pub fn tomar_tiro() -> Option<Tiro> {
+    let t = tiro();
+    publicar_tiro(None);
+    t
 }
 
 /// El hilo del mando: cuánto adelantó cada mano, en metros, la derecha primero.
@@ -203,6 +281,47 @@ impl Golpe {
     }
 }
 
+/// El golpe de un arma suelta: se mide un momento más para saber si es fuerte.
+#[derive(Default)]
+struct Pegada {
+    pico: f32,
+    midiendo: f32,
+    espera: f32,
+}
+
+impl Pegada {
+    /// `envion`: 1 es lo mínimo para pegar.
+    fn paso(&mut self, envion: f32, permitido: bool, ms: f32) -> Option<Fuerza> {
+        self.espera -= ms;
+        if !permitido {
+            self.midiendo = 0.0;
+            return None;
+        }
+        if self.midiendo <= 0.0 {
+            if self.espera <= 0.0 && envion > 1.0 {
+                (self.pico, self.midiendo) = (envion, MIDIENDO_MS);
+            }
+            return None;
+        }
+        self.pico = self.pico.max(envion);
+        self.midiendo -= ms;
+        if self.midiendo > 0.0 {
+            return None;
+        }
+        let fuerza = if self.pico >= FUERTE { Fuerza::Fuerte } else { Fuerza::Suave };
+        self.espera = ESPERAS_MS[fuerza as usize - 1];
+        Some(fuerza)
+    }
+}
+
+/// Lo que se movió la punta entre dos lecturas, en radianes por segundo.
+fn rapidez(antes: Angulos, ahora: Angulos, ms: f32) -> f32 {
+    let [giro, cabeceo] = [ahora[0] - antes[0], ahora[1] - antes[1]];
+    let d = (giro * ahora[1].cos()).hypot(cabeceo);
+    // Mirando para atrás el giro salta de un lado al otro.
+    if ms <= 0.0 || d > 1.0 { 0.0 } else { d * 1000.0 / ms }
+}
+
 /// Lo que sale de una lectura de una mano.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pasada {
@@ -216,6 +335,9 @@ pub struct Pasada {
     /// Los botones que la mano aprieta sola.
     pub mirar: bool,
     pub golpear: bool,
+    /// Para [`publicar_golpes`] y [`publicar_tiro`].
+    pub golpe: Option<Fuerza>,
+    pub tiro: Option<Tiro>,
     pub centrada: bool,
 }
 
@@ -225,6 +347,10 @@ pub struct Derecha {
     mano: Mano,
     avance: Avance,
     golpe: Golpe,
+    pegada: Pegada,
+    gatillo: bool,
+    apretado: bool,
+    envion: f32,
     acercada: bool,
     en_la_mira: bool,
     puesta: Angulos,
@@ -234,7 +360,7 @@ pub struct Derecha {
 
 impl Derecha {
     pub fn soltar(&mut self) {
-        *self = Self { mano: std::mem::take(&mut self.mano), ..Self::default() };
+        *self = Self { mano: std::mem::take(&mut self.mano), gatillo: self.gatillo, ..Self::default() };
         self.mano.soltar();
     }
 
@@ -244,6 +370,23 @@ impl Derecha {
 
     pub fn poner_sensibilidad(&mut self, por_grado: f32) {
         self.mano.poner_sensibilidad(por_grado);
+    }
+
+    /// Si ZR está apretado de verdad, antes de cada [`paso`](Self::paso).
+    pub fn poner_gatillo(&mut self, apretado: bool) {
+        self.gatillo = apretado;
+    }
+
+    /// El envión con que se suelta una arrojadiza, de 0 a 1.
+    fn soltada(&mut self, sacudida: f32, rapidez: f32, permitido: bool, ms: f32) -> Option<f32> {
+        let antes = std::mem::replace(&mut self.apretado, self.gatillo && permitido);
+        if !antes && !self.apretado {
+            self.envion = 0.0;
+            return None;
+        }
+        let ahora = (sacudida / TIRO_FUERTE[0]).max(rapidez / TIRO_FUERTE[1]).min(1.0);
+        self.envion = ahora.max(self.envion * (-ms / ENVION_MS).exp());
+        (permitido && !self.apretado && self.envion > TIRO_MINIMO).then_some(self.envion)
     }
 
     pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<Pasada> {
@@ -260,6 +403,7 @@ impl Derecha {
             }
             self.mano.soltar_apuntado();
         }
+        self.mano.poner_amplio(arma.suelta || arma.arrojadiza);
         let s = self.mano.paso(muestra, ms, false)?;
         let avance = self.avance.paso(s.empuje, s.vuelta, ms);
         self.acercada = !arma.guardada
@@ -267,17 +411,32 @@ impl Derecha {
             && avance < if self.acercada { SOLTADA } else { ACERCADA };
         let golpear = self.golpe.paso(
             s.sacudida,
-            !arma.guardada && (arma.de_golpe || arma.arrojadiza),
+            !arma.guardada && arma.de_golpe && !arma.suelta,
             ms,
         );
         let antes = std::mem::replace(&mut self.cruda, s.cruda);
+        let rapidez = if s.centrada { 0.0 } else { rapidez(antes, s.cruda, ms) };
+        // Con los puños cuenta el empujón; con un arma, también la punta.
+        let corte = if arma.una_mano { rapidez / CORTE } else { 0.0 };
+        let golpe = self.pegada.paso(
+            (s.sacudida / GOLPE).max(corte),
+            arma.suelta && !arma.guardada && !self.gatillo,
+            ms,
+        );
+        let tiro = self.soltada(s.sacudida, rapidez, arma.arrojadiza && !arma.guardada, ms).map(|fuerza| {
+            // Al final del envión la mano ya mira para abajo: para arriba vale, para abajo no.
+            Tiro { hacia: [s.mano[0], s.mano[1].min(0.0)], fuerza }
+        });
+        let pegando = (arma.suelta || arma.arrojadiza) && rapidez > PEGANDO;
         let mut pasada = Pasada {
             mano: Some(s.mano),
             ladeo: s.ladeo,
             avance,
-            camara: s.camara,
+            camara: if pegando { [0.0; 2] } else { s.camara },
             mirar: self.acercada,
             golpear,
+            golpe,
+            tiro: tiro.map(|t| if self.en_la_mira { Tiro { hacia: [0.0; 2], ..t } } else { t }),
             centrada: s.centrada,
             vista: [0.0; 2],
         };
@@ -309,6 +468,7 @@ pub struct Izquierda {
     mano: Mano,
     avance: Avance,
     golpe: Golpe,
+    pegada: Pegada,
     zl: Zl,
     agarraba: bool,
 }
@@ -318,6 +478,7 @@ impl Izquierda {
         self.mano.soltar();
         self.avance = Avance::default();
         self.golpe = Golpe::default();
+        self.pegada = Pegada::default();
     }
 
     pub fn poner_sensibilidad(&mut self, por_grado: f32) {
@@ -346,12 +507,14 @@ impl Izquierda {
             self.soltar();
             return None;
         }
+        self.mano.poner_amplio(arma.suelta && !agarra);
         let s = self.mano.paso(muestra, ms, recentrar)?;
         Some(Pasada {
             mano: Some(s.mano),
             ladeo: s.ladeo,
-            avance: if agarra { self.avance.paso(s.empuje, s.vuelta, ms) } else { 0.0 },
-            golpear: self.golpe.paso(s.sacudida, !agarra, ms),
+            avance: if agarra || arma.suelta { self.avance.paso(s.empuje, s.vuelta, ms) } else { 0.0 },
+            golpear: self.golpe.paso(s.sacudida, !agarra && !arma.suelta, ms),
+            golpe: self.pegada.paso(s.sacudida / GOLPE, arma.suelta && !agarra, ms),
             ..Pasada::default()
         })
     }
@@ -505,7 +668,7 @@ mod pruebas {
         cerrar_izquierda(false);
         assert!(!tocar_agarre(false), "si se cayó solo, abrirla no agarra otra cosa");
 
-        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, ..Arma::default() };
+        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, suelta: true, ..Arma::default() };
         publicar_arma(a);
         assert_eq!(arma(), a);
         publicar_arma(Arma::default());
@@ -519,6 +682,80 @@ mod pruebas {
         publicar_ladeo([0.5, -0.25]);
         assert_eq!(ladeo(), [0.5, -0.25]);
         publicar_ladeo([0.0; 2]);
+
+        publicar_golpes([Some(Fuerza::Fuerte), None]);
+        publicar_golpes([Some(Fuerza::Suave), None]);
+        assert_eq!(tomar_golpes(), [Some(Fuerza::Fuerte), None], "gana el fuerte, y cada mano lo suyo");
+        assert_eq!(tomar_golpes(), [None; 2]);
+        let t = Tiro { hacia: [0.1, -0.2], fuerza: 0.5 };
+        publicar_tiro(Some(t));
+        assert_eq!((tiro(), tomar_tiro(), tomar_tiro()), (Some(t), Some(t), None));
+    }
+
+    const PUNOS: Arma = Arma {
+        con_mira: false, en_la_mira: false, de_golpe: true, una_mano: false, otra_libre: false,
+        arrojadiza: false, suelta: true, guardada: false, invertida: false,
+    };
+
+    #[test]
+    fn cada_puno_pega_por_su_lado_y_segun_la_fuerza() {
+        for (g, espera) in [(1.0, None), (2.5, Some(Fuerza::Suave)), (5.0, Some(Fuerza::Fuerte))] {
+            let (mut d, mut i) = (Derecha::default(), Izquierda::default());
+            let (mut derecha, mut izquierda) = (vec![], vec![]);
+            for n in 0..25 {
+                let p = d.paso(&empujada(if n < 10 { g } else { 0.0 }), 10.0, false, PUNOS).unwrap();
+                derecha.extend(p.golpe);
+                assert!(!p.golpear, "no aprieta el gatillo: sin animación");
+                let p = i.paso(&empujada(0.0), 10.0, false, PUNOS).unwrap();
+                assert!(!p.golpear);
+                izquierda.extend(p.golpe);
+            }
+            assert_eq!(derecha, Vec::from_iter(espera), "{g}");
+            assert!(izquierda.is_empty());
+            izquierda.extend((0..10).filter_map(|_| i.paso(&empujada(g), 10.0, false, PUNOS).unwrap().golpe));
+            assert_eq!(izquierda, Vec::from_iter(espera), "{g}");
+        }
+    }
+
+    #[test]
+    fn el_corte_depende_de_la_rapidez() {
+        let cuchillo = Arma { una_mano: true, ..PUNOS };
+        // Radianes por cada lectura de 10 ms.
+        for (paso, espera) in [(0.04, None), (0.12, Some(Fuerza::Suave)), (0.2, Some(Fuerza::Fuerte))] {
+            let mut d = Derecha::default();
+            let mut golpes = vec![];
+            for n in 0..30 {
+                let p = d.paso(&girada(paso * n.min(8) as f32 - 0.4), 10.0, false, cuchillo).unwrap();
+                golpes.extend(p.golpe);
+            }
+            assert_eq!(golpes, Vec::from_iter(espera), "{paso}");
+        }
+        let mut d = Derecha::default();
+        d.poner_gatillo(true);
+        assert!((0..30).all(|_| d.paso(&empujada(5.0), 10.0, false, cuchillo).unwrap().golpe.is_none()), "con ZR pega el juego");
+    }
+
+    #[test]
+    fn la_granada_sale_al_soltar_con_la_fuerza_del_envion() {
+        let granada = Arma { arrojadiza: true, otra_libre: true, ..Arma::default() };
+        let tirar = |g: f32, arma: Arma| {
+            let mut d = Derecha::default();
+            let mut tiros = vec![];
+            for n in 0..60 {
+                d.poner_gatillo((10..40).contains(&n));
+                let p = d.paso(&empujada(if (30..40).contains(&n) { g } else { 0.0 }), 10.0, false, arma).unwrap();
+                assert!(!p.golpear && p.golpe.is_none(), "moverla no la tira");
+                if let Some(t) = p.tiro {
+                    assert_eq!(n, 40);
+                    tiros.push(t.fuerza);
+                }
+            }
+            assert!(tiros.len() <= 1);
+            tiros.first().copied()
+        };
+        let (suave, fuerte) = (tirar(1.0, granada).unwrap(), tirar(3.0, granada).unwrap());
+        assert!(suave > 0.1 && fuerte > suave * 2.0 && tirar(9.0, granada).unwrap() <= 1.0, "{suave} {fuerte}");
+        assert_eq!((tirar(0.0, granada), tirar(3.0, Arma::default())), (None, None));
     }
 
     #[test]

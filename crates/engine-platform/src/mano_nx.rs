@@ -9,6 +9,7 @@ const JUGADOR: u32 = 0;
 const JOY_DUAL: u32 = 1 << 2;
 const CLIC_DERECHO: u64 = 1 << 5;
 const ZL: u64 = 1 << 8;
+const ZR: u64 = 1 << 9;
 /// Cuántas veces se anota el centro en `log.txt`.
 const ANOTACIONES: u32 = 4;
 
@@ -55,6 +56,7 @@ pub struct Sensor {
     derecho: u32,
     derecha: Derecha,
     izquierda: Izquierda,
+    gatillo: bool,
     ultima: Option<Instant>,
     clic: bool,
     anotadas: u32,
@@ -88,6 +90,7 @@ impl Sensor {
             derecho,
             derecha: Derecha::default(),
             izquierda: Izquierda::default(),
+            gatillo: false,
             ultima: None,
             clic: false,
             anotadas: 0,
@@ -132,6 +135,13 @@ impl Sensor {
         let por_grado = mando_mano::opciones::por_grado();
         self.derecha.poner_sensibilidad(por_grado);
         self.izquierda.poner_sensibilidad(por_grado);
+        let gatillo = jugando && botones & ZR != 0;
+        let apretado = std::mem::replace(&mut self.gatillo, gatillo);
+        if gatillo && !apretado {
+            // Empieza otro: el anterior ya no cuenta.
+            gestos::publicar_tiro(None);
+        }
+        self.derecha.poner_gatillo(gatillo);
         let Some(pasada) = self.derecha.paso(&muestra_derecha, ms, pedido, arma) else {
             return Entrada { agarrar, ..self.soltar() };
         };
@@ -157,6 +167,10 @@ impl Sensor {
         gestos::publicar_ladeo([pasada.ladeo, otra.ladeo]);
         gestos::publicar_avance([pasada.avance, otra.avance]);
         gestos::girar_vista(pasada.vista);
+        gestos::publicar_golpes([pasada.golpe, otra.golpe]);
+        if pasada.tiro.is_some() {
+            gestos::publicar_tiro(pasada.tiro);
+        }
         Entrada {
             camara: pasada.camara,
             mirar: pasada.mirar,

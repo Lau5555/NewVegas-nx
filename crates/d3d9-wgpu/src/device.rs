@@ -12843,6 +12843,10 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 let ms = span.as_secs_f64() * 1000.0;
                 let send = std::mem::take(&mut self.perf.send).as_secs_f64() * 1000.0;
                 let draws = self.draws.saturating_sub(self.perf.draws);
+                #[cfg(target_os = "horizon")]
+                if let Some(f) = crate::latido::VENTANA_CPU.get() {
+                    f(self.presents, draws);
+                }
                 let sends = f64::from(std::mem::take(&mut self.perf.sends)) / frames;
                 let escena_ms = self.perf.escena.as_secs_f64() * 1000.0 / frames;
                 let espera_ms = self.perf.espera.as_secs_f64() * 1000.0 / frames;

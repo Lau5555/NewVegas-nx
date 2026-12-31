@@ -165,6 +165,9 @@ pub mod sink {
 /// El frame presentado y los FPS de `perf.txt`, para el latido de `nvhost`: corre en un hilo que no
 /// tiene el `Device` y hasta el 58 contaba los frames de `main`, que no son los de la pantalla.
 pub mod latido {
+    #[cfg(target_os = "horizon")]
+    pub static VENTANA_CPU: std::sync::OnceLock<fn(u64, u64)> = std::sync::OnceLock::new();
+
     use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
     /// El `presents` del device: el mismo número que `perf.txt` llama «frame».

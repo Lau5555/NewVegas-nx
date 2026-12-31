@@ -177,10 +177,18 @@ pub fn apply_at_start(on: bool, by: Option<&str>) -> String {
     apply_with(on, by, &ON, &mut Real)
 }
 
+/// Observador opcional de los nombres al arrancar cada hilo.
+#[cfg(target_os = "horizon")]
+pub static OBSERVAR_HILO: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 /// At the start of each thread the port starts, on that thread: its call (when start-up turned
 /// it on). A refusal is said once a run.
 pub fn thread_started() {
     horizon::prioridad_pedida();
+    #[cfg(target_os = "horizon")]
+    if let Some(f) = OBSERVAR_HILO.get() {
+        f();
+    }
     if cfg!(not(windows)) {
         return;
     }

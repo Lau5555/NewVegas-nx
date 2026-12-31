@@ -321,6 +321,10 @@ static __nx_nv_transfermem_size: u32 = 64 << 20;
 #[path = "../compat.rs"]
 mod compat;
 
+#[cfg(target_os = "horizon")]
+#[path = "../hilos_nucleos.rs"]
+mod hilos_nucleos;
+
 /// b236: los bloques chicos guardados por hilo.
 #[cfg(target_os = "horizon")]
 #[path = "../bloques.rs"]
@@ -2222,6 +2226,11 @@ fn main() {
             std::env::set_var(clave, valor);
             log(&format!("[experimentos] {clave}={valor}"));
         }
+        // Después de leer `entorno.txt`, que es donde se pide.
+        #[cfg(target_os = "horizon")]
+        if std::env::var("NVSW_HILOS_NUCLEOS").as_deref() == Ok("1") {
+            hilos_nucleos::activar();
+        }
         // La página «Mods» del menú principal ya va encendida en el preset `fixes`; `NV_MODS_MENU=0` en `entorno.txt` la
         // oculta. La variable no puede quedar puesta: es la de un arreglo del host, que con ella toma la partida por
         // una prueba y no lee las claves `[nv-rs ...]` del `Fallout.ini` (b260 y b261).
@@ -2474,6 +2483,8 @@ fn main() {
     if std::env::var("NVSW_PERFIL_HOST").is_ok_and(|v| v.trim() == "1") {
         perfil_host::arrancar(log);
     }
+    #[cfg(target_os = "horizon")]
+    hilos_nucleos::iniciar();
     // b233: `NVSW_ATAJOS_233=0` apaga la matriz de a cuatro y la memoria de los `dynamic_cast` (para medir
     // contra lo de antes); `NVSW_MATRICES_COMPROBAR=1` compara la primera con la de siempre, en este
     // procesador, y la apaga si una sola da distinto.

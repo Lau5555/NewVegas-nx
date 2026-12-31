@@ -1356,6 +1356,9 @@ pub mod audout {
     /// The feeder: fills the four buffers and gives them to the device, then refills each one the
     /// device releases. `stop` ends it (the process is going away: the buffers go with it).
     fn feed(source: Arc<Mutex<dyn Source>>, stop: Arc<AtomicBool>) {
+        if let Some(observar) = qos::OBSERVAR_HILO.get() {
+            observar();
+        }
         // Bloque 67: el hilo cuenta su lugar mientras viva ([`Vivo`] lo descuenta al irse, después
         // de cerrar `audio.txt`).
         let _vivo = Vivo;

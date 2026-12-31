@@ -10,6 +10,7 @@ const JOY_DUAL: u32 = 1 << 2;
 /// Atributos de libnx: el Joy-Con izquierdo y el derecho, conectados.
 const LOS_DOS: u32 = 1 << 2 | 1 << 4;
 const CLIC_DERECHO: u64 = 1 << 5;
+const ZL: u64 = 1 << 8;
 /// Cuántas veces se anota el centro en `log.txt`.
 const ANOTACIONES: u32 = 4;
 
@@ -76,6 +77,8 @@ pub struct Entrada {
     pub mirar: bool,
     /// Golpear, como ZR.
     pub golpear: bool,
+    /// ZL está agarrando: el juego no lo tiene que ver.
+    pub agarrar: bool,
 }
 
 pub struct Sensor {
@@ -126,6 +129,7 @@ impl Sensor {
     /// No es un `Drop`: con el proceso cerrando, hid ya no está y la llamada lo abortaría.
     pub fn apagar(mut self) {
         self.soltar();
+        gestos::cerrar_izquierda(false);
         detener(Some(self.derecho));
         detener(self.izquierdo);
     }
@@ -143,19 +147,22 @@ impl Sensor {
         let clic = botones & CLIC_DERECHO != 0;
         let antes = std::mem::replace(&mut self.clic, clic);
         let pedido = clic && !antes;
+        let arma = gestos::arma();
+        // Antes que la mano: al abrirla el juego la suelta sin llegar a verla en otro lado.
+        let agarrar = self.izquierda.agarra(jugando && botones & ZL != 0, arma);
+        gestos::cerrar_izquierda(agarrar);
         let muestra = (jugando && estilos & JOY_DUAL != 0)
             .then(|| muestra(self.derecho))
             .flatten();
         let Some(muestra_derecha) = muestra else {
-            return self.soltar();
+            return Entrada { agarrar, ..self.soltar() };
         };
         let ahora = Instant::now();
         let ms = self.ultima.replace(ahora).map_or(0.0, |antes| {
             ahora.duration_since(antes).as_secs_f32() * 1000.0
         });
-        let arma = gestos::arma();
         let Some(pasada) = self.derecha.paso(&muestra_derecha, ms, pedido, arma) else {
-            return self.soltar();
+            return Entrada { agarrar, ..self.soltar() };
         };
         if pasada.centrada && self.anotadas < ANOTACIONES {
             self.anotadas += 1;
@@ -174,14 +181,16 @@ impl Sensor {
             self.izquierda.soltar();
         }
         mando_mano::publicar(pasada.mano);
-        mando_mano::publicar_izquierda(otra.map(|(mano, ..)| mano));
-        gestos::publicar_ladeo([pasada.ladeo, otra.map_or(0.0, |(_, ladeo, _)| ladeo)]);
-        gestos::publicar_avance(pasada.avance);
+        mando_mano::publicar_izquierda(otra.and_then(|p| p.mano));
+        let otra = otra.unwrap_or_default();
+        gestos::publicar_ladeo([pasada.ladeo, otra.ladeo]);
+        gestos::publicar_avance([pasada.avance, otra.avance]);
         gestos::girar_vista(pasada.vista);
         Entrada {
             camara: pasada.camara,
             mirar: pasada.mirar,
-            golpear: pasada.golpear || otra.is_some_and(|(.., golpe)| golpe),
+            golpear: pasada.golpear || otra.golpear,
+            agarrar,
         }
     }
 
@@ -192,7 +201,7 @@ impl Sensor {
         mando_mano::publicar(None);
         mando_mano::publicar_izquierda(None);
         gestos::publicar_ladeo([0.0; 2]);
-        gestos::publicar_avance(0.0);
+        gestos::publicar_avance([0.0; 2]);
         Entrada::default()
     }
 }

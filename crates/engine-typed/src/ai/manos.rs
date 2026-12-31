@@ -26,6 +26,9 @@ const TYPE_BLEND_COLLISION: u32 = super::playercharacter_p3::TYPE_BLEND_COLLISIO
 /// Los tipos de arma que se lanzan: granada y arrojadiza.
 const LANZADAS: [i32; 2] = [10, 13];
 const UNA_MANO: i32 = 1;
+/// Pistolas, y lo que se tira o se deja en el suelo.
+const PISTOLAS: std::ops::RangeInclusive<i32> = 3..=4;
+const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
 const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
 
 /// El hueso que lleva el arma y cuánto se corre en el mundo.
@@ -109,6 +112,8 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
             0x0064_50c0,
             crate::game_update::readers::is_melee(e, crate::word_as(arma))
         );
+    let clase = if arma == 0 { 0 } else { tipo(e, arma) };
+    let una_mano = de_golpe && clase == UNA_MANO;
     let mira_visible = typed_call!(
         crate::interface::FAMILY,
         0x0070_9cc0,
@@ -119,8 +124,9 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         // En tercera persona tampoco se ve el arma de la mano: también se mueve la vista.
         en_la_mira: mira_visible || e.get(this, PlayerCharacter::b3rdPerson) != 0,
         de_golpe,
-        una_mano: de_golpe && arma != 0 && tipo(e, arma) == UNA_MANO,
-        arrojadiza: arma != 0 && LANZADAS.contains(&tipo(e, arma)),
+        una_mano,
+        otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
+        arrojadiza: LANZADAS.contains(&clase),
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,
     }
@@ -194,7 +200,7 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
     escribir(e, WOBBLE_RESULT_MATRIX, mando_mano::producto(giro, pulso));
     mando_mano::aplicar(Some(mano));
     let adelante = mando_mano::desviar(vista.map(|f| f[1]), mano);
-    let cuanto = gestos::avance();
+    let [cuanto, _] = gestos::avance();
     let quieto = if ladeo == 0.0 {
         [0.0; 3]
     } else {
@@ -279,12 +285,10 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     };
     let antes = puesto();
     let suelto = sueltos(e, this, arma);
-    let izquierda = if arma.una_mano {
-        // La espada la lleva la derecha sola: el otro brazo queda donde lo pone el juego.
-        Some([0.0; 2])
-    } else {
-        mando_mano::izquierda().filter(|_| suelto)
-    };
+    // La espada la lleva la derecha sola: si no agarra algo, el otro brazo queda donde lo pone el juego.
+    let izquierda = mando_mano::izquierda()
+        .filter(|_| gestos::agarrando() || suelto && !arma.una_mano)
+        .or(arma.una_mano.then_some([0.0; 2]));
     if izquierda.is_some() || antes.brazo {
         otro_brazo(e, this, antes.arma, derecha, izquierda);
     }

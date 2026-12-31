@@ -1648,6 +1648,47 @@ pub fn fn_0095f6a0(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Ptr<PlayerChar
     e.call(0x0096_1280, &engine_core::args![this]).ptr()
 }
 
+/// Le cuenta al mando si la mano izquierda puede agarrar algo, y dice si ahora agarra o suelta.
+fn la_izquierda_toca(e: &mut Engine, this: Ptr<PlayerCharacter>) -> bool {
+    let lleva = typed_call!(
+        leaf::FAMILY,
+        0x0055_9450,
+        leaf::word_at_0(e, this.byte_add(0x634))
+    ) != 0
+        && e.get(this, PlayerCharacter::eGrabType) == 1;
+    let arma = mando_mano::gestos::arma();
+    let libre = arma.otra_libre && !arma.guardada;
+    mando_mano::gestos::publicar_agarrable(libre && (lleva || hay_que_agarrar(e)));
+    mando_mano::gestos::tocar_agarre(lleva)
+}
+
+/// Si lo que se mira se puede agarrar: las cuentas de [`fn_0095f6c0`] y la del tipo de cuerpo de
+/// `0095f930`, que rechaza lo fijo (5) y lo que mueve una animación (4), como alguien de pie.
+fn hay_que_agarrar(e: &mut Engine) -> bool {
+    let mirado = e.call(FUNCTION_00703350, &args![]).u32();
+    if mirado == 0 {
+        return false;
+    }
+    let nodo = e.vcall(mirado, 0x1d0, &args![]).u32();
+    if nodo == 0 {
+        return false;
+    }
+    let choque = e.call(FIND_FIRST_COLLISION_OBJECT, &args![nodo]).u32();
+    if choque == 0 {
+        return false;
+    }
+    let cuerpo = e.call(FUNCTION_006FA820, &args![choque]).u32();
+    if cuerpo == 0 || e.vcall(cuerpo, 0x94, &args![]).u32() == 0 {
+        return false;
+    }
+    let limite = setting_float(e, SETTING_011D1230);
+    if !(e.call(BODY_VALUE_004B5400, &args![cuerpo]).f32() <= limite) {
+        return false;
+    }
+    let rigido = e.call(BODY_LOOKUP_004AE750, &args![cuerpo]).u32();
+    rigido != 0 && !matches!(e.call(FUNCTION_00517670, &args![rigido]).u32(), 4 | 5)
+}
+
 // Translated from 0095f6c0 (decompiled, FalloutNV.exe 1.4.0.525)
 /// Per-frame handling of the grab (mouse spring) controls. Reads the
 /// control query object (`00877720` on the global at `011dea0c`) for control
@@ -1663,6 +1704,9 @@ pub fn fn_0095f6c0(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
     let owner = e.global::<u32>(POINTER_011DEA0C);
     let controls = e.call(FUNCTION_00877720, &args![owner]).u32();
     let control_down = e.call(CONTROL_QUERY, &args![controls, 0x1bu32, 1u32]).u32() != 0;
+    // No es del juego original: con «Apuntar con el mando» la mano izquierda también agarra.
+    let con_las_manos = mando_mano::activa();
+    let control_down = control_down || con_las_manos && la_izquierda_toca(e, this);
     if control_down {
         e.call(FUNCTION_00705AD0, &args![0u32]);
     }
@@ -1755,10 +1799,21 @@ pub fn fn_0095f6c0(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
         return;
     }
     let distance: f32 = e.global(F32_CONSTANT_01013974);
+    // Con las manos, `bAllowHavokGrabTheLiving` vale sólo para este agarre: alcanza a quien está
+    // desmayado o en el suelo. A quien está de pie lo sigue rechazando el tipo de su cuerpo.
+    let vivos = con_las_manos.then(|| {
+        let opcion = e.call(SETTING_BOOL_POINTER, &args![SETTING_011E0B1C]).u32();
+        let antes = e.mem.u8(opcion);
+        e.mem.set_u8(opcion, 1);
+        (opcion, antes)
+    });
     e.call(
         0x0095_f930,
         &args![this, Ptr::<()>::new(target), 1u32, distance],
     );
+    if let Some((opcion, antes)) = vivos {
+        e.mem.set_u8(opcion, antes);
+    }
     if typed_call!(leaf::FAMILY, 0x0055_9450, leaf::word_at_0(e, spring_slot)) != 0 {
         e.vcall(target, 0x48, &args![4u32]);
     }
@@ -4081,13 +4136,19 @@ fn update_spring_in_frame(e: &mut Engine, f: Frame, this: Ptr<PlayerCharacter>) 
     // No es del juego original: con «Apuntar con el mando» lo que se lleva va donde apunta la mano, y
     // acercarla o alejarla lo trae o lo lleva. El tipo 3 no es una cosa en la mano.
     if mando_mano::activa() && e.get(this, PlayerCharacter::eGrabType) != 3 {
-        if let Some(mano) = mando_mano::mano() {
+        let izquierda = mando_mano::izquierda().filter(|_| mando_mano::gestos::agarrando());
+        let [avance, avance_izquierda] = mando_mano::gestos::avance();
+        let mano = match izquierda {
+            Some(mano) => Some((mano, avance_izquierda)),
+            None => mando_mano::mano().map(|mano| (mano, avance)),
+        };
+        if let Some((mano, avance)) = mano {
             let ejes = [0u32, 4, 8].map(|eje| eye_direction + eje);
             let hacia = mando_mano::desviar(ejes.map(|eje| e.mem.f32(eje)), mano);
             for (eje, valor) in ejes.into_iter().zip(hacia) {
                 e.mem.set_f32(eje, valor);
             }
-            length += mando_mano::gestos::avance();
+            length += avance;
         }
     }
     let ray = f.at(0xffff_ff10);

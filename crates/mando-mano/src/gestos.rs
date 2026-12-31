@@ -3,7 +3,7 @@
 //! dice qué lleva el jugador con [`publicar_arma`].
 
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 /// Lo que se puede alejar o acercar la mano, en metros, y a cuántas unidades del juego equivale uno.
@@ -41,8 +41,10 @@ pub struct Arma {
     pub en_la_mira: bool,
     /// Puños o cuerpo a cuerpo.
     pub de_golpe: bool,
-    /// De golpe y de una sola mano (espada, cuchillo): la izquierda no hace nada.
+    /// De golpe y de una sola mano (espada, cuchillo): la izquierda no pega.
     pub una_mano: bool,
+    /// Se lleva con una sola mano (también pistolas y arrojadizas): la izquierda puede agarrar.
+    pub otra_libre: bool,
     pub arrojadiza: bool,
     pub guardada: bool,
     /// «Invert Y» del juego.
@@ -50,13 +52,19 @@ pub struct Arma {
 }
 
 static ARMA: AtomicU8 = AtomicU8::new(0);
-static AVANCE: AtomicU32 = AtomicU32::new(0);
+static AVANCE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+/// Hay delante algo que la mano izquierda puede agarrar; el mando la quiere cerrada; el juego la cerró.
+static AGARRABLE: AtomicBool = AtomicBool::new(false);
+static CERRADA: AtomicBool = AtomicBool::new(false);
+static AGARRANDO: AtomicBool = AtomicBool::new(false);
 static LADEO: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 
 /// El juego, en cada cuadro.
 pub fn publicar_arma(a: Arma) {
-    let todas = [a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano];
+    let todas = [
+        a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano, a.otra_libre,
+    ];
     ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u8::from(si)), Relaxed);
 }
 
@@ -71,17 +79,52 @@ pub fn arma() -> Arma {
         guardada: si(4),
         invertida: si(5),
         una_mano: si(6),
+        otra_libre: si(7),
     }
 }
 
-/// El hilo del mando: cuánto adelantó la mano, en metros.
-pub fn publicar_avance(metros: f32) {
-    AVANCE.store(metros.to_bits(), Relaxed);
+/// El hilo del mando: cuánto adelantó cada mano, en metros, la derecha primero.
+pub fn publicar_avance(manos: [f32; 2]) {
+    for (lugar, v) in AVANCE.iter().zip(manos) {
+        lugar.store(v.to_bits(), Relaxed);
+    }
 }
 
 /// El juego: lo mismo en sus unidades, positivo hacia adelante.
-pub fn avance() -> f32 {
-    f32::from_bits(AVANCE.load(Relaxed)) * UNIDADES
+pub fn avance() -> [f32; 2] {
+    [0, 1].map(|i| f32::from_bits(AVANCE[i].load(Relaxed)) * UNIDADES)
+}
+
+/// El juego, en cada cuadro: si con el arma en la mano hay delante algo para agarrar.
+pub fn publicar_agarrable(si: bool) {
+    AGARRABLE.store(si, Relaxed);
+}
+
+/// El hilo del mando: la mano izquierda cerrada (ZL) o abierta.
+pub fn cerrar_izquierda(si: bool) {
+    CERRADA.store(si, Relaxed);
+}
+
+/// El juego, una vez por cuadro: si hay que tocar su botón de agarrar, que agarra con un toque y
+/// suelta con otro. `lleva`: ya tiene algo agarrado.
+pub fn tocar_agarre(lleva: bool) -> bool {
+    let cerrada = CERRADA.load(Relaxed);
+    let antes = AGARRANDO.swap(cerrada, Relaxed);
+    cerrada != antes && lleva == antes
+}
+
+/// Si lo agarrado va en la mano izquierda.
+pub fn agarrando() -> bool {
+    AGARRANDO.load(Relaxed)
+}
+
+/// Qué hace ZL desde que se aprieta hasta que se suelta: agarrar, o lo suyo (apuntar, cubrirse).
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Zl {
+    #[default]
+    Suelto,
+    Agarra,
+    DelJuego,
 }
 
 /// El hilo del mando: cuánto se ladeó cada mano, la derecha primero.
@@ -160,7 +203,7 @@ impl Golpe {
     }
 }
 
-/// Lo que sale de una lectura de la mano derecha.
+/// Lo que sale de una lectura de una mano.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pasada {
     /// Hacia dónde va el arma; `None` con la mira puesta: ahí la mano mueve la vista.
@@ -255,27 +298,54 @@ impl Derecha {
     }
 }
 
-/// La mano izquierda: sólo cuenta con los puños, los guantes o un arma de golpe de dos manos.
+/// La mano izquierda: pega con los puños y los guantes, acompaña un arma de golpe de dos manos y, si
+/// está libre, agarra.
 #[derive(Default)]
 pub struct Izquierda {
     mano: Mano,
+    avance: Avance,
     golpe: Golpe,
+    zl: Zl,
+    agarraba: bool,
 }
 
 impl Izquierda {
     pub fn soltar(&mut self) {
         self.mano.soltar();
+        self.avance = Avance::default();
         self.golpe = Golpe::default();
     }
 
-    /// Hacia dónde apunta, cuánto se ladea y si golpea.
-    pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<(Angulos, f32, bool)> {
-        if arma.guardada || !arma.de_golpe || arma.una_mano {
+    /// Si ZL agarra. Se decide al apretarlo, para que no cambie en el medio; el arma guardada no usa ZL.
+    pub fn agarra(&mut self, zl: bool, arma: Arma) -> bool {
+        self.zl = match self.zl {
+            _ if !zl => Zl::Suelto,
+            Zl::Agarra => Zl::Agarra,
+            _ if arma.guardada => Zl::Agarra,
+            Zl::Suelto if arma.otra_libre && AGARRABLE.load(Relaxed) => Zl::Agarra,
+            _ => Zl::DelJuego,
+        };
+        self.zl == Zl::Agarra
+    }
+
+    /// Mientras [`agarra`](Self::agarra) cuenta con cualquier arma, y el centro es donde se cerró.
+    pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<Pasada> {
+        let agarra = self.zl == Zl::Agarra;
+        if std::mem::replace(&mut self.agarraba, agarra) != agarra || ms > HUECO_MS {
+            self.soltar();
+        }
+        if !agarra && (arma.guardada || !arma.de_golpe || arma.una_mano) {
             self.soltar();
             return None;
         }
         let s = self.mano.paso(muestra, ms, recentrar)?;
-        Some((s.mano, s.ladeo, self.golpe.paso(s.sacudida, true, ms)))
+        Some(Pasada {
+            mano: Some(s.mano),
+            ladeo: s.ladeo,
+            avance: if agarra { self.avance.paso(s.empuje, s.vuelta, ms) } else { 0.0 },
+            golpear: self.golpe.paso(s.sacudida, !agarra, ms),
+            ..Pasada::default()
+        })
     }
 }
 
@@ -369,7 +439,7 @@ mod pruebas {
         assert_eq!(apretados, 10);
         assert!(!Derecha::default().paso(&empujada(2.5), 10.0, false, Arma::default()).unwrap().golpear);
         let mut i = Izquierda::default();
-        assert!(i.paso(&empujada(2.5), 10.0, false, punos).unwrap().2);
+        assert!(i.paso(&empujada(2.5), 10.0, false, punos).unwrap().golpear);
         assert!(i.paso(&empujada(2.5), 10.0, false, Arma { arrojadiza: true, ..Arma::default() }).is_none());
     }
 
@@ -380,10 +450,54 @@ mod pruebas {
         assert!(Izquierda::default().paso(&empujada(2.5), 10.0, false, espada).is_none());
     }
 
+    #[test]
+    fn con_el_arma_guardada_zl_agarra_y_la_izquierda_lo_lleva() {
+        let (guardada, espada) = (
+            Arma { guardada: true, ..Arma::default() },
+            Arma { de_golpe: true, una_mano: true, ..Arma::default() },
+        );
+        let mut i = Izquierda::default();
+        assert!(!i.agarra(false, guardada) && i.paso(&girada(0.5), 10.0, false, guardada).is_none());
+        assert!(i.agarra(true, guardada));
+        assert_eq!(i.paso(&girada(0.5), 10.0, false, guardada).unwrap().mano, Some([0.0; 2]), "el centro es donde se cerró");
+        for _ in 0..200 {
+            i.paso(&girada(0.7), 10.0, false, guardada);
+        }
+        assert!(i.agarra(true, espada), "sacar un arma no lo suelta");
+        let p = i.paso(&girada(0.7), 10.0, false, espada).unwrap();
+        assert!(p.mano.unwrap()[0].abs() > 0.1, "{p:?}");
+        assert!(!i.paso(&empujada(2.5), 10.0, false, espada).unwrap().golpear, "llevando algo no pega");
+        assert!(!i.agarra(false, espada) && i.paso(&girada(0.7), 10.0, false, espada).is_none());
+    }
+
     /// La única que toca el estado compartido.
     #[test]
     fn lo_compartido_llega_entero() {
-        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, ..Arma::default() };
+        let pistola = Arma { otra_libre: true, ..Arma::default() };
+        let mut i = Izquierda::default();
+        assert!(!i.agarra(true, pistola), "sin nada delante ZL apunta");
+        publicar_agarrable(true);
+        assert!(!i.agarra(true, pistola), "y sigue apuntando aunque pase algo por delante");
+        i.agarra(false, pistola);
+        assert!(!i.agarra(true, Arma::default()), "un rifle ocupa las dos manos");
+        i.agarra(false, pistola);
+        assert!(i.agarra(true, pistola));
+        publicar_agarrable(false);
+        assert!(i.agarra(true, pistola), "agarrado, sigue hasta soltar ZL");
+
+        assert!(!tocar_agarre(false) && !agarrando());
+        cerrar_izquierda(true);
+        assert!(tocar_agarre(false) && agarrando(), "al cerrar la mano, un toque");
+        assert!(!tocar_agarre(true));
+        cerrar_izquierda(false);
+        assert!(tocar_agarre(true) && !agarrando(), "al abrirla, otro");
+        assert!(!tocar_agarre(false));
+        cerrar_izquierda(true);
+        assert!(!tocar_agarre(true), "lo que ya llevaba no se suelta al cerrarla");
+        cerrar_izquierda(false);
+        assert!(!tocar_agarre(false), "si se cayó solo, abrirla no agarra otra cosa");
+
+        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, ..Arma::default() };
         publicar_arma(a);
         assert_eq!(arma(), a);
         publicar_arma(Arma::default());
@@ -391,9 +505,9 @@ mod pruebas {
         girar_vista([0.5, 0.0]);
         girar_vista([0.25, -1.0]);
         assert_eq!((tomar_vista(), tomar_vista()), (Some([0.75, -1.0]), None));
-        publicar_avance(-0.25);
-        assert_eq!(avance(), -8.0);
-        publicar_avance(0.0);
+        publicar_avance([-0.25, 0.125]);
+        assert_eq!(avance(), [-8.0, 4.0]);
+        publicar_avance([0.0; 2]);
         publicar_ladeo([0.5, -0.25]);
         assert_eq!(ladeo(), [0.5, -0.25]);
         publicar_ladeo([0.0; 2]);

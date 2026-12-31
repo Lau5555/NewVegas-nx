@@ -900,9 +900,8 @@ fn pad_loop(mut pad: PadState) {
             for (eje, suma) in sticks[1].iter_mut().zip([x, y * abajo]) {
                 *eje = (*eje + (suma * 32767.0) as i32).clamp(-32767, 32767);
             }
-            if jugando && arma.guardada && botones & NPAD_ZL != 0 {
-                // Con el arma guardada ZL no hace nada en el juego: agarra lo que se mira.
-                botones = botones & !NPAD_ZL | NPAD_STICK_R;
+            if entrada.agarrar {
+                botones &= !NPAD_ZL;
             }
             if entrada.mirar {
                 botones |= NPAD_ZL;

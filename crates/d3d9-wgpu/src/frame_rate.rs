@@ -1128,6 +1128,9 @@ pub mod panel {
     mod anotar;
     mod ayuda;
     mod experimentos;
+    mod pagina;
+
+    pub use pagina::{menu_choose, menu_rows, menu_save, menu_state, MenuRow};
 
     /// Sólo al arrancar, después de entorno.txt y antes de crear el motor.
     pub fn experimentos_guardados() -> Vec<(&'static str, &'static str)> {
@@ -1152,7 +1155,15 @@ pub mod panel {
         ENGLISH.get_or_init(|| AtomicBool::new(load_english()))
     }
 
+    thread_local! {
+        /// El menú del juego arma sus textos en el idioma del juego, que puede no ser el del panel.
+        static MENU_ENGLISH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
     fn english() -> bool {
+        if let Some(en) = MENU_ENGLISH.get() {
+            return en;
+        }
         language().load(Ordering::Relaxed)
     }
 
@@ -1920,6 +1931,8 @@ pub mod panel {
         section: String,
         key: String,
         value: String,
+        /// El valor con el que arrancó el juego.
+        base: String,
         changed: bool,
         overridden: bool,
     }
@@ -1963,10 +1976,12 @@ pub mod panel {
     fn load_nvrs() -> NvRs {
         let fallout = read(&fallout_path());
         let settings = read(&settings_path());
+        let test = u8::from(test_mode_chosen()).to_string();
         let test_mode = NvKey {
             section: TEST_MODE.to_string(),
             key: "bModoPrueba".to_string(),
-            value: u8::from(test_mode_chosen()).to_string(),
+            base: test.clone(),
+            value: test,
             changed: false,
             overridden: false,
         };
@@ -1982,17 +1997,21 @@ pub mod panel {
                 Some((section, key, default, variable))
             })
             .filter(|(_, key, _, _)| !NVRS_HIDDEN.contains(key))
-            .map(|(section, key, default, variable)| NvKey {
-                overridden: ENV_KEYS.lock().unwrap_or_else(|e| e.into_inner())
-                    .iter().any(|k| k == variable),
-                section: section.to_string(),
-                key: key.to_string(),
-                value: if section == "nv-rs Switch" {
+            .map(|(section, key, default, variable)| {
+                let value = if section == "nv-rs Switch" {
                     get(&settings, section, key).or_else(|| get(&fallout, section, key))
                 } else {
                     get(&fallout, section, key).or_else(|| get(&settings, section, key))
-                }.unwrap_or_else(|| default.to_string()),
-                changed: false,
+                }.unwrap_or_else(|| default.to_string());
+                NvKey {
+                    overridden: ENV_KEYS.lock().unwrap_or_else(|e| e.into_inner())
+                        .iter().any(|k| k == variable),
+                    section: section.to_string(),
+                    key: key.to_string(),
+                    base: value.clone(),
+                    value,
+                    changed: false,
+                }
             });
         let mut list: Vec<NvKey> = std::iter::once(test_mode).chain(keys).collect();
         list.sort_by_key(|k| ayuda::order(&k.key));
@@ -2905,7 +2924,7 @@ pub mod panel {
         }
 
         /// El idioma es uno para todo el programa: las pruebas que lo cambian o lo leen van de a una.
-        static LANGUAGE_TEST: Mutex<()> = Mutex::new(());
+        pub(super) static LANGUAGE_TEST: Mutex<()> = Mutex::new(());
 
         /// Todas las filas en los dos idiomas entran en el recuadro, y el recuadro en la ventana.
         /// Con `NV_PANEL_PREVIEW` deja las imágenes (PPM) en esa carpeta.
@@ -3118,6 +3137,8 @@ pub mod panel {
             let end = std::fs::read_to_string(prefs_path()).unwrap();
             assert!(end.starts_with("; comentario\r\n[Display]\r\n") && end.contains("sAjena=queda"));
             assert!(std::fs::read_to_string(fallout_path()).unwrap().contains("bHavokRefCounts=1"));
+
+            pagina::tests::chosen_marked_and_kept();
 
             std::env::remove_var("NV_SETTINGS_DIR");
             std::fs::remove_dir_all(&dir).unwrap();
@@ -3593,32 +3614,39 @@ pub mod panel {
             } else {
                 (at + 1) % count
             };
-            chosen.values[chosen.row] = next;
             if row == Row::Language {
+                chosen.values[chosen.row] = next;
                 change_language(next == 1);
                 return false;
             }
             if row == Row::Vibration {
+                chosen.values[chosen.row] = next;
                 change_vibration(next);
                 return false;
             }
-            if row == Row::Profile {
-                // `was_switch` mira el perfil anterior: se repone antes de aplicar el nuevo.
-                chosen.values[chosen.row] = at;
-                choose_profile(chosen, next, load);
-            } else {
-                chosen.custom[chosen.row] = None;
-                chosen.dirty[chosen.row] = true;
-            }
-            if matches!(row, Row::Profile | Row::FrameLimit) {
-                chosen.limit = LIMIT_VALUES[chosen.values[3]];
-            }
-            apply(chosen, row);
+            choose_value(chosen, row, next);
         }
         if pressed[4] && chosen.dirty.contains(&true) && save(chosen).is_ok() {
             chosen.dirty.fill(false);
         }
         false
+    }
+
+    /// Pone un valor en una fila de gráficos, desde el panel o desde el menú del juego.
+    fn choose_value(chosen: &mut Chosen, row: Row, next: usize) {
+        let i = row as usize;
+        if row == Row::Profile {
+            // `was_switch` mira el perfil anterior: `values[0]` todavía es ése.
+            choose_profile(chosen, next, load);
+        } else {
+            chosen.values[i] = next;
+            chosen.custom[i] = None;
+            chosen.dirty[i] = true;
+        }
+        if matches!(row, Row::Profile | Row::FrameLimit) {
+            chosen.limit = LIMIT_VALUES[chosen.values[3]];
+        }
+        apply(chosen, row);
     }
 
     /// Un paso del mando en la pestaña de mods: Arriba/Abajo eligen, A activa o desactiva, ZL/ZR
@@ -3673,7 +3701,9 @@ pub mod panel {
     fn state_guard() -> std::sync::MutexGuard<'static, Option<Chosen>> {
         let mut guard = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
-            *guard = Some(load());
+            let chosen = load();
+            pagina::remember(&chosen);
+            *guard = Some(chosen);
         }
         guard
     }

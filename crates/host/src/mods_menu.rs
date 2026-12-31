@@ -7,6 +7,9 @@
 //! «Language», inside «Settings», picks the language of the texts and that of the voices among those
 //! whose files are there (`idiomas`; it too only on the Switch host).
 //!
+//! «Graphics», inside «Settings» and also while playing, has the quick menu's graphics options and
+//! writes the same files; what waits for a restart is shown in red (only on the Switch).
+//!
 //! «Immersive Mode», above everything, turns on the hand aiming of the right Joy-Con and the mode's own
 //! saves (`engine_core::inmersivo`; only on the Switch, and off at every start).
 //!
@@ -28,8 +31,8 @@ use engine::units::fallout_interface::startmenu::{
 
 /// The row in [`crate::fixes::FIXES`]. `install` also registers [`menu_mods::ABRIR`],
 /// [`menu_mods::ABRIR_ACTUALIZAR`], [`menu_mods::ABRIR_IDIOMA`],
-/// [`menu_mods::ALTERNAR_INMERSIVO`] and the change functions of the two languages, the new options' own functions: outside the exe's image, so they are not addresses of
-/// the game's.
+/// [`menu_mods::ABRIR_GRAFICOS`], [`menu_mods::ALTERNAR_INMERSIVO`] and the change functions of the
+/// new options: outside the exe's image, so they are not addresses of the game's.
 pub const FIX: Fix = Fix {
     name: "Mods in the main menu",
     env: "NV_MODS_MENU",
@@ -43,8 +46,8 @@ pub const FIX: Fix = Fix {
     ],
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
               turned on and off and put in order, Settings gets a Language page for the texts \
-              and the voices, from the next start on, and Controls gets the rumble's \
-              strength; on the Switch, an immersive mode with its own saves, and separate \
+              and the voices, from the next start on, and a Graphics page with the quick \
+              menu's options, and Controls gets the rumble's strength; on the Switch, an immersive mode with its own saves, and separate \
               saves for each character",
     install,
 };
@@ -93,6 +96,12 @@ fn install(e: &mut Engine) {
         e.register(menu_mods::CAMBIAR_AL_APUNTAR, f);
         menu_mods::leer_controles(&panel::controls());
     }
+    if !e.is_registered(menu_mods::ABRIR_GRAFICOS) {
+        let (_, f) = engine::entry!(0x7ff0_0e10, open_graphics());
+        e.register(menu_mods::ABRIR_GRAFICOS, f);
+        let (_, f) = engine::entry!(0x7ff0_0e20, change_graphics(Ptr));
+        e.register(menu_mods::CAMBIAR_GRAFICOS, f);
+    }
     if !e.is_registered(menu_mods::ALTERNAR_INMERSIVO) {
         let (_, f) = engine::entry!(0x7ff0_0dc0, toggle_immersive());
         e.register(menu_mods::ALTERNAR_INMERSIVO, f);
@@ -101,6 +110,7 @@ fn install(e: &mut Engine) {
 
 fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
     menu_mods::antes_de_crear(e, in_game == 0);
+    menu_mods::antes_de_graficos(&GRAPHICS);
     menu_mods::elegir_personaje(e, in_game == 0, &SAVES);
     start_menu_create_inner(e, this, in_game, flag_b);
     menu_mods::habilitar_personajes(e, this.addr(), in_game == 0);
@@ -108,6 +118,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
 
 fn create_menu_elements(e: &mut Engine) {
     start_menu_create_menu_elements(e);
+    menu_mods::agregar_graficos(e, &GRAPHICS);
     menu_mods::agregar_opcion(e);
     menu_mods::agregar_inmersivo(e, &IMMERSIVE);
     menu_mods::agregar_controles(e, &PAD);
@@ -122,6 +133,7 @@ fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
 fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     start_menu_do_idle(e, this);
     menu_mods::cuadro(e);
+    menu_mods::cuadro_graficos(e, &GRAPHICS);
     menu_mods::cuadro_controles(e, &PAD);
     menu_mods::cuadro_inmersivo(e);
     menu_mods::cuadro_personajes(e, &SAVES);
@@ -156,6 +168,34 @@ fn change_texts(e: &mut Engine, option: Ptr) {
 
 fn change_voices(e: &mut Engine, option: Ptr) {
     menu_mods::cambiar_idioma(e, option.addr(), menu_mods::Cual::Voces);
+}
+
+fn open_graphics(e: &mut Engine) {
+    menu_mods::abrir_graficos(e, &GRAPHICS);
+}
+
+fn change_graphics(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_graficos(e, option.addr(), &GRAPHICS);
+}
+
+/// The quick menu's own rows, so both menus always show the same and write the same files.
+const GRAPHICS: menu_mods::Panel = menu_mods::Panel {
+    disponible: || cfg!(target_os = "horizon"),
+    filas: graphics_rows,
+    estado: panel::menu_state,
+    elegir: panel::menu_choose,
+    guardar: panel::menu_save,
+};
+
+fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {
+    let row = |r: panel::MenuRow| menu_mods::Fila {
+        id: r.id,
+        grupo: r.section,
+        texto: r.title,
+        valores: r.values,
+        otro: r.custom,
+    };
+    panel::menu_rows(!spanish).into_iter().map(row).collect()
 }
 
 fn toggle_immersive(e: &mut Engine) {

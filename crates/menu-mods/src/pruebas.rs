@@ -133,7 +133,7 @@ pub(crate) fn mundo(nombre: &str) -> Prueba {
         0
     });
     doble(&mut e, &m, LISTA_AGREGAR, |e, m, a| {
-        assert_eq!(a[4], PLANTILLA_FILA);
+        assert!([PLANTILLA_FILA, graficos::PLANTILLA_FLECHAS].contains(&a[4]));
         let tile = m.siguiente;
         m.siguiente += 1;
         m.filas.push((tile, a[1]));

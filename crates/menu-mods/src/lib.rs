@@ -17,6 +17,7 @@
 
 mod actualizar;
 mod controles;
+mod graficos;
 mod idioma;
 mod inmersivo;
 mod personajes;
@@ -26,6 +27,10 @@ pub use controles::{
     agregar_controles, cambiar_al_apuntar, cambiar_campo, cambiar_mano, cambiar_reticula, cambiar_sensibilidad, cambiar_vibracion,
     cuadro_controles, leer_controles, Mando, CAMBIAR_AL_APUNTAR, CAMBIAR_CAMPO, CAMBIAR_MANO, CAMBIAR_RETICULA, CAMBIAR_SENSIBILIDAD,
     CAMBIAR_VIBRACION,
+};
+pub use graficos::{
+    abrir_graficos, agregar_graficos, antes_de_graficos, cambiar_graficos, cuadro_graficos, Fila,
+    Panel, ABRIR_GRAFICOS, CAMBIAR_GRAFICOS,
 };
 pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
@@ -154,6 +159,7 @@ struct Estado {
     actualizar: Option<actualizar::Pagina>,
     idioma: idioma::Idioma,
     controles: controles::Controles,
+    graficos: graficos::Graficos,
     inmersivo: inmersivo::Inmersivo,
     personajes: personajes::Personajes,
     opciones: Vec<u32>,
@@ -180,6 +186,7 @@ impl Estado {
             actualizar: None,
             idioma: idioma::Idioma::nuevo(),
             controles: controles::Controles::nuevo(),
+            graficos: graficos::Graficos::nuevo(),
             inmersivo: inmersivo::Inmersivo::nuevo(),
             personajes: personajes::Personajes::nuevo(),
             opciones: Vec::new(),

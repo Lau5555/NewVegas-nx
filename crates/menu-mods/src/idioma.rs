@@ -13,14 +13,14 @@ pub const CAMBIAR_TEXTOS: u32 = 0x7ff0_0d80;
 pub const CAMBIAR_VOCES: u32 = 0x7ff0_0d90;
 
 pub(super) const OPCIONES_CON_VALOR: u32 = 0x011d_ab50;
-const OPCION_CON_VALOR_NUEVA: u32 = 0x007d_6350;
-const TILE_DEL_MENU: u32 = 4;
-const LISTA_SETTINGS: u32 = 0xb4;
+pub(super) const OPCION_CON_VALOR_NUEVA: u32 = 0x007d_6350;
+pub(super) const TILE_DEL_MENU: u32 = 4;
+pub(super) const LISTA_SETTINGS: u32 = 0xb4;
 /// El modo de la lista de «Settings» y uno que no usa ninguna opción del juego.
-const MODO_SETTINGS: u32 = 4;
+pub(super) const MODO_SETTINGS: u32 = 4;
 const MODO_IDIOMA: u32 = 0x4000;
 /// Lo que las opciones de «Gameplay» dejan entre las flechas.
-const SEPARACION: u32 = 0x55;
+pub(super) const SEPARACION: u32 = 0x55;
 /// El tipo de los renglones con barra.
 pub(super) const BARRA: u32 = 2;
 pub(super) const VALOR: u32 = 0x14;
@@ -29,7 +29,7 @@ pub(super) const VALOR_DE_FABRICA: u32 = 0x18;
 const EN_PARTIDA: u32 = 1;
 pub(super) const GUARDANDO: u32 = 0x20;
 /// Sin tocar las flechas por este rato, lo elegido se guarda.
-const ESPERA: Duration = Duration::from_millis(1500);
+pub(super) const ESPERA: Duration = Duration::from_millis(1500);
 
 pub(super) struct Frases {
     opcion: &'static str,

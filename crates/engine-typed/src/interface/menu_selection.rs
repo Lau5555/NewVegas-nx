@@ -7683,11 +7683,8 @@ pub fn start_do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr
         }
     } else if code == 1 {
         engine_core::typed_call!(crate::interface::FAMILY, 0x007d5f80, crate::interface::framed::start_menu_hide_options_container(e, crate::word_as(this)); registers this);
-        engine_core::typed_call!(
-            crate::interface::FAMILY,
-            0x007d_0700,
-            crate::interface::operations::start_menu_choose_settings(e)
-        );
+        // By address: the «Mods» page closes itself here (overridable.tsv).
+        e.call(0x007d_0700, &args![]);
     } else if code == 0 && !menu_flag(e, this.cast(), 0x10_0000) {
         engine_core::typed_call!(crate::interface::FAMILY, 0x007d5f80, crate::interface::framed::start_menu_hide_options_container(e, crate::word_as(this)); registers this);
         let pending = start_menu_global(e);
@@ -9165,11 +9162,8 @@ pub fn start_choose_back(e: &mut Engine) {
     if hide_options {
         let menu = start_menu_global(e);
         engine_core::typed_call!(crate::interface::FAMILY, 0x007d5f80, crate::interface::framed::start_menu_hide_options_container(e, crate::word_as(menu)); registers menu);
-        engine_core::typed_call!(
-            crate::interface::FAMILY,
-            0x007d_0700,
-            crate::interface::operations::start_menu_choose_settings(e)
-        );
+        // By address: the «Mods» page closes itself here (overridable.tsv).
+        e.call(0x007d_0700, &args![]);
         return;
     }
     match back_stage(e) {

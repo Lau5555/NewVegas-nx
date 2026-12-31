@@ -23,6 +23,8 @@ pub enum AlApuntar {
 }
 
 static APUNTAR: AtomicBool = AtomicBool::new(false);
+/// El modo inmersivo de la partida: no se guarda.
+static INMERSIVO: AtomicBool = AtomicBool::new(false);
 static CAMPO: AtomicU8 = AtomicU8::new(0);
 static SENSIBILIDAD: AtomicU8 = AtomicU8::new(SENSIBILIDAD_DE_FABRICA);
 static ADAPTABLE: AtomicBool = AtomicBool::new(false);
@@ -34,6 +36,14 @@ pub fn apuntar() -> bool {
 
 pub fn poner_apuntar(si: bool) {
     APUNTAR.store(si, Relaxed);
+}
+
+pub fn inmersivo() -> bool {
+    INMERSIVO.load(Relaxed)
+}
+
+pub fn poner_inmersivo(si: bool) {
+    INMERSIVO.store(si, Relaxed);
 }
 
 /// La posición en la barra, de 0 a [`SENSIBILIDADES`] - 1.

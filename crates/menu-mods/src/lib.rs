@@ -20,6 +20,7 @@ mod controles;
 mod graficos;
 mod idioma;
 mod inmersivo;
+mod medidas;
 mod personajes;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
@@ -39,6 +40,7 @@ pub use idiomas::Cual;
 pub use inmersivo::{
     agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO,
 };
+pub use medidas::{acomodar_menu, cuadro_medidas};
 pub use personajes::{
     cuadro_personajes, elegir_personaje, habilitar_personajes, personaje_nuevo, Partidas,
 };
@@ -162,6 +164,7 @@ struct Estado {
     graficos: graficos::Graficos,
     inmersivo: inmersivo::Inmersivo,
     personajes: personajes::Personajes,
+    medidas: medidas::Medidas,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -189,6 +192,7 @@ impl Estado {
             graficos: graficos::Graficos::nuevo(),
             inmersivo: inmersivo::Inmersivo::nuevo(),
             personajes: personajes::Personajes::nuevo(),
+            medidas: medidas::Medidas::nuevo(),
             opciones: Vec::new(),
             textos: Vec::new(),
         }

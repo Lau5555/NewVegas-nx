@@ -22,8 +22,8 @@ const MODO_CONTROLES: u32 = 0x40;
 /// Lo que se espera sin que nada se mueva para escribir.
 const QUIETA: Duration = Duration::from_millis(700);
 /// «Off» y «On», del juego: salen en su idioma.
-const AJUSTE_NO: u32 = 0x011d_4dec;
-const AJUSTE_SI: u32 = 0x011d_258c;
+pub(super) const AJUSTE_NO: u32 = 0x011d_258c;
+pub(super) const AJUSTE_SI: u32 = 0x011d_4dec;
 
 /// Los de `mando_mano::opciones::CAMPOS`, después del 0.
 const GRADOS: [&str; opciones::CAMPOS.len() - 1] = ["60", "65", "70", "75", "80", "85", "90", "95", "100"];
@@ -147,9 +147,9 @@ pub fn cambiar_vibracion(e: &mut Engine, opcion: u32, mando: &Mando) {
     });
 }
 
-/// La función de cambio de [`CAMBIAR_MANO`].
+/// La función de cambio de [`CAMBIAR_MANO`]. En inmersivo se apunta con el mando sin importar lo guardado.
 pub fn cambiar_mano(e: &mut Engine, opcion: u32) {
-    let ahora = u32::from(opciones::apuntar());
+    let ahora = u32::from(opciones::apuntar() || opciones::inmersivo());
     con_estado(|s| s.cambiar(e, opcion, ahora, 0, |n| opciones::poner_apuntar(n != 0)));
 }
 

@@ -109,6 +109,9 @@ pub(crate) fn mundo(nombre: &str) -> Prueba {
         let c = match a[0] {
             AJUSTE_DEVICE => b"Device".as_slice(),
             AJUSTE_DEFAULTS => b"Default",
+            // sOff y sOn del ejecutable.
+            0x011d_258c => b"Off",
+            0x011d_4dec => b"On",
             _ => b"OK",
         };
         e.mem.set_cstr(t, c);

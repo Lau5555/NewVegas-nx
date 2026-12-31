@@ -79,6 +79,7 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
     let sin_sd = Inmersion { disponible: || true, preparar: || false };
     p.s.alternar_inmersivo(&mut p.e, &sin_sd, &personajes, f);
     assert!(!modo::encendido() && leidas.get() == 0);
+    assert!(!mando_mano::opciones::inmersivo());
     assert!(p.m.borrow().habilitadas.contains(&(menu + LISTA_PRINCIPAL)));
     assert_eq!(p.m.borrow().mensajes.last().unwrap(), f.fallo.as_bytes());
 
@@ -86,7 +87,8 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
     p.m.borrow_mut().habilitadas.clear();
     p.m.borrow_mut().resaltada = 0;
     p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
-    assert!(modo::encendido());
+    assert!(modo::encendido() && mando_mano::opciones::inmersivo());
+    assert!(mando_mano::opciones::escribir().starts_with("apuntar=0\n"), "no cambia lo guardado");
     assert_eq!(
         modo::desviar(br"C:\juego\Saves\Save 1.fos").as_deref(),
         Some(br"C:\juego\Saves\Inmersivo\Save 1.fos".as_slice())
@@ -113,6 +115,7 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
 
     // Apagado, todo vuelve; la explicación no se repite.
     p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
+    assert!(!mando_mano::opciones::inmersivo());
     assert!(!modo::encendido() && modo::desviar(br"C:\juego\Saves\Save 1.fos").is_none());
     assert_eq!((p.numero(CONTINUAR, HABILITADA), p.numero(CARGAR, HABILITADA)), (1, 1));
     assert_eq!(p.texto(FILA), b"Immersive Mode: Off");

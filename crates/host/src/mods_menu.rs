@@ -114,6 +114,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
     menu_mods::elegir_personaje(e, in_game == 0, &SAVES);
     start_menu_create_inner(e, this, in_game, flag_b);
     menu_mods::habilitar_personajes(e, this.addr(), in_game == 0);
+    menu_mods::acomodar_menu(e, this.addr());
 }
 
 fn create_menu_elements(e: &mut Engine) {
@@ -139,6 +140,7 @@ fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     menu_mods::cuadro_controles(e, &PAD);
     menu_mods::cuadro_inmersivo(e);
     menu_mods::cuadro_personajes(e, &SAVES);
+    menu_mods::cuadro_medidas(e);
 }
 
 fn confirm_new_game(e: &mut Engine) {

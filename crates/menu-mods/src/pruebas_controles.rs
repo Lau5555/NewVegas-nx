@@ -144,3 +144,13 @@ fn si_la_sd_no_escribe_lo_dice() {
     assert!(p.m.borrow().mensajes[0].starts_with(b"The option could not be saved"));
     assert_eq!(salir(&mut p), 1, "una sola vez");
 }
+
+#[test]
+fn el_cero_dice_off_y_el_uno_on() {
+    let p = puesta("con-textos");
+    let filas = renglones(&p);
+    for fila in [filas[1], filas[4]] {
+        let dice = |n: u32| p.e.mem.u32(p.e.mem.u32(fila + 0x28) + 4 * n);
+        assert_eq!((cstr(&p.e, dice(0)), cstr(&p.e, dice(1))), (b"Off".to_vec(), b"On".to_vec()));
+    }
+}

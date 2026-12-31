@@ -156,6 +156,7 @@ impl Estado {
         };
         let fila = self.inmersivo.fila;
         if hecho {
+            mando_mano::opciones::poner_inmersivo(quiere);
             self.revisar_personajes(e, partidas);
             leer_partidas(e);
             habilitar_segun_partidas(e, menu, self.personajes.varios());

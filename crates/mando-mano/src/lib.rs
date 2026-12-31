@@ -435,9 +435,9 @@ static MANO: Celda = Celda::nueva();
 static APLICADA: Celda = Celda::nueva();
 static IZQUIERDA: Celda = Celda::nueva();
 
-/// Elegida en «Controls». Sólo en la consola.
+/// Elegida en «Controls», o por el modo inmersivo. Sólo en la consola.
 pub fn activa() -> bool {
-    cfg!(target_os = "horizon") && opciones::apuntar()
+    cfg!(target_os = "horizon") && (opciones::apuntar() || opciones::inmersivo())
 }
 
 /// El hilo del mando: hacia dónde apunta la mano, o `None` si no manda.

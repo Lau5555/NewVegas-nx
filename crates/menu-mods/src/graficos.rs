@@ -52,6 +52,8 @@ pub struct Panel {
     /// Lo que hay al abrir la página, y volver a eso aunque ya se haya guardado.
     pub recordar: fn(),
     pub deshacer: fn() -> Result<(), String>,
+    /// En cada cuadro en que se ve la página, en español o en inglés: para lo que se dibuja encima.
+    pub a_la_vista: fn(bool),
 }
 
 struct Frases {
@@ -400,7 +402,10 @@ impl Estado {
                 } else {
                     None
                 };
-            } else if self.graficos.repaso.is_none_or(|r| ahora >= r + REPASO) {
+            } else {
+                (p.a_la_vista)(self.graficos.es);
+            }
+            if sigue && self.graficos.repaso.is_none_or(|r| ahora >= r + REPASO) {
                 self.graficos.repaso = Some(ahora);
                 self.mostrar_graficos(e, p, menu);
             }

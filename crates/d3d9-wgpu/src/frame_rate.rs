@@ -441,7 +441,10 @@ const PANEL_QUADS: usize = 5 + panel::LINES;
 /// doble entra (640x480), el doble achicado hasta que entre.
 fn panel_scale((cols, lines): (u32, u32), (width, height): (u32, u32)) -> (u32, f32) {
     let (w, h) = ((cols * 6).max(1) as f32, (lines * 8).max(1) as f32);
-    let fits = (width as f32 * 0.96 / w).min(height as f32 * 0.94 / h);
+    whole_scale((width as f32 * 0.96 / w).min(height as f32 * 0.94 / h))
+}
+
+fn whole_scale(fits: f32) -> (u32, f32) {
     if fits >= 2.0 {
         // El GDI de Windows dibuja al tamaño final; el mapa de bits se estira entero.
         let s = fits.floor();
@@ -457,13 +460,18 @@ fn panel_layout(
     styles: &[char],
     (tw, th): (f32, f32),
     (width, height): (u32, u32),
+    corner: bool,
 ) -> Vec<[f32; QUAD_FLOATS]> {
     let (fw, fh) = (width.max(1) as f32, height.max(1) as f32);
     let n = styles.len().max(1) as f32;
     let line = th / n;
     let pad = (line * 0.6).min((fw - tw) / 2.0).min((fh - th) / 2.0).max(0.0);
-    let x = ((fw - tw) / 2.0).max(0.0).floor();
-    let y = ((fh - th) / 2.0).max(0.0).floor();
+    let (x, y) = if corner {
+        // A la altura del contador de FPS, que va en la otra esquina.
+        ((pad + line * 0.7).floor(), (pad + line * 0.7).floor())
+    } else {
+        (((fw - tw) / 2.0).max(0.0).floor(), ((fh - th) / 2.0).max(0.0).floor())
+    };
     let mut out = Vec::with_capacity(PANEL_QUADS);
     let mut quad = |[x, y, w, h]: [f32; 4], uv: [f32; 4], colour: [f32; 4]| {
         let mut q = [0.0; QUAD_FLOATS];
@@ -479,10 +487,12 @@ fn panel_layout(
     };
     const FLAT: [f32; 4] = [-1.0, 0.0, 0.0, 0.0];
     let (bx, bw) = (x - pad, tw + 2.0 * pad);
-    quad([0.0, 0.0, fw, fh], FLAT, [0.0, 0.0, 0.0, 0.72]);
+    if !corner {
+        quad([0.0, 0.0, fw, fh], FLAT, [0.0, 0.0, 0.0, 0.72]);
+    }
     quad([bx - 2.0, y - pad - 2.0, bw + 4.0, th + 2.0 * pad + 4.0], FLAT, [0.85, 0.60, 0.20, 1.0]);
     quad([bx, y - pad, bw, th + 2.0 * pad], FLAT, [0.03, 0.04, 0.06, 1.0]);
-    quad([bx, y - pad, bw, pad + line * 2.2], FLAT, [0.13, 0.11, 0.07, 1.0]);
+    quad([bx, y - pad, bw, pad + line * if corner { 1.2 } else { 2.2 }], FLAT, [0.13, 0.11, 0.07, 1.0]);
     if let Some(i) = styles.iter().position(|&c| c == '>') {
         // La letra ocupa 7 de los 8 píxeles de la celda: la barra sube medio para quedar centrada.
         quad([bx, y + (i as f32 - 0.06) * line, bw, line], FLAT, [0.42, 0.28, 0.06, 1.0]);
@@ -798,7 +808,8 @@ impl Overlay {
     }
 
     /// El panel de ajustes ([`panel`]) sobre el frame que ya tiene el juego (y el contador, si se
-    /// ve): un velo oscuro en toda la ventana, su recuadro y su texto, centrados. La imagen del
+    /// ve): un velo oscuro en toda la ventana, su recuadro y su texto, centrados. Con `corner`, sin
+    /// velo y arriba a la izquierda: la calculadora. Nunca se ven los dos a la vez. La imagen del
     /// texto se hace de nuevo sólo cuando el texto cambia (el jugador elige o cambia un valor), no
     /// por frame.
     pub(crate) fn draw_panel(
@@ -809,6 +820,7 @@ impl Overlay {
         target: &wgpu::TextureView,
         (width, height): (u32, u32),
         text: &str,
+        corner: bool,
     ) {
         if text.is_empty() {
             return;
@@ -816,7 +828,11 @@ impl Overlay {
         let styles: Vec<char> = text.split('\n').map(panel::style).collect();
         let plain = panel::plain(text);
         let cols = plain.lines().map(|l| l.chars().count()).max().unwrap_or(0) as u32;
-        let (raster, stretch) = panel_scale((cols, styles.len() as u32), (width, height));
+        let (raster, stretch) = if corner {
+            whole_scale(height as f32 / 360.0)
+        } else {
+            panel_scale((cols, styles.len() as u32), (width, height))
+        };
         let hash = text_hash(text) ^ u64::from(raster);
         if !matches!(&self.panel_image, Some((h, _, _)) if *h == hash) {
             if let Some((w, h, px)) = crate::loading::text_image(&plain, raster * 8, ("Consolas", 700)) {
@@ -851,7 +867,7 @@ impl Overlay {
             return;
         };
         let size = (*tw as f32 * stretch, *th as f32 * stretch);
-        let quads = panel_layout(&styles, size, (width, height));
+        let quads = panel_layout(&styles, size, (width, height), corner);
         let mut bytes = [0u8; PANEL_QUADS * QUAD_BYTES];
         for (at, value) in bytes.chunks_exact_mut(4).zip(quads.iter().flatten()) {
             at.copy_from_slice(&value.to_le_bytes());
@@ -1127,9 +1143,12 @@ fn text_hash(text: &str) -> u64 {
 pub mod panel {
     mod anotar;
     mod ayuda;
+    mod calculadora;
     mod experimentos;
     mod pagina;
 
+    pub(crate) use calculadora::calculator_text;
+    pub use calculadora::{calculator_open, calculator_seen, set_clocks};
     pub use pagina::{
         menu_choose, menu_custom, menu_remember, menu_rows, menu_save, menu_state, menu_undo, MenuRow,
     };
@@ -3011,7 +3030,7 @@ pub mod panel {
                     assert_eq!(styles.len(), LINES, "un color por linea dibujada");
                     let (iw, ih, px) = crate::bitmap_font::raster(&plain(text), r);
                     let mut img = vec![90u8; (w * h * 3) as usize];
-                    for q in panel_layout(&styles, size, (w, h)) {
+                    for q in panel_layout(&styles, size, (w, h), false) {
                         let (x0, y0) = ((q[0] + 1.0) / 2.0 * w as f32, (1.0 - q[1] - q[3]) / 2.0 * h as f32);
                         let (qw, qh) = (q[2] / 2.0 * w as f32, q[3] / 2.0 * h as f32);
                         for y in 0..h {

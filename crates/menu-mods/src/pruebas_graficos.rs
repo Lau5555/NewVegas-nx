@@ -12,6 +12,8 @@ struct Falso {
     guardadas: usize,
     deshechas: usize,
     falla: bool,
+    /// Cuadros en que la página dijo que se ve.
+    vistas: usize,
 }
 
 thread_local!(static FALSO: RefCell<Falso> = RefCell::default());
@@ -37,6 +39,7 @@ const PANEL: Panel = Panel {
             f.valores[1] = valor;
         }
     }),
+    a_la_vista: |_| FALSO.with_borrow_mut(|f| f.vistas += 1),
     guardar: || FALSO.with_borrow_mut(|f| {
         f.guardadas += 1;
         if f.falla { Err("llena".into()) } else { Ok(()) }
@@ -139,6 +142,20 @@ fn lo_que_espera_un_reinicio_queda_en_rojo_y_se_avisa_al_volver() {
     assert_eq!(p.vuelve(), [frases(None).reiniciar.as_bytes().to_vec()]);
     p.pasan(3000);
     assert_eq!((guardadas(), p.m.borrow().mensajes.len()), (1, 1), "una sola vez");
+}
+
+#[test]
+fn avisa_que_se_ve_solo_mientras_esta_abierta() {
+    let vistas = || FALSO.with_borrow(|f| f.vistas);
+    let mut p = abierta("graficos-vista", [0, 0, 0]);
+    let antes = vistas();
+    p.pasan(10);
+    p.pasan(10);
+    assert_eq!(vistas(), antes + 2);
+    p.vuelve();
+    let al_salir = vistas();
+    p.pasan(10);
+    assert_eq!(vistas(), al_salir);
 }
 
 #[test]

@@ -815,13 +815,27 @@ mod telemetria {
         s
     }
 
-    /// La línea del registro y la carga de la batería en %, si se pudo leer.
-    pub fn linea() -> (String, Option<u32>) {
+    fn sesiones() -> std::sync::MutexGuard<'static, Sesiones> {
         let m = S.get_or_init(|| std::sync::Mutex::new(abrir()));
-        let mut s = match m.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
+        m.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn leer_relojes(s: &mut Sesiones) -> [Option<f32>; 3] {
+        std::array::from_fn(|i| {
+            let mut hz = 0u32;
+            let leido = unsafe { clkrstGetClockRate(s.clk[i].as_mut()?, &mut hz) } == 0;
+            leido.then_some((f64::from(hz) / 1e6) as f32)
+        })
+    }
+
+    /// CPU, GPU y memoria, en MHz: para la calculadora del menú.
+    pub fn relojes() -> [Option<f32>; 3] {
+        leer_relojes(&mut sesiones())
+    }
+
+    /// La línea del registro, la carga de la batería en % y los relojes, los que se pudieron leer.
+    pub fn linea() -> (String, Option<u32>, [Option<f32>; 3]) {
+        let mut s = sesiones();
         let mut t = ["?".to_string(), "?".to_string()];
         for i in 0..2 {
             if let Some(b) = s.ts[i].as_mut() {
@@ -831,15 +845,8 @@ mod telemetria {
                 }
             }
         }
-        let mut c = ["?".to_string(), "?".to_string(), "?".to_string()];
-        for i in 0..3 {
-            if let Some(b) = s.clk[i].as_mut() {
-                let mut hz = 0u32;
-                if unsafe { clkrstGetClockRate(b, &mut hz) } == 0 {
-                    c[i] = format!("{:.1}", hz as f64 / 1e6);
-                }
-            }
-        }
+        let relojes = leer_relojes(&mut s);
+        let c = relojes.map(|v| v.map_or("?".to_string(), |v| format!("{v:.1}")));
         let mut bat = 0u32;
         let carga = (s.psm && unsafe { psmGetBatteryChargePercentage(&mut bat) } == 0).then_some(bat);
         let bat = carga.map_or("?".to_string(), |b| format!("{b}%"));
@@ -847,7 +854,7 @@ mod telemetria {
             "placa {} °C, SoC {} °C, CPU {} MHz, GPU {} MHz, memoria {} MHz, batería {bat}",
             t[0], t[1], c[0], c[1], c[2]
         );
-        (linea, carga)
+        (linea, carga, relojes)
     }
 }
 
@@ -1747,9 +1754,14 @@ fn latido() {
         if vueltas % 24 == 0 {
             pgo::volcar(u64::from(vueltas / 24), log);
         }
+        // Con la calculadora a la vista, los relojes en cada latido.
+        if vueltas % 6 != 0 && d3d9_wgpu::frame_rate::panel::calculator_open() {
+            d3d9_wgpu::frame_rate::panel::set_clocks(telemetria::relojes());
+        }
         if vueltas % 6 == 0 {
-            let (telemetria, carga) = telemetria::linea();
+            let (telemetria, carga, relojes) = telemetria::linea();
             d3d9_wgpu::frame_rate::panel::set_battery(carga);
+            d3d9_wgpu::frame_rate::panel::set_clocks(relojes);
             log(&format!(
                 "[nvhost] bloque 115: {}{} (frame {})",
                 telemetria,

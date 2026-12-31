@@ -190,6 +190,7 @@ const GRAPHICS: menu_mods::Panel = menu_mods::Panel {
     guardar: panel::menu_save,
     recordar: panel::menu_remember,
     deshacer: panel::menu_undo,
+    a_la_vista: |spanish| panel::calculator_seen(!spanish),
 };
 
 fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {

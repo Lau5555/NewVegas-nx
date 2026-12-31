@@ -176,7 +176,8 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         de_golpe,
         una_mano,
         otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
-        arrojadiza: DE_TIRAR.contains(&clase),
+        // Con «Lanzar con movimiento» apagado se tira como siempre.
+        arrojadiza: DE_TIRAR.contains(&clase) && mando_mano::opciones::ajustes().lanzar,
         suelta: de_golpe && clase <= UNA_MANO && !en_tercera,
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,

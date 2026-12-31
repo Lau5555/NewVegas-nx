@@ -119,9 +119,14 @@ impl Sensor {
         let antes = std::mem::replace(&mut self.clic, clic);
         let pedido = clic && !antes;
         let arma = gestos::arma();
+        let ajustes = mando_mano::opciones::ajustes();
+        self.derecha.poner_ajustes(ajustes);
+        self.izquierda.poner_ajustes(ajustes);
         // Antes que la mano: al abrirla el juego la suelta sin llegar a verla en otro lado.
         let agarrar = self.izquierda.agarra(jugando && botones & ZL != 0, arma);
         gestos::cerrar_izquierda(agarrar);
+        // El toque que suelta, alternando, tampoco es del juego.
+        let agarrar = self.izquierda.usa_zl();
         let muestra = (jugando && estilos & JOY_DUAL != 0)
             .then(|| medir(self.derecho))
             .flatten();

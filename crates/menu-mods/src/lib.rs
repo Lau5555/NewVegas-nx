@@ -12,7 +12,8 @@
 //! Cada cambio se guarda en el momento, con un aviso corto, y vale desde el próximo arranque.
 //!
 //! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón. «Language», dentro de
-//! «Settings», es de [`idioma`]; los renglones nuevos de «Controls», de [`controles`], y «Immersive Mode», arriba de
+//! «Settings», es de [`idioma`]; el renglón nuevo de «Controls», de [`controles`]; la página
+//! «Tweaks», de [`jugabilidad`], y «Immersive Mode», arriba de
 //! todo, de [`inmersivo`].
 
 mod actualizar;
@@ -20,25 +21,25 @@ mod controles;
 mod graficos;
 mod idioma;
 mod inmersivo;
+mod jugabilidad;
 mod medidas;
 mod personajes;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
-pub use controles::{
-    agregar_controles, cambiar_al_apuntar, cambiar_campo, cambiar_mano, cambiar_reticula, cambiar_sensibilidad, cambiar_vibracion,
-    cuadro_controles, leer_controles, Mando, CAMBIAR_AL_APUNTAR, CAMBIAR_CAMPO, CAMBIAR_MANO, CAMBIAR_RETICULA, CAMBIAR_SENSIBILIDAD,
-    CAMBIAR_VIBRACION,
-};
+pub use controles::{agregar_controles, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_VIBRACION};
 pub use graficos::{
     abrir_graficos, agregar_graficos, antes_de_graficos, cambiar_graficos, clic_graficos,
-    cuadro_graficos, Fila, Panel, ABRIR_GRAFICOS, CAMBIAR_GRAFICOS,
+    cuadro_graficos, Fila, PaginaPropia, Panel, ABRIR_GRAFICOS, ABRIR_JUGABILIDAD, CAMBIAR_GRAFICOS,
+    CAMBIAR_JUGABILIDAD,
 };
 pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
 };
 pub use idiomas::Cual;
-pub use inmersivo::{
-    agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO,
+pub use inmersivo::{agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO};
+pub use jugabilidad::{
+    deshacer_jugabilidad, elegir_jugabilidad, estado_de_jugabilidad, filas_de_jugabilidad, jugabilidad_escrita,
+    leer_jugabilidad, recordar_jugabilidad,
 };
 pub use medidas::{acomodar_menu, cuadro_medidas};
 pub use personajes::{
@@ -161,7 +162,8 @@ struct Estado {
     actualizar: Option<actualizar::Pagina>,
     idioma: idioma::Idioma,
     controles: controles::Controles,
-    graficos: graficos::Graficos,
+    /// Una por [`PaginaPropia`].
+    graficos: [graficos::Graficos; 2],
     inmersivo: inmersivo::Inmersivo,
     personajes: personajes::Personajes,
     medidas: medidas::Medidas,
@@ -189,7 +191,7 @@ impl Estado {
             actualizar: None,
             idioma: idioma::Idioma::nuevo(),
             controles: controles::Controles::nuevo(),
-            graficos: graficos::Graficos::nuevo(),
+            graficos: [graficos::Graficos::nuevo(), graficos::Graficos::nuevo()],
             inmersivo: inmersivo::Inmersivo::nuevo(),
             personajes: personajes::Personajes::nuevo(),
             medidas: medidas::Medidas::nuevo(),

@@ -3,6 +3,7 @@
 //! dice qué lleva el jugador con [`publicar_arma`].
 
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
+use crate::opciones::Ajustes;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -216,6 +217,8 @@ enum Zl {
     Suelto,
     Agarra,
     DelJuego,
+    /// Alternando: el toque que soltó sigue apretado, y no es del juego.
+    Soltando,
 }
 
 /// El hilo del mando: cuánto se ladeó cada mano, la derecha primero.
@@ -306,10 +309,11 @@ struct Golpe {
 }
 
 impl Golpe {
-    fn paso(&mut self, sacudida: f32, permitido: bool, ms: f32) -> bool {
+    /// `envion`: 1 es lo mínimo para pegar.
+    fn paso(&mut self, envion: f32, permitido: bool, ms: f32) -> bool {
         self.apretado -= ms;
         self.espera -= ms;
-        if permitido && self.espera <= 0.0 && sacudida > GOLPE {
+        if permitido && self.espera <= 0.0 && envion > 1.0 {
             self.apretado = APRETADO_MS;
             self.espera = ESPERA_MS;
         }
@@ -392,11 +396,17 @@ pub struct Derecha {
     puesta: Angulos,
     cruda: Angulos,
     por_girar: Angulos,
+    ajustes: Ajustes,
 }
 
 impl Derecha {
     pub fn soltar(&mut self) {
-        *self = Self { mano: std::mem::take(&mut self.mano), gatillo: self.gatillo, ..Self::default() };
+        *self = Self {
+            mano: std::mem::take(&mut self.mano),
+            gatillo: self.gatillo,
+            ajustes: self.ajustes,
+            ..Self::default()
+        };
         self.mano.soltar();
     }
 
@@ -406,6 +416,12 @@ impl Derecha {
 
     pub fn poner_sensibilidad(&mut self, por_grado: f32) {
         self.mano.poner_sensibilidad(por_grado);
+    }
+
+    /// Duran hasta que se cambien.
+    pub fn poner_ajustes(&mut self, ajustes: Ajustes) {
+        self.ajustes = ajustes;
+        self.mano.poner_ajustes(ajustes);
     }
 
     /// Si ZR está apretado de verdad, antes de cada [`paso`](Self::paso).
@@ -442,12 +458,13 @@ impl Derecha {
         self.mano.poner_amplio(arma.suelta || arma.arrojadiza);
         let s = self.mano.paso(muestra, ms, false)?;
         let avance = self.avance.paso(s.empuje, s.vuelta, ms);
-        self.acercada = !arma.guardada
-            && arma.con_mira
-            && avance < if self.acercada { SOLTADA } else { ACERCADA };
+        let avance = if self.ajustes.avance { avance } else { 0.0 };
+        let dureza = self.ajustes.dureza();
+        self.acercada =
+            !arma.guardada && arma.con_mira && avance < if self.acercada { SOLTADA } else { ACERCADA };
         let golpear = self.golpe.paso(
-            s.sacudida,
-            !arma.guardada && arma.de_golpe && !arma.suelta,
+            s.sacudida / GOLPE / dureza,
+            self.ajustes.golpes && !arma.guardada && arma.de_golpe && !arma.suelta,
             ms,
         );
         let antes = std::mem::replace(&mut self.cruda, s.cruda);
@@ -455,8 +472,8 @@ impl Derecha {
         // Con los puños cuenta el empujón; con un arma, también la punta.
         let corte = if arma.una_mano { rapidez / CORTE } else { 0.0 };
         let golpe = self.pegada.paso(
-            (s.sacudida / GOLPE).max(corte),
-            arma.suelta && !arma.guardada && !self.gatillo,
+            (s.sacudida / GOLPE).max(corte) / dureza,
+            self.ajustes.golpes && arma.suelta && !arma.guardada && !self.gatillo,
             ms,
         );
         let tiro = self.soltada(s.sacudida, rapidez, arma.arrojadiza && !arma.guardada, ms).map(|fuerza| {
@@ -507,6 +524,9 @@ pub struct Izquierda {
     pegada: Pegada,
     zl: Zl,
     agarraba: bool,
+    /// ZL en la lectura anterior.
+    apretado: bool,
+    ajustes: Ajustes,
 }
 
 impl Izquierda {
@@ -521,9 +541,20 @@ impl Izquierda {
         self.mano.poner_sensibilidad(por_grado);
     }
 
+    /// Duran hasta que se cambien.
+    pub fn poner_ajustes(&mut self, ajustes: Ajustes) {
+        self.ajustes = ajustes;
+        self.mano.poner_ajustes(ajustes);
+    }
+
     /// Si ZL agarra. Se decide al apretarlo, para que no cambie en el medio; el arma guardada no usa ZL.
     pub fn agarra(&mut self, zl: bool, arma: Arma) -> bool {
+        let toque = !std::mem::replace(&mut self.apretado, zl) && zl;
+        let sigue = self.zl == Zl::Agarra && self.ajustes.alternar && (arma.guardada || arma.otra_libre);
         self.zl = match self.zl {
+            Zl::Agarra if sigue && !toque => Zl::Agarra,
+            Zl::Agarra if sigue => Zl::Soltando,
+            Zl::Soltando if zl => Zl::Soltando,
             _ if !zl => Zl::Suelto,
             Zl::Agarra => Zl::Agarra,
             _ if arma.guardada => Zl::Agarra,
@@ -531,6 +562,11 @@ impl Izquierda {
             _ => Zl::DelJuego,
         };
         self.zl == Zl::Agarra
+    }
+
+    /// Si lo que se aprieta en ZL es para agarrar o soltar, y no para el juego.
+    pub fn usa_zl(&self) -> bool {
+        matches!(self.zl, Zl::Agarra | Zl::Soltando)
     }
 
     /// Mientras [`agarra`](Self::agarra) cuenta con cualquier arma, y el centro es donde se cerró.
@@ -546,12 +582,18 @@ impl Izquierda {
         }
         self.mano.poner_amplio(arma.suelta && !agarra);
         let s = self.mano.paso(muestra, ms, recentrar)?;
+        let Ajustes { avance, golpes, .. } = self.ajustes;
+        let envion = s.sacudida / GOLPE / self.ajustes.dureza();
         Some(Pasada {
             mano: Some(s.mano),
             ladeo: s.ladeo,
-            avance: if agarra || arma.suelta { self.avance.paso(s.empuje, s.vuelta, ms) } else { 0.0 },
-            golpear: self.golpe.paso(s.sacudida, !agarra && !arma.suelta, ms),
-            golpe: self.pegada.paso(s.sacudida / GOLPE, arma.suelta && !libre && !agarra, ms),
+            avance: if avance && (agarra || arma.suelta) {
+                self.avance.paso(s.empuje, s.vuelta, ms)
+            } else {
+                0.0
+            },
+            golpear: self.golpe.paso(envion, golpes && !agarra && !arma.suelta, ms),
+            golpe: self.pegada.paso(envion, golpes && arma.suelta && !libre && !agarra, ms),
             ..Pasada::default()
         })
     }
@@ -869,5 +911,68 @@ mod pruebas {
         hasta(&mut d, 0.5, true);
         assert!((hasta(&mut d, 0.5, false) - antes).abs() < 1e-3);
         assert_eq!(hasta(&mut d, 0.0, false), 0.0);
+    }
+
+    #[test]
+    fn cada_gesto_se_apaga_por_separado() {
+        let con = |cambio: fn(&mut Ajustes)| {
+            let mut a = Ajustes::DE_FABRICA;
+            cambio(&mut a);
+            a
+        };
+        let espada = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
+        let pega = |ajustes, g: f32| {
+            let mut d = Derecha::default();
+            d.poner_ajustes(ajustes);
+            d.paso(&empujada(0.0), 16.0, true, espada);
+            (0..12).filter_map(|_| d.paso(&empujada(g), 16.0, false, espada).unwrap().golpe).count()
+        };
+        assert_eq!(pega(con(|_| {}), 2.0), 1);
+        assert_eq!(pega(con(|a| a.golpes = false), 9.0), 0);
+        assert_eq!(pega(con(|a| a.esfuerzo = 2), 2.0), 0, "hay que mover más");
+        assert_eq!((pega(con(|_| {}), 1.4), pega(con(|a| a.esfuerzo = 0), 1.4)), (0, 1), "alcanza con menos");
+
+        let borde = |ajustes| {
+            let mut d = Derecha::default();
+            d.poner_ajustes(ajustes);
+            d.paso(&girada(0.0), 16.0, true, Arma::default());
+            // Recentrar no olvida lo elegido.
+            d.soltar();
+            d.paso(&girada(0.0), 16.0, false, Arma::default());
+            let mut p = Pasada::default();
+            for _ in 0..60 {
+                p = d.paso(&girada(1.0), 16.0, false, Arma::default()).unwrap();
+            }
+            p
+        };
+        let (girando, quieto) = (borde(con(|_| {})), borde(con(|a| a.girar = false)));
+        assert!(girando.camara[0] != 0.0 && quieto.camara == [0.0; 2]);
+        assert_eq!(girando.mano, quieto.mano, "el arma sigue a la mano igual");
+
+        let primer = |ajustes| {
+            let mut d = Derecha::default();
+            d.poner_ajustes(ajustes);
+            d.paso(&girada(0.0), 16.0, true, Arma::default());
+            d.paso(&girada(0.02), 16.0, false, Arma::default()).unwrap().mano.unwrap()[0].abs()
+        };
+        assert!(primer(con(|a| a.suavizado = 2)) < primer(con(|_| {})) * 0.5);
+    }
+
+    #[test]
+    fn alternando_zl_agarra_con_un_toque_y_suelta_con_otro() {
+        let guardada = Arma { guardada: true, ..Arma::default() };
+        let fusil = Arma::default();
+        let mut i = Izquierda::default();
+        i.poner_ajustes(Ajustes { alternar: true, ..Ajustes::DE_FABRICA });
+        let mut toca = |zl, arma| (i.agarra(zl, arma), i.usa_zl());
+        assert_eq!(toca(true, guardada), (true, true));
+        assert_eq!(toca(false, guardada), (true, true), "sigue agarrando sin apretar");
+        assert_eq!(toca(true, guardada), (false, true), "suelta, y ese toque no es del juego");
+        assert_eq!(toca(true, guardada), (false, true), "mantenido no vuelve a agarrar");
+        assert_eq!(toca(false, guardada), (false, false));
+        assert!(toca(true, guardada).0);
+        assert!(toca(false, guardada).0);
+        assert_eq!(toca(false, fusil), (false, false), "un arma de dos manos necesita la izquierda");
+        assert_eq!(toca(true, fusil), (false, false), "y ZL apunta");
     }
 }

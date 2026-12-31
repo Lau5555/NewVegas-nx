@@ -6,6 +6,7 @@
 //! hacia abajo. Ejes: x a la derecha, y adelante, z arriba; las matrices van por filas y se
 //! aplican a vectores columna, como las `NiMatrix3`.
 
+use opciones::Ajustes;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod cambio;
@@ -87,6 +88,7 @@ pub struct Mano {
     de_mas: f32,
     /// Lo que se agranda [`LIMITE`]: un golpe es más amplio que apuntar.
     alcance_de_mas: f32,
+    ajustes: Ajustes,
 }
 
 #[derive(Clone, Copy)]
@@ -148,10 +150,11 @@ fn media_vuelta(angulo: f32) -> f32 {
 }
 
 /// Un paso del filtro, con la misma respuesta aunque el hilo del mando se atrase.
-fn filtrar(actual: f32, meta: f32, ms: f32) -> f32 {
+/// `calma`: cuántas veces más tarda, y cuánto más grande tiene que ser un cambio para pasar sin filtro.
+fn filtrar(actual: f32, meta: f32, ms: f32, calma: f32) -> f32 {
     let falta = meta - actual;
-    let cerca = (falta.abs() / CAMBIO_RAPIDO).clamp(FILTRO_MINIMO, 1.0);
-    actual + falta * (1.0 - (1.0 - cerca).powf((ms / PASO_MS).max(0.0)))
+    let cerca = (falta.abs() / (CAMBIO_RAPIDO * calma)).clamp(FILTRO_MINIMO, 1.0);
+    actual + falta * (1.0 - (1.0 - cerca).powf((ms / (PASO_MS * calma)).max(0.0)))
 }
 
 impl Mano {
@@ -172,6 +175,11 @@ impl Mano {
     /// Cuánto gira el arma por cada grado de la mano ([`opciones::por_grado`]). Dura hasta que se cambie.
     pub fn poner_sensibilidad(&mut self, por_grado: f32) {
         self.de_mas = por_grado - 1.0;
+    }
+
+    /// Dura hasta que se cambie.
+    pub fn poner_ajustes(&mut self, ajustes: Ajustes) {
+        self.ajustes = ajustes;
     }
 
     /// Con `amplio` la mano llega más lejos: para golpear y tirar, no para apuntar.
@@ -222,14 +230,15 @@ impl Mano {
             .derecha
             .get_or_insert_with(|| aplicar_a(traspuesta(al_mundo), [fy, -fx, 0.0]));
         let ladeo = ladeo_de(v, aplicar_a(al_mundo, derecha));
-        let ladeo = if descansa {
+        let ladeo = if descansa || !self.ajustes.ladeo {
             0.0
         } else {
             (sin_temblor(ladeo, ZONA_LADEO, PI).abs() * 1.5).min(ladeo.abs()).copysign(ladeo)
         };
+        let calma = self.ajustes.calma();
         // Por el lado más corto: dando la vuelta entera pasa de 180 a -180 sin desandar el camino.
         let meta = self.ladeo + media_vuelta(ladeo - self.ladeo);
-        self.ladeo = media_vuelta(filtrar(self.ladeo, meta, ms));
+        self.ladeo = media_vuelta(filtrar(self.ladeo, meta, ms, calma));
         if ladeo == 0.0 && self.ladeo.abs() < 0.05 * GRADO {
             self.ladeo = 0.0;
         }
@@ -245,9 +254,13 @@ impl Mano {
             ]
         };
         for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
-            *actual = filtrar(*actual, meta, ms);
+            *actual = filtrar(*actual, meta, ms, calma);
         }
-        let camara = if descansa { [0.0; 2] } else { [camara(giro * por_grado / alcance, 0), camara(cabeceo * por_grado / alcance, 1)] };
+        let camara = if descansa || !self.ajustes.girar {
+            [0.0; 2]
+        } else {
+            [camara(giro * por_grado / alcance, 0), camara(cabeceo * por_grado / alcance, 1)]
+        };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
         let marca = aplicar_a(al_mundo, muestra.aceleracion);
         let propia = [-marca[0], -marca[1], -marca[2] - 1.0];
@@ -476,7 +489,7 @@ static MANO: Celda = Celda::nueva();
 static APLICADA: Celda = Celda::nueva();
 static IZQUIERDA: Celda = Celda::nueva();
 
-/// Elegida en «Controls», o por el modo inmersivo. Sólo en la consola.
+/// Elegida en «Tweaks», o por el modo inmersivo. Sólo en la consola.
 pub fn activa() -> bool {
     cfg!(target_os = "horizon") && (opciones::apuntar() || opciones::inmersivo())
 }

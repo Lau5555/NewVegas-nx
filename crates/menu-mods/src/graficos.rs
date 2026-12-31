@@ -3,6 +3,8 @@
 //!
 //! Lo que espera un reinicio se ve en rojo, y al volver se avisa. El botón «Defaults» deja cada fila
 //! como estaba al abrir. Las filas no entran en el arreglo del juego: así sólo las toca esta página.
+//!
+//! «Tweaks» ([`jugabilidad`](super::jugabilidad)) es otra página igual, con su [`Panel`].
 
 use super::*;
 use idioma::{
@@ -13,6 +15,24 @@ use idiomas::Lengua;
 /// Las funciones de la opción y de todos sus renglones. No son del juego: quedan fuera de su imagen.
 pub const ABRIR_GRAFICOS: u32 = 0x7ff0_0e10;
 pub const CAMBIAR_GRAFICOS: u32 = 0x7ff0_0e20;
+pub const ABRIR_JUGABILIDAD: u32 = 0x7ff0_0e30;
+pub const CAMBIAR_JUGABILIDAD: u32 = 0x7ff0_0e40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaginaPropia {
+    Graficos,
+    Jugabilidad,
+}
+
+impl PaginaPropia {
+    fn abrir(self) -> u32 {
+        [ABRIR_GRAFICOS, ABRIR_JUGABILIDAD][self as usize]
+    }
+
+    fn cambiar(self) -> u32 {
+        [CAMBIAR_GRAFICOS, CAMBIAR_JUGABILIDAD][self as usize]
+    }
+}
 
 /// Escribe en una fila el valor de su opción y sus flechas.
 const MOSTRAR_OPCION: u32 = 0x007d_4ce0;
@@ -39,6 +59,7 @@ pub struct Fila {
 
 /// Lo que pone el host: leer, cambiar y guardar las opciones.
 pub struct Panel {
+    pub pagina: PaginaPropia,
     pub disponible: fn() -> bool,
     /// Las filas en orden, en español o en inglés.
     pub filas: fn(bool) -> Vec<Fila>,
@@ -56,6 +77,7 @@ pub struct Panel {
     pub a_la_vista: fn(bool),
 }
 
+#[derive(Clone, Copy)]
 struct Frases {
     opcion: &'static str,
     avanzadas: &'static str,
@@ -64,7 +86,28 @@ struct Frases {
     fallo: &'static str,
 }
 
-fn frases(lengua: Option<Lengua>) -> &'static Frases {
+fn frases(pagina: PaginaPropia, lengua: Option<Lengua>) -> Frases {
+    let f = *frases_de_graficos(lengua);
+    if pagina == PaginaPropia::Graficos {
+        return f;
+    }
+    let fallo = match lengua {
+        Some(Lengua::Espanol) => {
+            "No se pudieron guardar las opciones. Revisa el espacio libre de la tarjeta SD."
+        }
+        Some(Lengua::Frances) => {
+            "Impossible d'enregistrer les options. Vérifiez l'espace libre de la carte SD."
+        }
+        Some(Lengua::Italiano) => "Impossibile salvare le opzioni. Controlla lo spazio libero sulla scheda SD.",
+        Some(Lengua::Aleman) => {
+            "Die Optionen konnten nicht gespeichert werden. Prüfe den freien Platz der SD-Karte."
+        }
+        _ => "The options could not be saved. Check the free space on the SD card.",
+    };
+    Frases { opcion: "Tweaks", fallo, ..f }
+}
+
+fn frases_de_graficos(lengua: Option<Lengua>) -> &'static Frases {
     match lengua {
         Some(Lengua::Espanol) => &Frases {
             opcion: "Gráficos",
@@ -166,24 +209,27 @@ impl Graficos {
 pub fn antes_de_graficos(p: &Panel) {
     con_estado(|s| {
         s.guardar_graficos(p);
-        s.graficos.soltar();
-        s.graficos.aviso = s.graficos.pendiente.then(|| frases(idiomas::lengua()).fallo);
+        s.graficos[p.pagina as usize].soltar();
+        s.graficos[p.pagina as usize].aviso =
+            s.graficos[p.pagina as usize].pendiente.then(|| frases(p.pagina, idiomas::lengua()).fallo);
     });
 }
 
-/// Después de `CreateMenuElements`: «Gráficos» en «Settings», también en la pausa.
+/// Después de `CreateMenuElements`: la página en «Settings», también en la pausa.
 pub fn agregar_graficos(e: &mut Engine, p: &Panel) {
     if (p.disponible)() {
-        con_estado(|s| s.opcion_nueva(e, frases(idiomas::lengua()).opcion, ABRIR_GRAFICOS, MODO_SETTINGS));
+        con_estado(|s| {
+            s.opcion_nueva(e, frases(p.pagina, idiomas::lengua()).opcion, p.pagina.abrir(), MODO_SETTINGS)
+        });
     }
 }
 
-/// La opción «Gráficos» ([`ABRIR_GRAFICOS`]).
+/// La opción de la página ([`ABRIR_GRAFICOS`], [`ABRIR_JUGABILIDAD`]).
 pub fn abrir_graficos(e: &mut Engine, p: &Panel) {
     con_estado(|s| s.abrir_graficos(e, p, idiomas::lengua()));
 }
 
-/// La función de cambio de todos los renglones ([`CAMBIAR_GRAFICOS`]).
+/// La función de cambio de todos los renglones ([`CAMBIAR_GRAFICOS`], [`CAMBIAR_JUGABILIDAD`]).
 pub fn cambiar_graficos(e: &mut Engine, opcion: u32, p: &Panel) {
     con_estado(|s| s.cambiar_graficos(e, opcion, p, Instant::now()));
 }
@@ -195,7 +241,7 @@ pub fn clic_graficos(e: &mut Engine, menu: u32, codigo: i32, p: &Panel) -> bool 
 
 /// En cada cuadro del menú.
 pub fn cuadro_graficos(e: &mut Engine, p: &Panel) {
-    con_estado(|s| s.cuadro_graficos(e, p, frases(idiomas::lengua()), Instant::now()));
+    con_estado(|s| s.cuadro_graficos(e, p, frases(p.pagina, idiomas::lengua()), Instant::now()));
 }
 
 impl Estado {
@@ -204,10 +250,11 @@ impl Estado {
         if menu == 0 {
             return;
         }
-        let f = frases(lengua);
-        if self.graficos.renglones.is_empty() {
-            self.graficos.es = lengua == Some(Lengua::Espanol);
-            self.graficos.renglones = self.crear_renglones(e, p, f, self.graficos.es);
+        let f = frases(p.pagina, lengua);
+        if self.graficos[p.pagina as usize].renglones.is_empty() {
+            self.graficos[p.pagina as usize].es = lengua == Some(Lengua::Espanol);
+            self.graficos[p.pagina as usize].renglones =
+                self.crear_renglones(e, p, f, self.graficos[p.pagina as usize].es);
         }
         (p.recordar)();
         e.call(LISTA_HABILITAR, &args![menu + LISTA_SETTINGS, 0u32]);
@@ -218,7 +265,7 @@ impl Estado {
             let texto = self.texto(e, f.deshacer);
             set_string(e, deshacer, texto);
         }
-        let mut renglones = std::mem::take(&mut self.graficos.renglones);
+        let mut renglones = std::mem::take(&mut self.graficos[p.pagina as usize].renglones);
         for r in &mut renglones {
             self.poner_renglon(e, menu, r);
         }
@@ -234,15 +281,15 @@ impl Estado {
                 resaltar(e, menu, primera);
             }
         }
-        self.graficos.renglones = renglones;
-        self.graficos.menu = Some(menu);
-        self.graficos.toque = false;
-        self.graficos.aviso = None;
-        self.graficos.repaso = None;
+        self.graficos[p.pagina as usize].renglones = renglones;
+        self.graficos[p.pagina as usize].menu = Some(menu);
+        self.graficos[p.pagina as usize].toque = false;
+        self.graficos[p.pagina as usize].aviso = None;
+        self.graficos[p.pagina as usize].repaso = None;
         self.mostrar_graficos(e, p, menu);
     }
 
-    fn crear_renglones(&mut self, e: &mut Engine, p: &Panel, f: &Frases, es: bool) -> Vec<Renglon> {
+    fn crear_renglones(&mut self, e: &mut Engine, p: &Panel, f: Frases, es: bool) -> Vec<Renglon> {
         let mut hechos = Vec::new();
         let mut ultimo = None;
         for fila in (p.filas)(es) {
@@ -268,7 +315,7 @@ impl Estado {
             // Un valor propio del INI puede volver después («Perfil», «Deshacer»): siempre tiene lugar.
             valores.push(self.texto(e, "-"));
             let cuantos = valores.len() as u32;
-            let mut todo = args![opcion, texto, CAMBIAR_GRAFICOS, 0u32, 0u32, cuantos, SEPARACION];
+            let mut todo = args![opcion, texto, p.pagina.cambiar(), 0u32, 0u32, cuantos, SEPARACION];
             todo.extend_from_slice(&valores);
             e.call(OPCION_CON_VALOR_NUEVA, &todo);
             hechos.push(Renglon {
@@ -317,7 +364,7 @@ impl Estado {
     /// Pone al día las filas que cambiaron. Una puede cambiar otras, como «Perfil».
     fn mostrar_graficos(&mut self, e: &mut Engine, p: &Panel, menu: u32) {
         let color = self.rasgo(e, "systemcolor");
-        let mut renglones = std::mem::take(&mut self.graficos.renglones);
+        let mut renglones = std::mem::take(&mut self.graficos[p.pagina as usize].renglones);
         for r in renglones.iter_mut().filter(|r| r.tile != 0) {
             let (valor, rojo) = (p.estado)(r.id);
             let valor = valor.min(r.elegibles);
@@ -327,7 +374,7 @@ impl Estado {
             e.mem.set_u32(r.opcion + VALOR_DE_FABRICA, valor as u32);
             if r.dibujado.map(|d| d.0) != Some(valor) || e.mem.u32(r.opcion + VALOR) != valor as u32 {
                 if valor == r.elegibles {
-                    let texto = self.texto(e, (p.propio)(r.id, self.graficos.es));
+                    let texto = self.texto(e, (p.propio)(r.id, self.graficos[p.pagina as usize].es));
                     let textos = e.mem.u32(r.opcion + VALORES);
                     e.mem.set_u32(textos + 4 * valor as u32, texto);
                 }
@@ -342,11 +389,11 @@ impl Estado {
             }
             r.dibujado = Some((valor, rojo));
         }
-        self.graficos.renglones = renglones;
+        self.graficos[p.pagina as usize].renglones = renglones;
     }
 
     fn clic_graficos(&mut self, e: &mut Engine, menu: u32, codigo: i32, p: &Panel, ahora: Instant) -> bool {
-        if self.graficos.menu != Some(menu) {
+        if self.graficos[p.pagina as usize].menu != Some(menu) {
             return false;
         }
         if codigo == CLIC_CERRAR {
@@ -361,19 +408,20 @@ impl Estado {
         }
         if codigo == CLIC_SUBIR && !e.call(MENU_FLAGS_TEST, &args![menu, OCUPADO]).bool() {
             let mal = (p.deshacer)().is_err();
-            self.graficos.cambio = mal.then_some(ahora);
-            self.graficos.pendiente = mal;
-            self.graficos.toque = mal;
+            self.graficos[p.pagina as usize].cambio = mal.then_some(ahora);
+            self.graficos[p.pagina as usize].pendiente = mal;
+            self.graficos[p.pagina as usize].toque = mal;
             self.mostrar_graficos(e, p, menu);
         }
         true
     }
 
     fn cambiar_graficos(&mut self, e: &mut Engine, opcion: u32, p: &Panel, ahora: Instant) {
-        let Some(menu) = self.graficos.menu.filter(|&m| m == e.global::<u32>(START_MENU)) else {
+        let Some(menu) = self.graficos[p.pagina as usize].menu.filter(|&m| m == e.global::<u32>(START_MENU))
+        else {
             return;
         };
-        let Some(r) = self.graficos.renglones.iter_mut().find(|r| r.opcion == opcion) else {
+        let Some(r) = self.graficos[p.pagina as usize].renglones.iter_mut().find(|r| r.opcion == opcion) else {
             return;
         };
         let valor = e.mem.u32(opcion + VALOR) as usize;
@@ -381,53 +429,55 @@ impl Estado {
         r.dibujado = r.dibujado.map(|d| (usize::MAX, d.1));
         if valor < r.elegibles && valor != (p.estado)(r.id).0 {
             (p.elegir)(r.id, valor);
-            self.graficos.cambio = Some(ahora);
-            self.graficos.toque = true;
+            self.graficos[p.pagina as usize].cambio = Some(ahora);
+            self.graficos[p.pagina as usize].toque = true;
         }
         self.mostrar_graficos(e, p, menu);
     }
 
     fn guardar_graficos(&mut self, p: &Panel) {
-        if self.graficos.cambio.take().is_some() || self.graficos.pendiente {
-            self.graficos.pendiente = (p.guardar)().is_err();
+        if self.graficos[p.pagina as usize].cambio.take().is_some()
+            || self.graficos[p.pagina as usize].pendiente
+        {
+            self.graficos[p.pagina as usize].pendiente = (p.guardar)().is_err();
         }
     }
 
-    fn cuadro_graficos(&mut self, e: &mut Engine, p: &Panel, f: &Frases, ahora: Instant) {
+    fn cuadro_graficos(&mut self, e: &mut Engine, p: &Panel, f: Frases, ahora: Instant) {
         let menu = e.global::<u32>(START_MENU);
         if menu == 0 {
-            if self.graficos.menu.is_some() {
+            if self.graficos[p.pagina as usize].menu.is_some() {
                 self.guardar_graficos(p);
-                self.graficos.soltar();
+                self.graficos[p.pagina as usize].soltar();
             }
             return;
         }
-        if let Some(suyo) = self.graficos.menu {
+        if let Some(suyo) = self.graficos[p.pagina as usize].menu {
             let sigue = menu == suyo && e.call(LISTA_HABILITADA, &args![menu + LISTA_OPCIONES]).bool();
-            if !sigue || self.graficos.cambio.is_some_and(|c| ahora >= c + ESPERA) {
+            if !sigue || self.graficos[p.pagina as usize].cambio.is_some_and(|c| ahora >= c + ESPERA) {
                 self.guardar_graficos(p);
             }
             if !sigue {
-                self.graficos.soltar();
-                let espera = || self.graficos.renglones.iter().any(|r| (p.estado)(r.id).1);
-                self.graficos.aviso = if self.graficos.pendiente {
+                self.graficos[p.pagina as usize].soltar();
+                let espera = || self.graficos[p.pagina as usize].renglones.iter().any(|r| (p.estado)(r.id).1);
+                self.graficos[p.pagina as usize].aviso = if self.graficos[p.pagina as usize].pendiente {
                     Some(f.fallo)
-                } else if self.graficos.toque && espera() {
+                } else if self.graficos[p.pagina as usize].toque && espera() {
                     Some(f.reiniciar)
                 } else {
                     None
                 };
             } else {
-                (p.a_la_vista)(self.graficos.es);
+                (p.a_la_vista)(self.graficos[p.pagina as usize].es);
             }
-            if sigue && self.graficos.repaso.is_none_or(|r| ahora >= r + REPASO) {
-                self.graficos.repaso = Some(ahora);
+            if sigue && self.graficos[p.pagina as usize].repaso.is_none_or(|r| ahora >= r + REPASO) {
+                self.graficos[p.pagina as usize].repaso = Some(ahora);
                 self.mostrar_graficos(e, p, menu);
             }
         }
-        if let Some(aviso) = self.graficos.aviso {
+        if let Some(aviso) = self.graficos[p.pagina as usize].aviso {
             if !e.call(MENU_FLAGS_TEST, &args![menu, OCUPADO]).bool() {
-                self.graficos.aviso = None;
+                self.graficos[p.pagina as usize].aviso = None;
                 self.mensaje(e, aviso);
             }
         }

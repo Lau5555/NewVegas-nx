@@ -47,7 +47,8 @@ pub const FIX: Fix = Fix {
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
               turned on and off and put in order, Settings gets a Language page for the texts \
               and the voices, from the next start on, and a Graphics page with the quick \
-              menu's options, and Controls gets the rumble's strength; on the Switch, an immersive mode with its own saves, and separate \
+              menu's options, a Tweaks page with the motion controls, the field of view and the reticle, and \
+              Controls gets the rumble's strength; on the Switch, separate \
               saves for each character",
     install,
 };
@@ -84,23 +85,19 @@ fn install(e: &mut Engine) {
     if !e.is_registered(menu_mods::CAMBIAR_VIBRACION) {
         let (_, f) = engine::entry!(0x7ff0_0da0, change_rumble(Ptr));
         e.register(menu_mods::CAMBIAR_VIBRACION, f);
-        let (_, f) = engine::entry!(0x7ff0_0db0, change_motion_aiming(Ptr));
-        e.register(menu_mods::CAMBIAR_MANO, f);
-        let (_, f) = engine::entry!(0x7ff0_0e00, change_motion_sensitivity(Ptr));
-        e.register(menu_mods::CAMBIAR_SENSIBILIDAD, f);
-        let (_, f) = engine::entry!(0x7ff0_0dd0, change_field_of_view(Ptr));
-        e.register(menu_mods::CAMBIAR_CAMPO, f);
-        let (_, f) = engine::entry!(0x7ff0_0de0, change_reticle(Ptr));
-        e.register(menu_mods::CAMBIAR_RETICULA, f);
-        let (_, f) = engine::entry!(0x7ff0_0df0, change_aiming_reticle(Ptr));
-        e.register(menu_mods::CAMBIAR_AL_APUNTAR, f);
-        menu_mods::leer_controles(&panel::controls());
     }
     if !e.is_registered(menu_mods::ABRIR_GRAFICOS) {
         let (_, f) = engine::entry!(0x7ff0_0e10, open_graphics());
         e.register(menu_mods::ABRIR_GRAFICOS, f);
         let (_, f) = engine::entry!(0x7ff0_0e20, change_graphics(Ptr));
         e.register(menu_mods::CAMBIAR_GRAFICOS, f);
+    }
+    if !e.is_registered(menu_mods::ABRIR_JUGABILIDAD) {
+        let (_, f) = engine::entry!(0x7ff0_0e30, open_gameplay());
+        e.register(menu_mods::ABRIR_JUGABILIDAD, f);
+        let (_, f) = engine::entry!(0x7ff0_0e40, change_gameplay(Ptr));
+        e.register(menu_mods::CAMBIAR_JUGABILIDAD, f);
+        menu_mods::leer_jugabilidad(&panel::controls());
     }
     if !e.is_registered(menu_mods::ALTERNAR_INMERSIVO) {
         let (_, f) = engine::entry!(0x7ff0_0dc0, toggle_immersive());
@@ -111,6 +108,7 @@ fn install(e: &mut Engine) {
 fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
     menu_mods::antes_de_crear(e, in_game == 0);
     menu_mods::antes_de_graficos(&GRAPHICS);
+    menu_mods::antes_de_graficos(&GAMEPLAY);
     menu_mods::elegir_personaje(e, in_game == 0, &SAVES);
     start_menu_create_inner(e, this, in_game, flag_b);
     menu_mods::habilitar_personajes(e, this.addr(), in_game == 0);
@@ -119,15 +117,17 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
 
 fn create_menu_elements(e: &mut Engine) {
     start_menu_create_menu_elements(e);
+    menu_mods::agregar_graficos(e, &GAMEPLAY);
     menu_mods::agregar_graficos(e, &GRAPHICS);
     menu_mods::agregar_opcion(e);
     menu_mods::agregar_inmersivo(e, &IMMERSIVE);
-    menu_mods::agregar_controles(e, &PAD);
+    menu_mods::agregar_controles(e);
 }
 
 fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
     if !menu_mods::clic(e, this.addr(), code, tile.addr())
         && !menu_mods::clic_graficos(e, this.addr(), code, &GRAPHICS)
+        && !menu_mods::clic_graficos(e, this.addr(), code, &GAMEPLAY)
     {
         start_menu_do_click(e, this, code, tile);
     }
@@ -137,7 +137,8 @@ fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     start_menu_do_idle(e, this);
     menu_mods::cuadro(e);
     menu_mods::cuadro_graficos(e, &GRAPHICS);
-    menu_mods::cuadro_controles(e, &PAD);
+    menu_mods::cuadro_graficos(e, &GAMEPLAY);
+    menu_mods::cuadro_controles(e);
     menu_mods::cuadro_inmersivo(e);
     menu_mods::cuadro_personajes(e, &SAVES);
     menu_mods::cuadro_medidas(e);
@@ -184,6 +185,7 @@ fn change_graphics(e: &mut Engine, option: Ptr) {
 
 /// The quick menu's own rows, so both menus always show the same and write the same files.
 const GRAPHICS: menu_mods::Panel = menu_mods::Panel {
+    pagina: menu_mods::PaginaPropia::Graficos,
     disponible: || cfg!(target_os = "horizon"),
     filas: graphics_rows,
     estado: panel::menu_state,
@@ -205,12 +207,46 @@ fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {
     panel::menu_rows(!spanish).into_iter().map(row).collect()
 }
 
+fn open_gameplay(e: &mut Engine) {
+    menu_mods::abrir_graficos(e, &GAMEPLAY);
+}
+
+fn change_gameplay(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_graficos(e, option.addr(), &GAMEPLAY);
+}
+
+/// The Tweaks page: `menu-mods` has the values and the panel the file.
+const GAMEPLAY: menu_mods::Panel = menu_mods::Panel {
+    pagina: menu_mods::PaginaPropia::Jugabilidad,
+    disponible: || true,
+    filas: |_| menu_mods::filas_de_jugabilidad(cfg!(target_os = "horizon")),
+    estado: menu_mods::estado_de_jugabilidad,
+    propio: |_, _| "",
+    elegir: menu_mods::elegir_jugabilidad,
+    guardar: save_gameplay,
+    recordar: menu_mods::recordar_jugabilidad,
+    deshacer: || {
+        menu_mods::deshacer_jugabilidad();
+        save_gameplay()
+    },
+    a_la_vista: |_| {},
+};
+
+fn save_gameplay() -> Result<(), String> {
+    match panel::set_controls(&menu_mods::jugabilidad_escrita()) {
+        true => Ok(()),
+        false => Err("controles.txt was not written".into()),
+    }
+}
+
 fn toggle_immersive(e: &mut Engine) {
     menu_mods::alternar_inmersivo(e, &IMMERSIVE, &SAVES);
 }
 
+/// Turned off: the motion controls are options of the Tweaks page now, for any save. The saves made
+/// in this mode stay in their folder.
 const IMMERSIVE: menu_mods::Inmersion = menu_mods::Inmersion {
-    disponible: || cfg!(target_os = "horizon"),
+    disponible: || false,
     preparar: crate::save_out::make_immersive_folder,
 };
 
@@ -220,35 +256,12 @@ const SAVES: menu_mods::Partidas = menu_mods::Partidas {
     preparar: crate::save_out::make_character_folder,
 };
 
-/// The vibration is the quick menu's own value, so both menus always show the same. The rest is
-/// only here: `mando-mano` has the values and the panel the file.
+/// The vibration is the quick menu's own value, so both menus always show the same.
 const PAD: menu_mods::Mando = menu_mods::Mando {
     vibracion: panel::vibration,
     poner_vibracion: panel::set_vibration,
-    con_sensor: || cfg!(target_os = "horizon"),
-    guardar: panel::set_controls,
 };
 
 fn change_rumble(e: &mut Engine, option: Ptr) {
     menu_mods::cambiar_vibracion(e, option.addr(), &PAD);
-}
-
-fn change_motion_aiming(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_mano(e, option.addr());
-}
-
-fn change_motion_sensitivity(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_sensibilidad(e, option.addr());
-}
-
-fn change_field_of_view(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_campo(e, option.addr());
-}
-
-fn change_reticle(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_reticula(e, option.addr());
-}
-
-fn change_aiming_reticle(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_al_apuntar(e, option.addr());
 }

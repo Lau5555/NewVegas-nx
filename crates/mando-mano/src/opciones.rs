@@ -1,7 +1,8 @@
-//! Lo que se elige en «Controls»: apuntar con el Joy-Con y cuánto lo sigue, el campo de visión y la retícula. Vale en
-//! el momento. Acá está el estado y su texto; el archivo lo escribe `d3d9-wgpu`.
+//! Lo que se elige en «Tweaks»: apuntar con el Joy-Con, cuánto lo sigue y qué hace cada gesto, el campo de visión y la
+//! retícula. Vale en el momento. Acá está el estado y su texto; el archivo lo escribe `d3d9-wgpu`.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
 
 /// Campos de visión para elegir, en grados como los del juego (75 de fábrica); el 0 es "el del juego".
 pub const CAMPOS: [u8; 10] = [0, 60, 65, 70, 75, 80, 85, 90, 95, 100];
@@ -20,6 +21,64 @@ pub enum AlApuntar {
     Sigue,
     Apagada,
     Estandar,
+}
+
+/// Qué hace cada gesto, a gusto de cada jugador. De fábrica, todo prendido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ajustes {
+    /// Con la mano en el borde gira la vista, y con ella el cuerpo.
+    pub girar: bool,
+    /// El arma se ladea con la muñeca.
+    pub ladeo: bool,
+    /// El arma se acerca y se aleja, y con mira telescópica acercarla apunta.
+    pub avance: bool,
+    pub golpes: bool,
+    /// Cuánto hay que mover la mano para pegar: 0 poco, 1 normal, 2 mucho.
+    pub esfuerzo: u8,
+    pub lanzar: bool,
+    /// ZL agarra con un toque y suelta con otro, sin mantenerlo.
+    pub alternar: bool,
+    /// Para manos que tiemblan: 0 normal, 1 alto, 2 máximo.
+    pub suavizado: u8,
+}
+
+impl Ajustes {
+    pub const DE_FABRICA: Ajustes = Ajustes {
+        girar: true,
+        ladeo: true,
+        avance: true,
+        golpes: true,
+        esfuerzo: 1,
+        lanzar: true,
+        alternar: false,
+        suavizado: 0,
+    };
+
+    /// Por cuánto se multiplica el envión que hace falta para pegar.
+    pub(crate) fn dureza(self) -> f32 {
+        [0.65, 1.0, 1.5][usize::from(self.esfuerzo.min(2))]
+    }
+
+    /// Cuántas veces más tarda el filtro del pulso.
+    pub(crate) fn calma(self) -> f32 {
+        [1.0, 2.5, 5.0][usize::from(self.suavizado.min(2))]
+    }
+}
+
+impl Default for Ajustes {
+    fn default() -> Self {
+        Self::DE_FABRICA
+    }
+}
+
+static AJUSTES: Mutex<Ajustes> = Mutex::new(Ajustes::DE_FABRICA);
+
+pub fn ajustes() -> Ajustes {
+    *AJUSTES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn cambiar_ajustes(cambio: impl FnOnce(&mut Ajustes)) {
+    cambio(&mut AJUSTES.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
 static APUNTAR: AtomicBool = AtomicBool::new(false);
@@ -104,13 +163,23 @@ pub fn poner_al_apuntar(n: u8) {
 
 /// El texto que se guarda.
 pub fn escribir() -> String {
+    let a = ajustes();
     format!(
-        "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n",
+        "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
+         girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\nalternar={}\nsuavizado={}\n",
         u8::from(apuntar()),
         por_ciento(),
         CAMPOS[usize::from(campo())],
         u8::from(adaptable()),
-        al_apuntar() as u8
+        al_apuntar() as u8,
+        u8::from(a.girar),
+        u8::from(a.ladeo),
+        u8::from(a.avance),
+        u8::from(a.golpes),
+        a.esfuerzo,
+        u8::from(a.lanzar),
+        u8::from(a.alternar),
+        a.suavizado
     )
 }
 
@@ -133,6 +202,14 @@ pub fn leer(texto: &str) {
             }
             "reticula" => poner_adaptable(n == 1),
             "reticula_al_apuntar" => poner_al_apuntar(n),
+            "girar" => cambiar_ajustes(|a| a.girar = n != 0),
+            "ladeo" => cambiar_ajustes(|a| a.ladeo = n != 0),
+            "avance" => cambiar_ajustes(|a| a.avance = n != 0),
+            "golpes" => cambiar_ajustes(|a| a.golpes = n != 0),
+            "esfuerzo" => cambiar_ajustes(|a| a.esfuerzo = n.min(2)),
+            "lanzar" => cambiar_ajustes(|a| a.lanzar = n != 0),
+            "alternar" => cambiar_ajustes(|a| a.alternar = n != 0),
+            "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
             _ => {}
         }
     }
@@ -146,6 +223,25 @@ mod pruebas {
     #[test]
     fn se_guarda_y_se_lee_igual() {
         assert_eq!(por_grado(), 2.0, "de fábrica, el doble que la mano");
+        // Un archivo de antes de «Tweaks» deja los gestos como estaban.
+        leer("apuntar=1\nsensibilidad=170\n");
+        assert_eq!(ajustes(), Ajustes::DE_FABRICA);
+        let otros = Ajustes {
+            girar: false,
+            ladeo: false,
+            avance: false,
+            golpes: false,
+            esfuerzo: 2,
+            lanzar: false,
+            alternar: true,
+            suavizado: 1,
+        };
+        cambiar_ajustes(|a| *a = otros);
+        let texto = escribir();
+        cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);
+        leer(&texto);
+        assert_eq!(ajustes(), otros);
+        cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);
         leer("apuntar=1\nsensibilidad=170\ncampo=90\nreticula=1\nreticula_al_apuntar=2\n");
         assert!(apuntar() && adaptable() && al_apuntar() == AlApuntar::Estandar);
         assert_eq!((grados(), por_grado()), (Some(90.0), 1.7));

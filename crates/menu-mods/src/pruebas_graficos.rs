@@ -19,6 +19,7 @@ struct Falso {
 thread_local!(static FALSO: RefCell<Falso> = RefCell::default());
 
 const PANEL: Panel = Panel {
+    pagina: PaginaPropia::Graficos,
     disponible: || true,
     filas: |es| {
         let fila = |id, grupo, texto, valores| Fila { id, grupo, texto, valores };
@@ -70,20 +71,20 @@ fn abierta(nombre: &str, valores: [usize; 3]) -> Prueba {
 
 impl Prueba {
     fn elige(&mut self, i: usize, valor: u32) {
-        let r = &self.s.graficos.renglones[i];
+        let r = &self.s.graficos[0].renglones[i];
         self.e.mem.set_u32(r.opcion + VALOR, valor);
         let opcion = r.opcion;
         self.s.cambiar_graficos(&mut self.e, opcion, &PANEL, Instant::now());
     }
     fn se_ve(&self, i: usize) -> (String, bool) {
-        let r = &self.s.graficos.renglones[i];
+        let r = &self.s.graficos[0].renglones[i];
         let valor = self.m.borrow().textos[&(r.tile, USER_0)].clone();
         let rojo = self.numero(r.textos[0].0, 0x2700 + "systemcolor".len() as u32) == ROJO;
         (String::from_utf8(valor).unwrap(), rojo)
     }
     fn pasan(&mut self, ms: u64) {
         let ahora = Instant::now() + Duration::from_millis(ms);
-        self.s.cuadro_graficos(&mut self.e, &PANEL, frases(None), ahora);
+        self.s.cuadro_graficos(&mut self.e, &PANEL, frases(PaginaPropia::Graficos, None), ahora);
     }
     fn boton(&mut self, codigo: i32) -> bool {
         let menu = self.menu;
@@ -105,7 +106,12 @@ fn guardadas() -> usize {
 fn va_en_settings_tambien_en_la_pausa() {
     let mut p = mundo("gra-opcion");
     idioma::con_valores(&mut p.e);
-    p.s.opcion_nueva(&mut p.e, frases(Some(Lengua::Espanol)).opcion, ABRIR_GRAFICOS, MODO_SETTINGS);
+    p.s.opcion_nueva(
+        &mut p.e,
+        frases(PaginaPropia::Graficos, Some(Lengua::Espanol)).opcion,
+        ABRIR_GRAFICOS,
+        MODO_SETTINGS,
+    );
     let opcion = p.e.mem.u32(p.e.mem.u32(OPCIONES + 4));
     assert_eq!(cstr(&p.e, p.e.mem.u32(opcion + 4)), b"Gr\xe1ficos");
     assert_eq!((p.e.mem.u32(opcion + 8), p.e.mem.u32(opcion + 0xc)), (ABRIR_GRAFICOS, MODO_SETTINGS));
@@ -118,12 +124,12 @@ fn cada_grupo_lleva_su_separador_y_las_de_nvrs_van_en_avanzadas() {
     let deben: [&[u8]; 6] = [b"RENDIMIENTO", b"Perfil", b"SOMBRAS", b"Sombra", b"AVANZADAS", b"Bordes"];
     assert_eq!(filas, deben);
     assert_eq!(p.texto(p.e.mem.u32(p.menu + BOTON_SUBIR)), b"Deshacer");
-    assert_eq!(p.m.borrow().resaltada, p.s.graficos.renglones[0].tile, "no el separador");
+    assert_eq!(p.m.borrow().resaltada, p.s.graficos[0].renglones[0].tile, "no el separador");
     assert_eq!(p.e.mem.u32(OPCIONES_CON_VALOR_CANTIDAD), 0, "fuera del arreglo del juego");
     // Otra visita vuelve a usar las mismas opciones.
-    let antes: Vec<u32> = p.s.graficos.renglones.iter().map(|r| r.opcion).collect();
+    let antes: Vec<u32> = p.s.graficos[0].renglones.iter().map(|r| r.opcion).collect();
     p.s.abrir_graficos(&mut p.e, &PANEL, Some(Lengua::Espanol));
-    assert_eq!(p.s.graficos.renglones.iter().map(|r| r.opcion).collect::<Vec<_>>(), antes);
+    assert_eq!(p.s.graficos[0].renglones.iter().map(|r| r.opcion).collect::<Vec<_>>(), antes);
     assert_eq!(p.m.borrow().filas.len(), 6);
 }
 
@@ -139,7 +145,7 @@ fn lo_que_espera_un_reinicio_queda_en_rojo_y_se_avisa_al_volver() {
     assert_eq!(guardadas(), 0, "todavía se está eligiendo");
     p.pasan(2000);
     assert_eq!(guardadas(), 1);
-    assert_eq!(p.vuelve(), [frases(None).reiniciar.as_bytes().to_vec()]);
+    assert_eq!(p.vuelve(), [frases(PaginaPropia::Graficos, None).reiniciar.as_bytes().to_vec()]);
     p.pasan(3000);
     assert_eq!((guardadas(), p.m.borrow().mensajes.len()), (1, 1), "una sola vez");
 }
@@ -178,7 +184,7 @@ fn el_perfil_pone_al_dia_las_otras_filas() {
 #[test]
 fn el_valor_propio_del_ini_se_ve_hasta_que_se_elige_otro() {
     let mut p = abierta("gra-propio", [0, 2, 0]);
-    let opcion = p.s.graficos.renglones[1].opcion;
+    let opcion = p.s.graficos[0].renglones[1].opcion;
     assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + CANTIDAD)), ("propio".into(), 3));
     p.elige(1, 0);
     assert_eq!((p.se_ve(1).0, p.e.mem.u32(opcion + CANTIDAD)), ("OFF".into(), 2));
@@ -193,7 +199,7 @@ fn el_valor_propio_del_ini_se_ve_hasta_que_se_elige_otro() {
 #[test]
 fn deshacer_trae_el_valor_propio_aunque_se_haya_guardado() {
     let mut p = abierta("gra-deshacer", [0, 2, 0]);
-    let opcion = p.s.graficos.renglones[1].opcion;
+    let opcion = p.s.graficos[0].renglones[1].opcion;
     p.elige(0, 1);
     p.elige(1, 0);
     p.elige(2, 1);
@@ -214,7 +220,7 @@ fn un_valor_propio_puede_aparecer_despues() {
     FALSO.with_borrow_mut(|f| f.valores[1] = 2);
     p.pasan(500);
     assert_eq!(p.se_ve(1).0, "propio");
-    p.s.graficos.menu = None;
+    p.s.graficos[0].menu = None;
     p.s.abrir_graficos(&mut p.e, &PANEL, None);
     assert_eq!(p.se_ve(1).0, "propio");
 }
@@ -264,7 +270,7 @@ fn si_no_se_pudo_guardar_se_dice() {
     p.pasan(3000);
     p.pasan(4000);
     assert_eq!(guardadas(), 1);
-    assert_eq!(p.vuelve(), [frases(None).fallo.as_bytes().to_vec()]);
+    assert_eq!(p.vuelve(), [frases(PaginaPropia::Graficos, None).fallo.as_bytes().to_vec()]);
     assert_eq!(guardadas(), 2, "al salir se prueba otra vez");
 }
 
@@ -275,14 +281,14 @@ fn si_el_segundo_intento_guarda_no_se_dice_nada_malo() {
     p.elige(2, 1);
     p.pasan(2000);
     FALSO.with_borrow_mut(|f| f.falla = false);
-    assert_eq!(p.vuelve(), [frases(None).reiniciar.as_bytes().to_vec()]);
+    assert_eq!(p.vuelve(), [frases(PaginaPropia::Graficos, None).reiniciar.as_bytes().to_vec()]);
 }
 
 #[test]
 fn el_menu_de_antes_no_se_toca_mas() {
     let mut p = abierta("gra-otro", [0, 0, 0]);
-    let (opcion, tile) = (p.s.graficos.renglones[2].opcion, p.s.graficos.renglones[2].tile);
-    p.s.graficos.menu = None;
+    let (opcion, tile) = (p.s.graficos[0].renglones[2].opcion, p.s.graficos[0].renglones[2].tile);
+    p.s.graficos[0].menu = None;
     p.e.mem.set_u32(opcion + VALOR, 1);
     p.s.cambiar_graficos(&mut p.e, opcion, &PANEL, Instant::now());
     p.pasan(9000);
@@ -294,7 +300,7 @@ fn el_menu_de_antes_no_se_toca_mas() {
 fn el_rojo_se_repone_si_el_juego_lo_pisa() {
     let mut p = abierta("gra-pisado", [0, 0, 0]);
     let color = 0x2700 + "systemcolor".len() as u32;
-    let textos = p.s.graficos.renglones[2].textos;
+    let textos = p.s.graficos[0].renglones[2].textos;
     let suyos = textos.map(|t| p.numero(t.0, color));
     p.elige(2, 1);
     for (hijo, _) in textos {
@@ -309,18 +315,38 @@ fn el_rojo_se_repone_si_el_juego_lo_pisa() {
 #[test]
 fn si_el_menu_desaparece_se_guarda_y_se_suelta() {
     let mut p = abierta("gra-nulo", [0, 0, 0]);
-    let opcion = p.s.graficos.renglones[2].opcion;
+    let opcion = p.s.graficos[0].renglones[2].opcion;
     p.elige(2, 1);
     p.e.mem.set_u32(START_MENU, 0);
     // Un cambio que llega tarde no toca nada.
     p.elige(2, 0);
     assert_eq!(FALSO.with_borrow(|f| f.valores[2]), 1);
     p.pasan(0);
-    assert_eq!((guardadas(), p.s.graficos.menu), (1, None));
-    assert!(p.s.graficos.renglones.iter().all(|r| r.tile == 0 && r.dibujado.is_none()));
+    assert_eq!((guardadas(), p.s.graficos[0].menu), (1, None));
+    assert!(p.s.graficos[0].renglones.iter().all(|r| r.tile == 0 && r.dibujado.is_none()));
     let menu = p.menu;
     p.e.mem.set_u32(START_MENU, menu);
     p.s.cambiar_graficos(&mut p.e, opcion, &PANEL, Instant::now());
     p.pasan(9000);
     assert_eq!(guardadas(), 1, "una sola vez");
+}
+
+#[test]
+fn las_dos_paginas_no_se_mezclan() {
+    const OTRA: Panel = Panel { pagina: PaginaPropia::Jugabilidad, ..PANEL };
+    let mut p = abierta("graficos-dos", [0, 0, 0]);
+    p.s.graficos[0].soltar();
+    p.s.abrir_graficos(&mut p.e, &OTRA, Some(Lengua::Espanol));
+    let fila = |p: &Prueba, i: usize| p.s.graficos[i].renglones[0].opcion;
+    let (grafica, otra) = (fila(&p, 0), fila(&p, 1));
+    assert_eq!(p.e.mem.u32(grafica + 0x2c), CAMBIAR_GRAFICOS);
+    assert_eq!(p.e.mem.u32(otra + 0x2c), CAMBIAR_JUGABILIDAD);
+    p.e.mem.set_u32(otra + VALOR, 1);
+    p.s.cambiar_graficos(&mut p.e, otra, &PANEL, Instant::now());
+    assert_eq!(FALSO.with_borrow(|f| f.valores[0]), 0, "no es de esa página");
+    p.s.cambiar_graficos(&mut p.e, otra, &OTRA, Instant::now());
+    assert_eq!(FALSO.with_borrow(|f| f.valores[0]), 1);
+    let menu = p.menu;
+    assert!(!p.s.clic_graficos(&mut p.e, menu, CLIC_SUBIR, &PANEL, Instant::now()));
+    assert!(p.s.clic_graficos(&mut p.e, menu, CLIC_SUBIR, &OTRA, Instant::now()));
 }

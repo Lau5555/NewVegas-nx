@@ -1519,6 +1519,7 @@ fn approach_reporting(value: f32, target: f32, step: f32) -> (f32, bool) {
 // Typed from 0095de30
 /// Per-frame update of the player's two fields of view.
 pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
+    super::manos::cada_cuadro(e, crate::word_as(this));
     let enabled = typed_call!(
         crate::game_update::FAMILY,
         0x0040_8d60,
@@ -1539,6 +1540,9 @@ pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
         0
     };
     let default_world = setting_float(e, SETTING_WORLD_FOV);
+    // No es del juego original: el campo de visión elegido en «Controls». El arma y la mira siguen
+    // midiéndose contra el del juego.
+    let world = mando_mano::opciones::grados().unwrap_or(default_world);
     let default_first_person = setting_float(e, SETTING_FIRST_PERSON_FOV);
     let default_second = setting_float(e, SETTING_SECOND_FOV);
     let mut zoom = setting_float(e, SETTING_IRON_SIGHTS_ZOOM_DEFAULT);
@@ -1630,7 +1634,7 @@ pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
             );
         }
         e.set(this, PlayerCharacter::f1stPersonFOV, default_second);
-        e.set(this, PlayerCharacter::fWorldFOV, default_world);
+        e.set(this, PlayerCharacter::fWorldFOV, world);
         return;
     }
 
@@ -1649,21 +1653,21 @@ pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
         )
         .into_ret()
         .f32();
-        if default_world != current {
+        if world != current {
             typed_call!(
                 crate::ai::FAMILY,
                 0x0095_0610,
                 crate::ai::lifecycle::playercharacter_update_f_fov(
                     e,
                     crate::word_as(this),
-                    crate::word_as(default_world)
+                    crate::word_as(world)
                 )
             );
         }
         return;
     }
 
-    let mut world_target = default_world;
+    let mut world_target = world;
     let mut first_person_target = default_first_person;
     let step_scale: f64 = e.global(DOUBLE_30);
     let step = ((x87_step(delta as f64) * step_scale) / divisor as f64).single();

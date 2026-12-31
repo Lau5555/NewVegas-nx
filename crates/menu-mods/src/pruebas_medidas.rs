@@ -15,8 +15,10 @@ fn puesta(nombre: &str) -> Prueba {
     let mut p = mundo(nombre);
     p.e.register_double(FUENTES, |_, _| RetVal::into_ret(1u32));
     p.e.register_double(MEDIR, |e, a| {
-        assert_eq!((a[3], a[4]), (7, 0));
-        let largo = 10.0 * cstr(e, a[2]).len() as f32;
+        assert_eq!((a[3], a[5]), (7, 0));
+        // Como el juego: pasado el máximo corta el renglón, y el ancho es el del más largo.
+        let entran = (f32::from_bits(a[4]) / 10.0).max(1.0) as usize;
+        let largo = 10.0 * cstr(e, a[2]).len().min(entran) as f32;
         e.mem.set_f32(a[1], largo);
         RetVal::into_ret(a[1])
     });
@@ -160,4 +162,14 @@ fn las_barras_y_las_filas_simples_tambien_entran() {
     p.m.borrow_mut().numeros.insert((0xd00, USER_0), CON_ICONO);
     abrir(&mut p, 0xd00, &[("The Living Desert", 0)]);
     assert_eq!(p.numero(PAGINA, ANCHO), 20 + 170 + 24 + 80 + 32 + 5);
+}
+
+#[test]
+fn una_fila_larguisima_no_pisa_settings() {
+    let mut p = puesta("med-larga");
+    p.s.acomodar_menu(&mut p.e, p.menu);
+    let nombre = "x".repeat(150);
+    abrir(&mut p, 0xc00, &[(nombre.as_str(), 0)]);
+    assert_eq!(p.numero(PAGINA, X), ORILLA as i32);
+    assert!(p.numero(PAGINA, X) + p.numero(PAGINA, ANCHO) + 50 <= p.numero(SETTINGS, X) + 20);
 }

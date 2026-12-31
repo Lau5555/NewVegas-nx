@@ -98,7 +98,8 @@ fn ancho_de(e: &mut Engine, texto: u32) -> f32 {
     }
     e.with_stack(12, |e, salida| {
         let fuentes = e.call(FUENTES, &args![]).u32();
-        e.call(MEDIR, &args![fuentes, salida, texto, LETRA_LISTA, 0.0f32, 0u32]);
+        // El quinto es el ancho máximo: pasado eso corta el renglón y mide sólo el pedazo más largo.
+        e.call(MEDIR, &args![fuentes, salida, texto, LETRA_LISTA, f32::MAX, 0u32]);
         e.mem.f32(salida.addr())
     })
 }
@@ -299,10 +300,11 @@ impl Estado {
             fijas.push((tile, rasgo, pagina.centro() as i32));
             fijas.extend(pagina.con_flechas.iter().map(|&t| (t, USER_4, pagina.valor.ceil() as i32)));
         }
-        let ancho = (pagina.ancho() + sobra(e, opciones, todas[0].0)).max(MINIMO_OPCIONES);
         // Hasta donde empieza el texto de «Settings», que sigue a la vista.
         let settings = e.mem.u32(menu + TILE_SETTINGS);
         let borde = numero(e, settings, X) + SANGRIA - ENTRE_FONDO;
+        let libre = (borde - ORILLA).max(MINIMO_OPCIONES);
+        let ancho = (pagina.ancho() + sobra(e, opciones, todas[0].0)).clamp(MINIMO_OPCIONES, libre);
         fijas.push((opciones, ANCHO, ancho as i32));
         fijas.push((opciones, X, (borde - ancho).max(ORILLA) as i32));
         let fondo = fondo(e, menu);

@@ -12006,6 +12006,9 @@ fn sync_attack_animation(
     weapon: u32,
     vats: bool,
 ) {
+    if !vats && super::manos::sostener_mina(e, [anim0, anim1]) {
+        return;
+    }
     if weapon != 0
         && typed_call!(
             crate::game_update::FAMILY,

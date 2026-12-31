@@ -495,6 +495,12 @@ pub fn category_6(e: &mut Engine, group: u16) -> bool {
     group != NONE && category(e, u32::from(group)) == 6
 }
 
+/// Si el grupo es el de poner una mina (categoría 8: `Start`, `Release`, `Attach`, `End`). No es una
+/// función del juego; la usa el modo de apuntar con el mando.
+pub fn es_de_poner(e: &mut Engine, group: u16) -> bool {
+    group != NONE && category(e, u32::from(group)) == 8
+}
+
 // Typed from 005f2720
 /// Whether a group id is an iron sights one (`cdecl(group)`): false for the id 0xff; else
 /// [`is_iron_sights_type`] of its type.

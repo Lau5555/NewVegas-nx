@@ -23,12 +23,14 @@ const OJO: &[u8] = b"Camera1st\0";
 const HACIA_EL_OJO: f32 = 0.2;
 const TYPE_COLLISION_BASE: u32 = super::playercharacter_p3::TYPE_COLLISION_BASE;
 const TYPE_BLEND_COLLISION: u32 = super::playercharacter_p3::TYPE_BLEND_COLLISION;
-/// Los tipos de arma que se lanzan: granada y arrojadiza.
-const LANZADAS: [i32; 2] = [10, 13];
 const UNA_MANO: i32 = 1;
-/// Pistolas, y lo que se tira o se deja en el suelo.
 const PISTOLAS: std::ops::RangeInclusive<i32> = 3..=4;
+/// Lo que se tira o se deja en el suelo: granadas, minas y arrojadizas.
 const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
+/// La ranura de las animaciones de ataque, y cuántos segundos antes de soltar la mina se la detiene:
+/// más que un cuadro lento.
+const RANURA_DEL_ATAQUE: u32 = 4;
+const ANTES_DE_SOLTAR: f64 = 0.1;
 /// En `ucControlsDisabled`: un guion no deja pelear.
 const PELEAR: u32 = 8;
 const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
@@ -174,11 +176,93 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         de_golpe,
         una_mano,
         otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
-        arrojadiza: LANZADAS.contains(&clase),
+        arrojadiza: DE_TIRAR.contains(&clase),
         suelta: de_golpe && clase <= UNA_MANO && !en_tercera,
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,
     }
+}
+
+/// Con el gatillo apretado, la mina ya activada espera en la mano: la animación se detiene justo antes
+/// de soltarla, un cuadro por llamada, como hace el juego con las granadas. Dice si la detuvo.
+pub(super) fn sostener_mina(e: &mut Engine, animaciones: [u32; 2]) -> bool {
+    if !mando_mano::activa()
+        || !gestos::arma().arrojadiza
+        || e.mem.u32(VATS_MODE) != 0
+        || !animaciones.into_iter().any(|a| a != 0 && por_soltar(e, a))
+    {
+        return false;
+    }
+    for animacion in animaciones.into_iter().filter(|a| *a != 0) {
+        typed_call!(
+            crate::animation::FAMILY,
+            0x008e_eaa0,
+            crate::animation::bs_group::animation_skip_update(
+                e,
+                crate::word_as(animacion),
+                crate::word_as(RANURA_DEL_ATAQUE)
+            )
+        );
+    }
+    true
+}
+
+/// Si la animación pone una mina y está por soltarla.
+fn por_soltar(e: &mut Engine, animacion: u32) -> bool {
+    let paso = typed_call!(
+        crate::interface::FAMILY,
+        0x0070_f490,
+        crate::interface::interface_manager::fn_0070f490(
+            e,
+            crate::word_as(animacion),
+            crate::word_as(RANURA_DEL_ATAQUE)
+        )
+    );
+    if paso != 0 {
+        return false;
+    }
+    let secuencia = typed_call!(
+        crate::animation::FAMILY,
+        0x0049_1040,
+        crate::animation::anim_object::current_sequence_of_group(
+            e,
+            crate::word_as(animacion),
+            crate::word_as(RANURA_DEL_ATAQUE)
+        )
+    )
+    .addr();
+    if secuencia == 0 {
+        return false;
+    }
+    let grupo = typed_call!(
+        crate::animation::FAMILY,
+        0x0048_f7f0,
+        crate::animation::anim_object::sequence_group(e, crate::word_as(secuencia))
+    );
+    if grupo.is_null() {
+        return false;
+    }
+    let cual = typed_call!(
+        crate::extra_data::FAMILY,
+        0x0043_01b0,
+        crate::extra_data::objects::sequence_word(
+            e,
+            crate::word_as(animacion),
+            crate::word_as(RANURA_DEL_ATAQUE)
+        )
+    )
+    .into_ret()
+    .u16();
+    if !crate::animation::anim_group::es_de_poner(e, cual) {
+        return false;
+    }
+    let suelta = f64::from(typed_call!(
+        crate::animation::FAMILY,
+        0x005f_3780,
+        crate::animation::anim_group::time_at(e, crate::word_as(grupo.addr()), crate::word_as(1u32))
+    ));
+    let va = e.call(0x0049_3800, &args![animacion, secuencia]).f64();
+    suelta - va <= ANTES_DE_SOLTAR
 }
 
 /// La cuenta del juego para mostrar la mira telescópica.

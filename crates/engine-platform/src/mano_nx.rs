@@ -120,7 +120,7 @@ impl Sensor {
         let agarrar = self.izquierda.agarra(jugando && botones & ZL != 0, arma);
         gestos::cerrar_izquierda(agarrar);
         let muestra = (jugando && estilos & JOY_DUAL != 0)
-            .then(|| muestra(self.derecho))
+            .then(|| medir(self.derecho))
             .flatten();
         let Some(muestra_derecha) = muestra else {
             return Entrada { agarrar, ..self.soltar() };
@@ -146,7 +146,7 @@ impl Sensor {
         }
         let otra = self
             .izquierdo
-            .and_then(muestra)
+            .and_then(medir)
             .and_then(|m| self.izquierda.paso(&m, ms, pedido, arma));
         if otra.is_none() {
             self.izquierda.soltar();
@@ -184,7 +184,7 @@ fn detener(sensor: Option<u32>) {
     }
 }
 
-fn muestra(sensor: u32) -> Option<Muestra> {
+fn medir(sensor: u32) -> Option<Muestra> {
     let mut estado = Estado::default();
     // SAFETY: `estado` tiene la forma de libnx y se pide uno solo.
     let leidos = unsafe { hidGetSixAxisSensorStates(sensor, &mut estado, 1) };

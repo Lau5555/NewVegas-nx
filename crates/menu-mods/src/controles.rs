@@ -1,36 +1,51 @@
-//! Lo que el port agrega a «Controls»: la fuerza de la vibración y apuntar con la mano.
+//! Lo que el port agrega a «Controls»: la fuerza de la vibración, apuntar con el Joy-Con, el campo de
+//! visión y la retícula.
 //!
-//! Son dos `UserOption` del mismo modo que «Invert Y» o «Vibration», así que el juego las dibuja,
-//! las mueve y las vuelve a «Defaults» como a las suyas, en el menú principal y en la pausa. Los
-//! valores son los del menú rápido: los da `host` con [`Mando`].
+//! Son `UserOption` del mismo modo que «Invert Y» o «Vibration», así que el juego las dibuja,
+//! las mueve y las vuelve a «Defaults» como a las suyas, en el menú principal y en la pausa. La
+//! vibración es la del menú rápido y la da `host` con [`Mando`]; lo demás está en
+//! `mando_mano::opciones` y vale en el momento.
 
 use super::*;
 use idiomas::Lengua;
+use mando_mano::opciones;
 
-/// Las funciones de cambio de los dos renglones. No son del juego: quedan fuera de su imagen.
+/// Las funciones de cambio de los renglones. No son del juego: quedan fuera de su imagen.
 pub const CAMBIAR_VIBRACION: u32 = 0x7ff0_0da0;
 pub const CAMBIAR_MANO: u32 = 0x7ff0_0db0;
+pub const CAMBIAR_CAMPO: u32 = 0x7ff0_0dd0;
+pub const CAMBIAR_RETICULA: u32 = 0x7ff0_0de0;
+pub const CAMBIAR_AL_APUNTAR: u32 = 0x7ff0_0df0;
 
 const MODO_CONTROLES: u32 = 0x40;
 /// «Off» y «On», del juego: salen en su idioma.
 const AJUSTE_NO: u32 = 0x011d_4dec;
 const AJUSTE_SI: u32 = 0x011d_258c;
 
+/// Los de `mando_mano::opciones::CAMPOS`, después del 0.
+const GRADOS: [&str; opciones::CAMPOS.len() - 1] = ["60", "65", "70", "75", "80", "85", "90", "95", "100"];
+
 /// Lo elegido y cómo cambiarlo. Las que guardan devuelven si quedó escrito.
 pub struct Mando {
     /// 0 suave, 1 media, 2 fuerte. Vale en el momento.
     pub vibracion: fn() -> u8,
     pub poner_vibracion: fn(u8) -> bool,
-    /// `None` si esta versión no la trae o si no se puede cambiar. Vale desde el próximo arranque.
-    pub mano: fn() -> Option<bool>,
-    pub poner_mano: fn(bool) -> bool,
+    /// Si hay sensor con qué apuntar.
+    pub con_sensor: fn() -> bool,
+    /// Escribe el texto de `mando_mano::opciones`.
+    pub guardar: fn(&str) -> bool,
 }
 
 struct Frases {
     vibracion: &'static str,
     fuerza: [&'static str; 3],
     mano: &'static str,
-    reiniciar: &'static str,
+    campo: &'static str,
+    del_juego: &'static str,
+    reticula: &'static str,
+    al_apuntar: &'static str,
+    /// En el orden de `mando_mano::opciones::AlApuntar`.
+    donde: [&'static str; 3],
     fallo: &'static str,
 }
 
@@ -40,35 +55,55 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             vibracion: "Fuerza de la vibración",
             fuerza: ["Suave", "Media", "Fuerte"],
             mano: "Apuntar con el mando",
-            reiniciar: "El apuntado con el mando cambiará la próxima vez que inicies el juego.",
+            campo: "Campo de visión",
+            del_juego: "Del juego",
+            reticula: "Retícula adaptable",
+            al_apuntar: "Retícula al apuntar",
+            donde: ["Sigue al mando", "Apagada", "Estándar"],
             fallo: "No se pudo guardar la opción. Comprueba el espacio libre de la tarjeta SD.",
         },
         Some(Lengua::Frances) => &Frases {
             vibracion: "Force des vibrations",
             fuerza: ["Faible", "Moyenne", "Forte"],
             mano: "Visée par mouvements",
-            reiniciar: "La visée par mouvements changera au prochain lancement du jeu.",
+            campo: "Champ de vision",
+            del_juego: "Du jeu",
+            reticula: "Réticule adaptatif",
+            al_apuntar: "Réticule en visée",
+            donde: ["Suit la manette", "Masqué", "Standard"],
             fallo: "Impossible d'enregistrer l'option. Vérifiez l'espace libre de la carte SD.",
         },
         Some(Lengua::Italiano) => &Frases {
             vibracion: "Intensità vibrazione",
             fuerza: ["Bassa", "Media", "Alta"],
             mano: "Mira con movimento",
-            reiniciar: "La mira con movimento cambierà al prossimo avvio del gioco.",
+            campo: "Campo visivo",
+            del_juego: "Del gioco",
+            reticula: "Mirino adattivo",
+            al_apuntar: "Mirino in movimento",
+            donde: ["Segue il Joy-Con", "Spento", "Standard"],
             fallo: "Impossibile salvare l'opzione. Controlla lo spazio libero sulla scheda SD.",
         },
         Some(Lengua::Aleman) => &Frases {
             vibracion: "Vibrationsstärke",
             fuerza: ["Schwach", "Mittel", "Stark"],
             mano: "Bewegungssteuerung",
-            reiniciar: "Die Bewegungssteuerung ändert sich beim nächsten Spielstart.",
+            campo: "Sichtfeld",
+            del_juego: "Vom Spiel",
+            reticula: "Adaptives Fadenkreuz",
+            al_apuntar: "Fadenkreuz beim Zielen",
+            donde: ["Folgt dem Joy-Con", "Aus", "Standard"],
             fallo: "Die Option konnte nicht gespeichert werden. Prüfe den freien Platz auf der SD-Karte.",
         },
         _ => &Frases {
             vibracion: "Vibration Strength",
             fuerza: ["Low", "Medium", "High"],
             mano: "Motion Aiming",
-            reiniciar: "Motion aiming will change the next time you start the game.",
+            campo: "Field of View",
+            del_juego: "Game default",
+            reticula: "Adaptive Reticle",
+            al_apuntar: "Motion Aiming Reticle",
+            donde: ["Follows Joy-Con", "Off", "Standard"],
             fallo: "The option could not be saved. Check the free space on the SD card.",
         },
     }
@@ -76,16 +111,13 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
 
 #[derive(Default)]
 pub(super) struct Controles {
-    /// Cómo arrancó el juego: volver a eso no pide reiniciar.
-    arranque: Option<bool>,
-    /// Se movió «Motion Aiming» y todavía no se dijo nada.
-    movida: bool,
+    /// Algo no se pudo escribir y todavía no se dijo.
     fallo: bool,
 }
 
 impl Controles {
     pub(super) const fn nuevo() -> Controles {
-        Controles { arranque: None, movida: false, fallo: false }
+        Controles { fallo: false }
     }
 }
 
@@ -106,33 +138,65 @@ pub fn cambiar_vibracion(e: &mut Engine, opcion: u32, mando: &Mando) {
 
 /// La función de cambio de [`CAMBIAR_MANO`].
 pub fn cambiar_mano(e: &mut Engine, opcion: u32, mando: &Mando) {
-    con_estado(|s| {
-        let ahora = u32::from((mando.mano)() == Some(true));
-        if let Some(n) = s.elegido(e, opcion, ahora, 0) {
-            if (mando.poner_mano)(n != 0) {
-                s.controles.movida = true;
-            } else {
-                s.controles.fallo = true;
-            }
-        }
-    });
+    let ahora = u32::from(opciones::apuntar());
+    con_estado(|s| s.cambiar(e, opcion, mando, ahora, |n| opciones::poner_apuntar(n != 0)));
+}
+
+/// La función de cambio de [`CAMBIAR_CAMPO`].
+pub fn cambiar_campo(e: &mut Engine, opcion: u32, mando: &Mando) {
+    let ahora = u32::from(opciones::campo());
+    con_estado(|s| s.cambiar(e, opcion, mando, ahora, |n| opciones::poner_campo(n as u8)));
+}
+
+/// La función de cambio de [`CAMBIAR_RETICULA`].
+pub fn cambiar_reticula(e: &mut Engine, opcion: u32, mando: &Mando) {
+    let ahora = u32::from(opciones::adaptable());
+    con_estado(|s| s.cambiar(e, opcion, mando, ahora, |n| opciones::poner_adaptable(n != 0)));
+}
+
+/// La función de cambio de [`CAMBIAR_AL_APUNTAR`].
+pub fn cambiar_al_apuntar(e: &mut Engine, opcion: u32, mando: &Mando) {
+    let ahora = opciones::al_apuntar() as u32;
+    con_estado(|s| s.cambiar(e, opcion, mando, ahora, |n| opciones::poner_al_apuntar(n as u8)));
+}
+
+/// Lo guardado, al arrancar.
+pub fn leer_controles(texto: &str) {
+    opciones::leer(texto);
 }
 
 /// En cada cuadro del menú: lo que haya que decir, al salir de la página.
-pub fn cuadro_controles(e: &mut Engine, mando: &Mando) {
-    con_estado(|s| s.cuadro_controles(e, mando, frases(idiomas::lengua())));
+pub fn cuadro_controles(e: &mut Engine) {
+    con_estado(|s| s.cuadro_controles(e, frases(idiomas::lengua())));
 }
 
 impl Estado {
     fn agregar_controles(&mut self, e: &mut Engine, mando: &Mando, f: &Frases) {
-        self.controles.movida = false;
         self.controles.fallo = false;
         let fuerza = f.fuerza.map(|t| self.texto(e, t));
         self.opcion_con_valor(e, f.vibracion, CAMBIAR_VIBRACION, MODO_CONTROLES, &fuerza);
-        if let Some(mano) = (mando.mano)() {
-            self.controles.arranque.get_or_insert(mano);
-            let valores = [AJUSTE_NO, AJUSTE_SI].map(|a| e.call(TEXTO_DE_AJUSTE, &args![a]).u32());
-            self.opcion_con_valor(e, f.mano, CAMBIAR_MANO, MODO_CONTROLES, &valores);
+        let no_si = [AJUSTE_NO, AJUSTE_SI].map(|a| e.call(TEXTO_DE_AJUSTE, &args![a]).u32());
+        let con_sensor = (mando.con_sensor)();
+        if con_sensor {
+            self.opcion_con_valor(e, f.mano, CAMBIAR_MANO, MODO_CONTROLES, &no_si);
+        }
+        let mut grados = [0; opciones::CAMPOS.len()];
+        for (texto, nombre) in grados.iter_mut().zip([f.del_juego].iter().chain(&GRADOS)) {
+            *texto = self.texto(e, nombre);
+        }
+        self.opcion_con_valor(e, f.campo, CAMBIAR_CAMPO, MODO_CONTROLES, &grados);
+        self.opcion_con_valor(e, f.reticula, CAMBIAR_RETICULA, MODO_CONTROLES, &no_si);
+        if con_sensor {
+            let donde = f.donde.map(|t| self.texto(e, t));
+            self.opcion_con_valor(e, f.al_apuntar, CAMBIAR_AL_APUNTAR, MODO_CONTROLES, &donde);
+        }
+    }
+
+    /// Lo común a las de `mando_mano::opciones`: de fábrica todas van en 0.
+    fn cambiar(&mut self, e: &mut Engine, opcion: u32, mando: &Mando, ahora: u32, poner: impl Fn(u32)) {
+        if let Some(n) = self.elegido(e, opcion, ahora, 0) {
+            poner(n);
+            self.controles.fallo |= !(mando.guardar)(&opciones::escribir());
         }
     }
 
@@ -149,8 +213,8 @@ impl Estado {
         }
     }
 
-    fn cuadro_controles(&mut self, e: &mut Engine, mando: &Mando, f: &Frases) {
-        if !self.controles.movida && !self.controles.fallo {
+    fn cuadro_controles(&mut self, e: &mut Engine, f: &Frases) {
+        if !self.controles.fallo {
             return;
         }
         let menu = e.global::<u32>(START_MENU);
@@ -160,12 +224,8 @@ impl Estado {
         {
             return;
         }
-        let movida = std::mem::take(&mut self.controles.movida);
-        if std::mem::take(&mut self.controles.fallo) {
-            self.mensaje(e, f.fallo);
-        } else if movida && (mando.mano)() != self.controles.arranque {
-            self.mensaje(e, f.reiniciar);
-        }
+        self.controles.fallo = false;
+        self.mensaje(e, f.fallo);
     }
 }
 

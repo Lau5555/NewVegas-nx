@@ -88,20 +88,23 @@ fn no_depende_de_hacia_donde_mira_el_jugador() {
 #[test]
 fn se_frena_en_el_limite_y_mueve_la_camara() {
     let s = asentada(UNO, [50.0 * GRADO, 0.0]);
-    assert!(cerca(s.mano[0], LIMITE[0]) && cerca(s.camara, CAMARA[1]));
+    assert!(cerca(s.mano[0], LIMITE[0]) && cerca(s.camara[0], CAMARA[0][1]));
     assert!(cerca(
-        asentada(UNO, [-50.0 * GRADO, 0.0]).camara,
-        -CAMARA[1]
+        asentada(UNO, [-50.0 * GRADO, 0.0]).camara[0],
+        -CAMARA[0][1]
     ));
-    assert_eq!(asentada(UNO, [20.0 * GRADO, 0.0]).camara, 0.0);
-    assert!(cerca(asentada(UNO, [0.0, 40.0 * GRADO]).mano[1], LIMITE[1]));
+    assert_eq!(asentada(UNO, [15.0 * GRADO, 10.0 * GRADO]).camara, [0.0; 2]);
+    let abajo = asentada(UNO, [0.0, 40.0 * GRADO]);
+    assert!(cerca(abajo.mano[1], LIMITE[1]) && cerca(abajo.camara[1], CAMARA[1][1]));
+    let arriba = asentada(UNO, [0.0, -60.0 * GRADO]);
+    assert!(cerca(arriba.camara[1], -CAMARA[1][1]) && arriba.camara[0] == 0.0);
 }
 
 #[test]
 fn la_mano_en_descanso_no_apunta_ni_gira() {
     for mano in [[0.0, 80.0 * GRADO], [100.0 * GRADO, 0.0]] {
         let s = asentada(UNO, mano);
-        assert!(cerca(s.mano[0], 0.0) && cerca(s.mano[1], 0.0) && s.camara == 0.0);
+        assert!(cerca(s.mano[0], 0.0) && cerca(s.mano[1], 0.0) && s.camara == [0.0; 2]);
     }
 }
 
@@ -213,4 +216,50 @@ fn el_estado_compartido_distingue_nada_de_cero() {
     c.poner(None);
     assert_eq!(c.leer(), None);
     assert!(!activa());
+}
+
+#[test]
+fn quieto_no_empuja_y_empujar_adelante_da_positivo() {
+    for agarre in agarres() {
+        let mut m = Mano::default();
+        let s = m.paso(&lectura(agarre), 10.0, false).unwrap();
+        assert!(cerca(s.empuje, 0.0) && cerca(s.sacudida, 0.0));
+        let mut empujada = lectura(agarre);
+        // Medio g hacia donde apunta: el sensor marca lo contrario.
+        let frente = m.centro.unwrap().frente;
+        empujada.aceleracion =
+            aplicar_a(empujada.direccion, [-0.5 * frente[0], -0.5 * frente[1], -1.0]);
+        let s = m.paso(&empujada, 10.0, false).unwrap();
+        assert!(cerca(s.empuje, 0.5) && cerca(s.sacudida, 0.5) && s.vuelta < 0.01);
+    }
+}
+
+#[test]
+fn mide_cuanto_giro_entre_lecturas() {
+    let mut m = Mano::default();
+    m.paso(&lectura(UNO), 10.0, false);
+    let s = m.paso(&lectura(rotacion([0.2, 0.0])), 10.0, false).unwrap();
+    assert!(cerca(s.vuelta, 0.2));
+}
+
+#[test]
+fn el_otro_brazo_sigue_solo_a_su_mano() {
+    let vista = rotacion([70.0 * GRADO, 20.0 * GRADO]);
+    let quieto = por(rotacion([5.0 * GRADO, 8.0 * GRADO]), SPINE2);
+    let (puesta, izquierda) = ([0.3, -0.1], [-0.2, 0.15]);
+    // El padre, tal como quedó con la derecha puesta.
+    let padre = por(vista, por(rotacion(puesta), quieto));
+    let m = rotacion_del_otro_brazo(vista, padre, UNO, puesta, puesta, izquierda).unwrap();
+    assert!(iguales(por(padre, m), por(vista, por(rotacion(izquierda), quieto))));
+    assert!(rotacion_del_otro_brazo(vista, [[0.0; 3]; 3], UNO, puesta, puesta, izquierda).is_none());
+}
+
+#[test]
+fn lo_agarrado_va_hacia_donde_apunta_la_mano() {
+    let d = desviar([0.0, 1.0, 0.0], [0.3, 0.0]);
+    assert!(cerca(d[0], 0.3f32.sin()) && cerca(d[1], 0.3f32.cos()) && cerca(d[2], 0.0));
+    assert!(desviar([1.0, 0.0, 0.0], [0.0, 0.2])[2] < -0.19);
+    let igual = desviar([0.6, 0.0, 0.8], [0.0; 2]);
+    assert!(cerca(igual[0], 0.6) && cerca(igual[2], 0.8));
+    assert_eq!(desviar([0.0; 3], [0.2, 0.2]), [0.0; 3]);
 }

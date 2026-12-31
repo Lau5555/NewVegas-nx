@@ -1,4 +1,4 @@
-//! Apuntar con la mano derecha (el modo inmersivo, sólo en la consola): la cuenta que lleva la
+//! Apuntar con la mano derecha (se elige en «Controls», sólo en la consola): la cuenta que lleva la
 //! orientación del Joy-Con derecho a dos ángulos, y el estado que comparten el hilo del mando (los
 //! publica) y el juego (los aplica al arma y a la bala). Sin dependencias, para probarla en la PC.
 //!
@@ -6,8 +6,11 @@
 //! hacia abajo. Ejes: x a la derecha, y adelante, z arriba; las matrices van por filas y se
 //! aplican a vectores columna, como las `NiMatrix3`.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub mod gestos;
+pub mod opciones;
+pub mod reticula;
 
 pub type Vec3 = [f32; 3];
 pub type Mat3 = [Vec3; 3];
@@ -15,14 +18,18 @@ pub type Mat3 = [Vec3; 3];
 pub type Angulos = [f32; 2];
 
 const GRADO: f32 = std::f32::consts::PI / 180.0;
-/// Hasta dónde se mueve el arma respecto de la vista.
-pub const LIMITE: Angulos = [35.0 * GRADO, 25.0 * GRADO];
-/// Más allá de esto la mano está descansando, no apuntando: el arma vuelve al centro.
-const DESCANSO: Angulos = [75.0 * GRADO, 60.0 * GRADO];
-/// Desde esta parte del límite el giro empieza a mover la cámara.
+/// Hasta dónde se mueve el arma respecto de la vista (con 35 y 25 el brazo se iba de la pantalla).
+pub const LIMITE: Angulos = [24.0 * GRADO, 18.0 * GRADO];
+/// Más allá de esto la mano está descansando, no apuntando: el arma vuelve al centro. El brazo se
+/// descansa hacia abajo; hacia arriba se le da más lugar.
+const DESCANSO_GIRO: f32 = 75.0 * GRADO;
+const DESCANSO_ABAJO: f32 = 50.0 * GRADO;
+const DESCANSO_ARRIBA: f32 = 75.0 * GRADO;
+/// Desde esta parte del límite la mano empieza a mover la cámara, y en cuánto más llega al máximo.
 const BORDE: f32 = 0.8;
-/// La palanca que equivale a ese giro de cámara: al empezar y como máximo.
-const CAMARA: [f32; 2] = [0.25, 0.6];
+const ANCHO_BORDE: f32 = 10.0 * GRADO;
+/// La palanca que equivale a ese movimiento de cámara: al empezar y como máximo, por eje.
+const CAMARA: [[f32; 2]; 2] = [[0.25, 0.6], [0.2, 0.45]];
 const ZONA_MUERTA: f32 = 0.5 * GRADO;
 /// Con un cambio de este tamaño el filtro sigue a la mano sin demora.
 const CAMBIO_RAPIDO: f32 = 2.0 * GRADO;
@@ -45,8 +52,15 @@ pub struct Muestra {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Salida {
     pub mano: Angulos,
-    /// Para sumar a la palanca derecha (-1 a 1).
-    pub camara: f32,
+    /// Para sumar a la palanca derecha (-1 a 1), con los signos de los ángulos.
+    pub camara: Angulos,
+    /// Los ángulos sin filtro ni límite.
+    pub cruda: Angulos,
+    /// Lo que la mano acelera hacia adelante y en total, en gravedades, sin la gravedad.
+    pub empuje: f32,
+    pub sacudida: f32,
+    /// Cuánto giró el mando desde la lectura anterior, en radianes.
+    pub vuelta: f32,
     /// Si esta lectura fijó el centro.
     pub centrada: bool,
 }
@@ -57,6 +71,7 @@ pub struct Mano {
     centro: Option<Centro>,
     filtrada: Angulos,
     traspuesta: bool,
+    anterior: Option<Mat3>,
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +118,7 @@ impl Mano {
     pub fn soltar(&mut self) {
         self.centro = None;
         self.filtrada = [0.0; 2];
+        self.anterior = None;
     }
 
     pub fn traspuesta(&self) -> bool {
@@ -135,7 +151,7 @@ impl Mano {
         let [fx, fy] = centro.frente;
         let giro = (v[0] * fy - v[1] * fx).atan2(v[0] * fx + v[1] * fy);
         let cabeceo = -v[2].clamp(-1.0, 1.0).asin();
-        let descansa = giro.abs() > DESCANSO[0] || cabeceo.abs() > DESCANSO[1];
+        let descansa = giro.abs() > DESCANSO_GIRO || !(-DESCANSO_ARRIBA..=DESCANSO_ABAJO).contains(&cabeceo);
         let objetivo = if descansa {
             [0.0; 2]
         } else {
@@ -151,10 +167,22 @@ impl Mano {
             let parte = 1.0 - (1.0 - cerca).powf((ms / PASO_MS).max(0.0));
             *actual += falta * parte;
         }
-        let camara = if descansa { 0.0 } else { camara(giro) };
+        let camara = if descansa { [0.0; 2] } else { [camara(giro, 0), camara(cabeceo, 1)] };
+        // Quieto, el sensor marca (0, 0, -1) en el mundo.
+        let marca = aplicar_a(al_mundo, muestra.aceleracion);
+        let propia = [-marca[0], -marca[1], -marca[2] - 1.0];
+        let vuelta = self.anterior.replace(al_mundo).map_or(0.0, |antes| {
+            // La traza de la rotación entre las dos lecturas es 1 + 2 cos(ángulo).
+            let traza: f32 = (0..3).map(|f| punto(antes[f], al_mundo[f])).sum();
+            ((traza - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+        });
         Some(Salida {
             mano: self.filtrada,
             camara,
+            cruda: [giro, cabeceo],
+            empuje: propia[0] * fx + propia[1] * fy,
+            sacudida: punto(propia, propia).sqrt(),
+            vuelta,
             centrada,
         })
     }
@@ -201,14 +229,13 @@ fn sin_temblor(angulo: f32, limite: f32) -> f32 {
     fuera.min(limite).copysign(angulo)
 }
 
-fn camara(giro: f32) -> f32 {
-    let borde = BORDE * LIMITE[0];
-    let fuera = giro.abs() - borde;
+fn camara(angulo: f32, eje: usize) -> f32 {
+    let fuera = angulo.abs() - BORDE * LIMITE[eje];
     if fuera <= 0.0 {
         return 0.0;
     }
-    let parte = (fuera / (LIMITE[0] - borde)).min(1.0);
-    (CAMARA[0] + (CAMARA[1] - CAMARA[0]) * parte).copysign(giro)
+    let [desde, hasta] = CAMARA[eje];
+    (desde + (hasta - desde) * (fuera / ANCHO_BORDE).min(1.0)).copysign(angulo)
 }
 
 /// La rotación que hay que agregar, en los ejes propios de un hueso, para que gire con la mano
@@ -220,6 +247,37 @@ pub fn rotacion_del_hueso(vista: Mat3, padre: Mat3, local: Mat3, mano: Angulos) 
     // Una matriz de ceros (un esqueleto sin actualizar) borraría los brazos.
     let entera = m.iter().all(|f| (punto(*f, *f) - 1.0).abs() < 0.02);
     (finita(&m) && entera).then_some(m)
+}
+
+/// Lo mismo para el brazo izquierdo, que cuelga del hueso que ya mueve la derecha: `puesta` es lo que
+/// el arma llevaba cuando se calculó `padre`, y el brazo tiene que terminar girado sólo por `izquierda`.
+pub fn rotacion_del_otro_brazo(
+    vista: Mat3,
+    padre: Mat3,
+    local: Mat3,
+    puesta: Angulos,
+    derecha: Angulos,
+    izquierda: Angulos,
+) -> Option<Mat3> {
+    let sin_mover = por(traspuesta(rotacion(puesta)), por(traspuesta(vista), por(padre, local)));
+    let movido = por(rotacion(derecha), sin_mover);
+    let m = por(traspuesta(movido), por(rotacion(izquierda), sin_mover));
+    let entera = m.iter().all(|f| (punto(*f, *f) - 1.0).abs() < 0.02);
+    (finita(&m) && entera).then_some(m)
+}
+
+/// `direccion` (del mundo, de largo 1) girada con la mano: hacia dónde se sostiene lo agarrado.
+pub fn desviar(direccion: Vec3, mano: Angulos) -> Vec3 {
+    let largo = punto(direccion, direccion).sqrt();
+    if !largo.is_finite() || largo < 1e-3 {
+        return direccion;
+    }
+    let mirada = -(direccion[2] / largo).clamp(-1.0, 1.0).asin();
+    let [giro, cabeceo] = angulos_de_tiro(mirada, mano);
+    let rumbo = direccion[0].atan2(direccion[1]) + giro;
+    let (sg, cg) = rumbo.sin_cos();
+    let (sc, cc) = cabeceo.sin_cos();
+    [sg * cc * largo, cg * cc * largo, -sc * largo]
 }
 
 /// `a` por `b`, por filas.
@@ -262,20 +320,11 @@ impl Celda {
 
 static MANO: Celda = Celda::nueva();
 static APLICADA: Celda = Celda::nueva();
+static IZQUIERDA: Celda = Celda::nueva();
 
-static ENCENDIDA: AtomicBool = AtomicBool::new(false);
-
-/// El modo inmersivo, al encenderse o apagarse.
-pub fn encender(si: bool) {
-    ENCENDIDA.store(si, Ordering::Relaxed);
-}
-
-/// Con el modo inmersivo encendido o con `NVSW_MANO_APUNTA=1` (para pruebas; se lee una vez). Sólo en la consola.
+/// Elegida en «Controls». Sólo en la consola.
 pub fn activa() -> bool {
-    static ACTIVA: OnceLock<bool> = OnceLock::new();
-    cfg!(target_os = "horizon")
-        && (ENCENDIDA.load(Ordering::Relaxed)
-            || *ACTIVA.get_or_init(|| std::env::var("NVSW_MANO_APUNTA").as_deref() == Ok("1")))
+    cfg!(target_os = "horizon") && opciones::apuntar()
 }
 
 /// El hilo del mando: hacia dónde apunta la mano, o `None` si no manda.
@@ -296,6 +345,15 @@ pub fn aplicar(mano: Option<Angulos>) {
 
 pub fn aplicada() -> Option<Angulos> {
     APLICADA.leer()
+}
+
+/// La mano izquierda, como [`publicar`] y [`mano`].
+pub fn publicar_izquierda(mano: Option<Angulos>) {
+    IZQUIERDA.poner(mano);
+}
+
+pub fn izquierda() -> Option<Angulos> {
+    IZQUIERDA.leer()
 }
 
 #[cfg(test)]

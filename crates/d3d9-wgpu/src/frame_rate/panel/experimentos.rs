@@ -56,7 +56,6 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ("NVSW_RETORNO", "Filtro al volver", "Resume input filter"),
     ("NVSW_ZR_ESTIRADO", "Gatillo anterior", "Old trigger"),
     ("NVSW_GUARDADO_RAPIDO", "Guardado anterior", "Old saving"),
-    ("NVSW_MANO_APUNTA", "Apuntar con la mano", "Hand aiming"),
     ("NVSW_RAYOS_PRFM", "Havok: anticipar rayos", "Havok: ray prefetch"),
     ("NVSW_EJES_FIJOS", "Havok: ejes fijos", "Havok: fixed axes"),
     ("NVSW_VELOCIDADES_PAR", "Havok: velocidades", "Havok: pair velocity"),
@@ -102,8 +101,9 @@ fn parse(text: &str) -> Option<[bool; N]> {
     let mut flags = [false; N];
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (key, off) = line.strip_suffix("=0").map_or((line, false), |k| (k, true));
-        // b275: la vibracion la manda la opcion del juego; la linea de un archivo viejo no molesta.
-        if key == "NVSW_VIBRACION" {
+        // La vibracion (b275) y apuntar con la mano (b285) se eligen en «Controls»; la linea de un
+        // archivo viejo no molesta.
+        if matches!(key, "NVSW_VIBRACION" | "NVSW_MANO_APUNTA") {
             continue;
         }
         let i = OPTIONS.iter().position(|o| o.0 == key)?;
@@ -176,26 +176,6 @@ impl Panel {
     }
 
     /// Enciende `keys` sin tocar las demás ni las fijadas en entorno.txt.
-    fn index(&self, key: &str) -> Option<usize> {
-        let i = OPTIONS.iter().position(|o| o.0 == key)?;
-        (!self.locked[i] && !self.unreadable && !self.route).then_some(i)
-    }
-
-    fn get(&self, key: &str) -> Option<bool> {
-        self.index(key).map(|i| self.saved[i] != on_by_default(i))
-    }
-
-    fn set(&mut self, key: &str, on: bool, save: impl FnOnce(&str) -> bool) -> bool {
-        let Some(i) = self.index(key) else { return false };
-        let mut next = self.saved;
-        next[i] = on != on_by_default(i);
-        let saved = save(&encode(&next));
-        if saved {
-            self.saved = next;
-        }
-        saved
-    }
-
     fn enable(&mut self, keys: &[&str], save: impl FnOnce(&str) -> bool) -> bool {
         let mut next = self.saved;
         for (i, opt) in OPTIONS.iter().enumerate() {
@@ -224,14 +204,6 @@ pub(super) fn enable(keys: &[&str]) -> Result<(), String> {
     } else {
         Err(FILE.to_string())
     }
-}
-
-pub(super) fn get(key: &str) -> Option<bool> {
-    state().get(key)
-}
-
-pub(super) fn set(key: &str, on: bool) -> bool {
-    state().set(key, on, |s| write(&root().join(FILE), s).is_ok())
 }
 
 pub(super) fn startup() -> Vec<(&'static str, &'static str)> {
@@ -326,7 +298,7 @@ mod tests {
         assert!(parse("NVSW_TROZOS\n").is_none());
         assert!(parse("NVSW_RETORNO=0\n").is_none());
         // La opcion que se saco en la b275: se ignora y el resto del archivo vale.
-        let viejo = parse("NVSW_VIBRACION\nNVSW_RETORNO\n").unwrap();
+        let viejo = parse("NVSW_VIBRACION\nNVSW_MANO_APUNTA\nNVSW_RETORNO\n").unwrap();
         assert_eq!(Some(viejo), parse("NVSW_RETORNO\n"));
         assert_eq!(encode(&viejo), "NVSW_RETORNO\n");
         let mut p = Panel { row: i, ..Panel::default() };
@@ -355,18 +327,6 @@ mod tests {
         assert!(p.enable(&keys, |s| s == "NVSW_ETAPAS_RAM\n"));
         let mut p = Panel { unreadable: true, ..Panel::default() };
         assert!(!p.enable(&keys, |_| panic!()));
-    }
-
-    #[test]
-    fn one_option_is_read_and_written_by_its_key() {
-        let mut p = Panel::default();
-        assert_eq!((p.get("NVSW_RETORNO"), p.get("NVSW_TROZOS"), p.get("NO")), (Some(false), Some(true), None));
-        assert!(p.set("NVSW_RETORNO", true, |s| s == "NVSW_RETORNO\n"));
-        assert!(!p.set("NVSW_RETORNO", false, |_| false));
-        assert_eq!(p.get("NVSW_RETORNO"), Some(true), "lo que no se escribió no cambia");
-        p.locked = [true; N];
-        assert_eq!(p.get("NVSW_RETORNO"), None);
-        assert!(!p.set("NVSW_RETORNO", false, |_| true));
     }
 
     #[test]

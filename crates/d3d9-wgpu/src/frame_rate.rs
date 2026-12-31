@@ -1087,14 +1087,18 @@ pub mod panel {
         write(&vibration_path(), &format!("{}\n", VIBRATION_NAMES[usize::from(level)])).is_ok()
     }
 
-    /// Una opción de «Pruebas», para «Controls»: `None` si esta versión no la trae o está fija.
-    pub fn experiment(key: &str) -> Option<bool> {
-        experimentos::get(key)
+    fn controls_path() -> PathBuf {
+        root().join("controles.txt")
     }
 
-    /// Vale desde el próximo arranque; `true` si quedó escrita.
-    pub fn set_experiment(key: &str, on: bool) -> bool {
-        experimentos::set(key, on)
+    /// b285: lo que «Controls» guarda aparte de la vibración; el texto lo arma y lo lee `mando-mano`.
+    pub fn controls() -> String {
+        std::fs::read_to_string(controls_path()).unwrap_or_default()
+    }
+
+    /// `true` si quedó escrito.
+    pub fn set_controls(text: &str) -> bool {
+        write(&controls_path(), text).is_ok()
     }
 
     fn change_vibration(level: usize) {

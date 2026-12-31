@@ -22,7 +22,8 @@ mod inmersivo;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
 pub use controles::{
-    agregar_controles, cambiar_mano, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_MANO,
+    agregar_controles, cambiar_al_apuntar, cambiar_campo, cambiar_mano, cambiar_reticula, cambiar_vibracion,
+    cuadro_controles, leer_controles, Mando, CAMBIAR_AL_APUNTAR, CAMBIAR_CAMPO, CAMBIAR_MANO, CAMBIAR_RETICULA,
     CAMBIAR_VIBRACION,
 };
 pub use idioma::{

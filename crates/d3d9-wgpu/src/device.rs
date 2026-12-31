@@ -12606,6 +12606,34 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         self.fps_overlay = Some(overlay);
     }
 
+    /// b280: el aviso `text` de una partida que no se guardó, como una nota. No depende del hilo de la iluminación:
+    /// su textura se hace acá la primera vez, en el cuadro que lo muestra.
+    fn draw_save_warning(
+        &mut self,
+        view: &wgpu::TextureView,
+        (format, width, height): (wgpu::TextureFormat, u32, u32),
+        text: &'static str,
+        below: bool,
+    ) {
+        self.end_pass();
+        let cache = self.pipeline_cache.as_ref().map(|c| c.cache.clone());
+        let mut overlay = match self.fps_overlay.take() {
+            Some(o) if o.format == format => o,
+            _ => frame_rate::Overlay::new(&self.device, format, cache.as_ref()),
+        };
+        let (device, queue) = (self.device.clone(), self.queue.clone());
+        let glyph = frame_rate::glyph_height(height);
+        if !overlay.has_note(text, glyph) {
+            let mut texts = lighting_ahead::notes().to_vec();
+            texts.push(text);
+            overlay.prepare_notes(&device, &queue, glyph, &texts);
+        }
+        let span = self.span_begin(Kind::Other);
+        overlay.draw_note(&queue, self.encoder(), view, (width, height), text, below);
+        self.span_end(span);
+        self.fps_overlay = Some(overlay);
+    }
+
     /// Shows `p` in the game's window ([`loading`]): for a long step of the backend's own before
     /// play, which calls it as it goes. Only a device on the game's window draws it; every call
     /// also writes one log line with the same numbers (for a launcher). The game's own frames
@@ -13008,7 +13036,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             }
             // The new lighting's switch said for a few seconds, the same way: under the counter.
             // Its drawing is made ahead for this frame's format and size ([`Device::notes_ready`]).
-            if let Some((note, until)) = self.lighting_note {
+            if let Some(aviso) = frame_rate::aviso_guardado() {
+                self.draw_save_warning(&view, (format, cw, ch), aviso, fps);
+            } else if let Some((note, until)) = self.lighting_note {
                 if frame_rate::note_shows(until, std::time::Instant::now()) {
                     self.draw_note(&view, (format, cw, ch), note, fps);
                 } else {

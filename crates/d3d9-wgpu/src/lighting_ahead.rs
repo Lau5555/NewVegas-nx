@@ -58,7 +58,7 @@ pub(crate) struct Worker<H = Held> {
 type Held = (wgpu::Device, wgpu::Queue, Option<wgpu::PipelineCache>);
 
 /// The notes the window shows after a switch (all four states').
-fn notes() -> [&'static str; 4] {
+pub(crate) fn notes() -> [&'static str; 4] {
     scene_light::Parts::EVERY.map(scene_light::Parts::note)
 }
 

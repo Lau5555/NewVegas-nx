@@ -1741,6 +1741,7 @@ impl HitchLog {
     pub fn from_env() -> Option<HitchLog> {
         let off = std::env::var("NV_HITCH_LOG").is_ok_and(|v| v.trim() == "0");
         engine_core::hitch::set_on(!off);
+        engine_core::piezas::prender(!off);
         engine_core::stage_time::set_points(!off);
         // The render and queue threads' blocking calls are timed with the log on.
         engine_platform::stream_hitch::set_on(!off);
@@ -1802,6 +1803,9 @@ impl HitchLog {
         self.last = Some(now);
         let frame = self.frame;
         self.frame += 1;
+        if let Some(linea) = engine_core::piezas::cuadro(frame_ms) {
+            engine_core::avisos::dejar(linea);
+        }
         let game_now = engine_core::hitch::snapshot();
         let stream_now = engine_platform::stream_hitch::snapshot();
         let game = engine_core::hitch::since(&game_now, &self.game);

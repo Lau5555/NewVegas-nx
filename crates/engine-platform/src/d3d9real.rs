@@ -2358,6 +2358,7 @@ pub fn buffer_unlocked(e: &mut Engine, buffer: u32, bits: u32, length: u32, mode
     let size = if size == 0 { length - offset } else { size };
     let read = |at: u32, into: &mut [u8]| mem.read(bits + offset + at, into);
     engine_core::hitch::add(engine_core::hitch::Count::BufferBytes, u64::from(size));
+    engine_core::piezas::escrito(buffer, offset, size, &read);
     s.submit(Cmd::UploadBuffer {
         buffer,
         offset,

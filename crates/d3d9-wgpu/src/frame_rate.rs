@@ -454,6 +454,42 @@ pub(crate) fn note_shows(until: std::time::Instant, now: std::time::Instant) -> 
     now < until
 }
 
+/// b280: hasta cuándo se ve el aviso de una partida que no se guardó, y cuándo salió.
+static GUARDADO: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+static HAY_AVISO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const AVISO_GUARDADO: Duration = Duration::from_secs(10);
+/// El guardado se reintenta cada pocos segundos: mientras siga fallando, el aviso vuelve recién a este tiempo.
+const ENTRE_AVISOS: Duration = Duration::from_secs(60);
+
+/// b280: una partida no se pudo guardar: se dice en la pantalla. De cualquier hilo.
+pub fn avisar_guardado() {
+    use std::sync::atomic::Ordering;
+    let ahora = std::time::Instant::now();
+    let mut salio = GUARDADO.lock().unwrap_or_else(|e| e.into_inner());
+    if toca_avisar(*salio, ahora) {
+        *salio = Some(ahora);
+        HAY_AVISO.store(true, Ordering::Release);
+    }
+}
+
+fn toca_avisar(salio: Option<std::time::Instant>, ahora: std::time::Instant) -> bool {
+    salio.is_none_or(|t| ahora.saturating_duration_since(t) >= ENTRE_AVISOS)
+}
+
+/// El aviso, mientras se vea. Sin ninguno cuesta una lectura.
+pub(crate) fn aviso_guardado() -> Option<&'static str> {
+    use std::sync::atomic::Ordering;
+    if !HAY_AVISO.load(Ordering::Acquire) {
+        return None;
+    }
+    let salio = GUARDADO.lock().unwrap_or_else(|e| e.into_inner());
+    if salio.is_some_and(|t| t.elapsed() < AVISO_GUARDADO) {
+        return Some(panel::texto_guardado());
+    }
+    HAY_AVISO.store(false, Ordering::Release);
+    None
+}
+
 /// The notes' drawing, made ahead for one glyph height (on a thread of the device's, with the
 /// overlay: no frame makes a texture or a bind group for a note): each text's image size and the
 /// bind group on its image, its quads' buffer and the plate and text quads it was last written for
@@ -775,6 +811,13 @@ impl Overlay {
         self.notes.as_ref().map(|n| n.glyph)
     }
 
+    /// Si la nota `text` está hecha para este alto de letra.
+    pub(crate) fn has_note(&self, text: &str, glyph: u32) -> bool {
+        self.notes
+            .as_ref()
+            .is_some_and(|n| n.glyph == glyph && n.texts.iter().any(|(t, _, _)| *t == text))
+    }
+
     /// Takes `other`'s notes (made ahead with another overlay of the same format).
     pub(crate) fn take_notes(&mut self, other: Overlay) {
         self.notes = other.notes;
@@ -991,6 +1034,14 @@ pub mod panel {
         } else {
             es
         }
+    }
+
+    /// b280: el aviso de una partida que no se guardó.
+    pub(super) fn texto_guardado() -> &'static str {
+        tr(
+            "NO SE PUDO GUARDAR LA PARTIDA. Revisa el espacio de la SD.",
+            "THE GAME COULD NOT BE SAVED. Check the space on the SD card.",
+        )
     }
 
     fn change_language(en: bool) {
@@ -3561,6 +3612,20 @@ mod tests {
 
     /// Nothing until the first quarter second is over; then the average over the last two
     /// periods and the slowest frame over the last four, as text.
+    #[test]
+    fn el_aviso_de_guardado_sale_no_se_repite_enseguida_y_se_puede_dibujar() {
+        let ahora = std::time::Instant::now();
+        assert!(toca_avisar(None, ahora));
+        assert!(!toca_avisar(Some(ahora), ahora + Duration::from_secs(5)));
+        assert!(toca_avisar(Some(ahora), ahora + ENTRE_AVISOS));
+        avisar_guardado();
+        let texto = aviso_guardado().expect("se ve");
+        // Entra a lo ancho a 720 y la letra de la Switch tiene todos sus caracteres.
+        let (w, _, _) = crate::bitmap_font::raster(texto, crate::bitmap_font::scale(glyph_height(720)));
+        assert!(w < 1280 - 64, "{w}");
+        assert!(texto.is_ascii());
+    }
+
     #[test]
     fn the_average_and_the_slowest_frame_from_fixed_frame_times() {
         let mut m = Meter::default();

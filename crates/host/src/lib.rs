@@ -51,6 +51,7 @@ pub mod game_file;
 pub mod game_ini;
 pub mod grid_shift_wait;
 pub mod half_loaded_move;
+pub mod guardado;
 pub mod hitch_log;
 pub mod launcher;
 pub mod lod_fixes;

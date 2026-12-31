@@ -381,22 +381,32 @@ fn plain_words(why: &str, usual: String) -> String {
 /// Writes `bytes` to the temporary file `temporary`. Off Windows a file (or a link) already there
 /// is removed first (a link, not where it leads) and the file is made new, so a link planted under
 /// the temporary name cannot be written through.
-fn write_part(temporary: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_part(temporary: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
+    use std::io::Write;
     #[cfg(not(windows))]
-    {
-        use std::io::Write;
+    let mut file = {
         match std::fs::remove_file(temporary) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        let mut file = std::fs::OpenOptions::new()
+        std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(temporary)?;
-        file.write_all(bytes)
-    }
+            .open(temporary)?
+    };
     #[cfg(windows)]
-    std::fs::write(temporary, bytes)
+    let mut file = std::fs::File::create(temporary)?;
+    file.write_all(bytes)?;
+    Ok(file)
+}
+
+/// b280: `file`'s bytes on the disk itself ([`crate::guardado`]), on the copy-out's own thread.
+fn on_disk(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::SYNC_FAILS.get() {
+        return Err(std::io::Error::other("the test's disk refused the sync"));
+    }
+    file.sync_all()
 }
 
 /// A warning the player can't miss: a line in the log, and a message box (from its own thread,
@@ -816,16 +826,26 @@ fn run_checked(
             // de Horizon no deja renombrar sobre un archivo que existe, el anterior se aparta y se
             // borra recién cuando el nuevo tiene su nombre ([`put_in_place`], b259).
             #[cfg(target_os = "horizon")]
-            let written = {
+            let folder: std::io::Result<()> = {
                 let _ = dir;
-                write_part(temporary, bytes).and_then(|()| put_in_place(temporary, target))
+                Ok(())
             };
             #[cfg(not(target_os = "horizon"))]
-            let written = dir
-                .as_deref()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| write_part(temporary, bytes))
-                .and_then(|()| std::fs::rename(temporary, target));
+            let folder = dir.as_deref().map_or(Ok(()), std::fs::create_dir_all);
+            #[cfg(target_os = "horizon")]
+            let name = || put_in_place(temporary, target);
+            #[cfg(not(target_os = "horizon"))]
+            let name = || std::fs::rename(temporary, target);
+            // b280: el nombre se da con los datos ya en la tarjeta; si no llegan, queda la partida anterior.
+            let (parts, written) = crate::guardado::guardar(
+                crate::guardado::rapido(),
+                || folder.and_then(|()| write_part(temporary, bytes)),
+                on_disk,
+                name,
+            );
+            if let Some(copied) = copied {
+                println!("{}", parts.linea(copied, bytes.len(), written.is_ok()));
+            }
             match (written, copied) {
                 (Ok(()), Some(name)) => Ok(Some(format!("NV_SAVE_OUT: copied {name}"))),
                 (Ok(()), None) => Ok(None),
@@ -950,7 +970,11 @@ fn do_job(job: &Job) {
             true
         }
     };
-    if let (true, Job::Write { key, .. }) = (failed, job) {
+    if let (true, Job::Write { key, copied, .. }) = (failed, job) {
+        // b280: una partida que no se guardó se dice también en la pantalla.
+        if copied.is_some() {
+            d3d9_wgpu::frame_rate::avisar_guardado();
+        }
         FAILED
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -1052,6 +1076,38 @@ pub fn finish(e: &Engine) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Set by a test on its own thread: [`on_disk`] answers with an error there.
+        pub(super) static SYNC_FAILS: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// b280: a save whose bytes did not reach the disk does not get the save's name.
+    #[test]
+    fn a_save_not_on_the_disk_does_not_replace_the_one_there() {
+        let dir = std::env::temp_dir().join(format!("nv-save-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("quick.fos");
+        std::fs::write(&save, b"the save before").unwrap();
+        let job = Job::Write {
+            key: b"quick.fos".to_vec(),
+            dir: Some(dir.clone()),
+            target: save.clone(),
+            temporary: dir.join("quick.fos.part"),
+            bytes: b"the new save".to_vec(),
+            copied: Some("quick.fos".into()),
+        };
+        SYNC_FAILS.set(true);
+        let refused = run_checked(&job, &|_| None);
+        SYNC_FAILS.set(false);
+        assert!(refused.unwrap_err().contains("quick.fos not copied"));
+        assert_eq!(std::fs::read(&save).unwrap(), b"the save before");
+        assert!(run_checked(&job, &|_| None).is_ok());
+        assert_eq!(std::fs::read(&save).unwrap(), b"the new save");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_players_folders_are_refused_and_scratch_folders_taken() {

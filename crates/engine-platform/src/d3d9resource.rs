@@ -605,6 +605,7 @@ fn make_buffer(e: &mut Engine, this: Ptr, b: NewBuffer, out: Ptr, native: bool) 
     if b.usage & D3DUSAGE_DYNAMIC != 0 && b.pool == D3DPOOL_MANAGED {
         return D3DERR_INVALIDCALL;
     }
+    let desde = engine_core::piezas::empezar();
     let (bits, kept) = buffer_memory(e, b.length, b.usage);
     let (code, desc) = if b.index {
         let desc = vec![b.format, D3DRTYPE_INDEXBUFFER, b.usage, b.pool, b.length];
@@ -644,6 +645,7 @@ fn make_buffer(e: &mut Engine, this: Ptr, b: NewBuffer, out: Ptr, native: bool) 
         b.format,
         b.pool,
     );
+    engine_core::piezas::creado(desde, buffer, b.index, b.length, b.usage, b.format);
     D3D_OK
 }
 

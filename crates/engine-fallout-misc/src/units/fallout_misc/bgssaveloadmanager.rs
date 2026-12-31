@@ -596,10 +596,18 @@ pub fn bgssaveloadmanager_save_game(
     let is_autosave = e.call(0x0085_1a20, &args![this, name]).bool();
     let is_quicksave = e.call(0x0085_1a60, &args![this, name]).bool();
     let is_system_save = e.call(0x0085_1b00, &args![this, name]).bool();
-    let quiet =
-        is_autosave || e.get(this, BGSSaveLoadManager::cQueuedForceSave) != 0 || is_system_save;
+    let forced = e.get(this, BGSSaveLoadManager::cQueuedForceSave) != 0;
+    let quiet = is_autosave || forced || is_system_save;
+    // The seam at this call (`0x00850442`, JohnnyGuitar's `DisabledSaves`); words: the save's types.
+    let blocked = |e: &mut Engine| {
+        use engine_core::extend::save_flags::{AUTO, FORCED, NORMAL, QUICK, SYSTEM};
+        let types = [(is_system_save, SYSTEM), (is_quicksave, QUICK), (forced, FORCED), (is_autosave, AUTO)]
+            .into_iter()
+            .fold(0, |types, (is, bit)| if is { types | bit } else { types });
+        e.site(0x0085_0442, &[if types == 0 { NORMAL } else { types }]).is_some()
+    };
 
-    if !e.call(0x0085_0fe0, &args![this, is_autosave]).bool() {
+    if !e.call(0x0085_0fe0, &args![this, is_autosave]).bool() || blocked(e) {
         if !quiet {
             show_notice(e, SETTING_VALUE, MESSAGE_SETTING_CANNOT_SAVE, ICON_SAD, 0);
         }
@@ -834,13 +842,14 @@ pub fn fn_00850760(
 // Translated from 008509a0 (decompiled, FalloutNV.exe 1.4.0.525)
 /// Quick save: shows the "quick saving" notice and saves as `quicksave`.
 pub fn fn_008509a0(e: &mut Engine, this: Ptr<BGSSaveLoadManager>) {
-    show_notice(
-        e,
-        SETTING_VALUE,
-        MESSAGE_SETTING_QUICKSAVING,
-        ICON_NEUTRAL,
-        0,
-    );
+    // The seam at this call (`0x008509c7`, JohnnyGuitar's `DisabledSaves`): the save below is refused too.
+    let blocked = e.site(0x0085_09c7, &[engine_core::extend::save_flags::QUICK]).is_some();
+    let (message, icon) = if blocked {
+        (MESSAGE_SETTING_CANNOT_SAVE, ICON_SAD)
+    } else {
+        (MESSAGE_SETTING_QUICKSAVING, ICON_NEUTRAL)
+    };
+    show_notice(e, SETTING_VALUE, message, icon, 0);
     e.call(
         0x0085_03b0,
         &args![this, Ptr::<()>::new(QUICKSAVE_NAME), u32::MAX, false],

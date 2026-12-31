@@ -40,6 +40,16 @@ const fn event(addr: u32) -> Entry {
     }
 }
 
+/// A seam of the per-mod save blocking (`JG/internal/JG/DisabledSaves.cpp`): the translation hands
+/// the save's type bits ([`super::super::save_flags`]) and the handler answers whether a mod blocks them.
+const fn saves(addr: u32) -> Entry {
+    Entry {
+        addr,
+        owners: JG,
+        step: "jg-saves",
+    }
+}
+
 /// The seams (by address).
 pub(in super::super) const SITES: &[Entry] = &[
     // `ReplaceCall(0x451CBA, hk_GetFormEditorID)`: `TESObjectCELL::GetCellName` 00451cb0.
@@ -116,9 +126,16 @@ pub(in super::super) const SITES: &[Entry] = &[
     // `ExtraMarkerIcons::Install` (`0x79D330` NOPs, the call at `0x79D332`): the world map marker's
     // icon path in `MapMenu::UpdateWorldMap` 0079cdb0.
     systems(0x0079_d330),
+    // `kSaveNowMenuDetour`: the CanSaveNow call of the main menu's Save option, `StartMenu::_Create`
+    // 007cbaf0.
+    saves(0x007c_bdc7),
     // `DialogueResponseOverride::Install`'s `WriteRelJump(0x83D413, ..)`: the `DialogueResponse`
     // constructor's (0083d280) `RET 0x14`.
     systems(0x0083_d413),
+    // `kCanSaveNowDetour`: the CanSaveNow call of `BGSSaveLoadManager::SaveGame` 008503b0.
+    saves(0x0085_0442),
+    // `kSaveMessageDetour`: the announcement of the quick save 008509a0.
+    saves(0x0085_09c7),
     // `WriteRelCall(0x870244, HandleRenderGameEvent)` and `(0x8702A9, HandleRenderMenuEvent)`:
     // the world render (`008706b0`) of `Main::Swap` 0086ff70, in game mode and in rendered menu mode.
     event(0x0087_0244),

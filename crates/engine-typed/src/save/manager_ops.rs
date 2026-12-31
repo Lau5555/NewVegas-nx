@@ -394,9 +394,18 @@ pub fn bgssaveloadmanager_save_game(
     let is_autosave = typed_call!(FAMILY, 0x0085_1a20, manager::fn_00851a20(e, this, name));
     let is_quicksave = typed_call!(FAMILY, 0x0085_1a60, manager::fn_00851a60(e, this, name));
     let is_system_save = typed_call!(FAMILY, 0x0085_1b00, manager::fn_00851b00(e, this, name));
-    let quiet = is_autosave || e.mem.u8(this.addr() + 0x10) != 0 || is_system_save;
+    let forced = e.mem.u8(this.addr() + 0x10) != 0;
+    let quiet = is_autosave || forced || is_system_save;
+    // The seam at this call (`0x00850442`, JohnnyGuitar's `DisabledSaves`); words: the save's types.
+    let blocked = |e: &mut Engine| {
+        use engine_core::extend::save_flags::{AUTO, FORCED, NORMAL, QUICK, SYSTEM};
+        let types = [(is_system_save, SYSTEM), (is_quicksave, QUICK), (forced, FORCED), (is_autosave, AUTO)]
+            .into_iter()
+            .fold(0, |types, (is, bit)| if is { types | bit } else { types });
+        e.site(0x0085_0442, &[if types == 0 { NORMAL } else { types }]).is_some()
+    };
 
-    if !typed_call!(FAMILY, 0x0085_0fe0, fn_00850fe0(e, this, is_autosave)) {
+    if !typed_call!(FAMILY, 0x0085_0fe0, fn_00850fe0(e, this, is_autosave)) || blocked(e) {
         if !quiet {
             show_notice(e, SETTING_VALUE, MESSAGE_SETTING_CANNOT_SAVE, ICON_SAD, 0);
         }
@@ -784,13 +793,14 @@ pub fn fn_00850760(
 // Typed from 008509a0
 /// Quick save: shows the "quick saving" notice and saves as `quicksave`.
 pub fn fn_008509a0(e: &mut Engine, this: Ptr) {
-    show_notice(
-        e,
-        SETTING_VALUE,
-        MESSAGE_SETTING_QUICKSAVING,
-        ICON_NEUTRAL,
-        0,
-    );
+    // The seam at this call (`0x008509c7`, JohnnyGuitar's `DisabledSaves`): the save below is refused too.
+    let blocked = e.site(0x0085_09c7, &[engine_core::extend::save_flags::QUICK]).is_some();
+    let (message, icon) = if blocked {
+        (MESSAGE_SETTING_CANNOT_SAVE, ICON_SAD)
+    } else {
+        (MESSAGE_SETTING_QUICKSAVING, ICON_NEUTRAL)
+    };
+    show_notice(e, SETTING_VALUE, message, icon, 0);
     typed_call!(
         FAMILY,
         0x0085_03b0,

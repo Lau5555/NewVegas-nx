@@ -2458,7 +2458,9 @@ fn start_menu_create_inner_body(
             crate::interface::fields::startmenu_return_constant(e)
         );
         let grayed = (choose == CHOOSE_LOAD
-            && !engine_core::typed_call!(crate::save::FAMILY, 0x0085_0fe0, crate::save::manager_ops::fn_00850fe0(e, crate::word_as(owner), false); words owner, 0u32))
+            // The seam at this call (`0x007cbdc7`, JohnnyGuitar's `DisabledSaves`).
+            && (!engine_core::typed_call!(crate::save::FAMILY, 0x0085_0fe0, crate::save::manager_ops::fn_00850fe0(e, crate::word_as(owner), false); words owner, 0u32)
+                || e.site(0x007c_bdc7, &[engine_core::extend::save_flags::NORMAL]).is_some()))
             || (choose == CHOOSE_CONTINUE
                 && ((flag_a != 0 && flag_b != 0) || (flag_a == 0 && !found)))
             || (choose == CHOOSE_SAVE && !found)

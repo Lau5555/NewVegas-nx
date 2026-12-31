@@ -20,3 +20,7 @@ JohnnyGuitar NVSE is licensed under the GNU Lesser General Public License, versi
 it under section 3 of that licence, which lets a work be distributed under the GNU General Public
 License instead; nv-rs is licensed under the GNU General Public License, version 3, whose text is
 this repository's LICENSE.
+
+The commands of fn_av.rs, the form, gameplay and interface commands added with them and
+systems/disabled_saves.rs come from LuMarans30's fork of nv-rs (commits 6f6129d4 and 690442f58,
+GNU General Public License, version 3), adapted for this port.

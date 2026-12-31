@@ -121,7 +121,7 @@ mod heap {
         if !queda {
             return;
         }
-        let (libre, en_uso, total) = crate::cuenta_heap();
+        let (libre, en_uso, total, _) = crate::cuenta_heap();
         unsafe extern "C" {
             fn malloc(n: usize) -> *mut core::ffi::c_void;
             fn free(p: *mut core::ffi::c_void);
@@ -776,20 +776,20 @@ fn memoria_por_duenio(e: &engine_core::Engine, frame: u64) -> String {
 #[cfg(target_os = "horizon")]
 fn heap_libre() -> String {
     let antes = std::time::Instant::now();
-    let (libre, en_uso, total) = cuenta_heap();
+    let (libre, en_uso, total, pedazos) = cuenta_heap();
     // Mientras dura, los demás hilos que piden memoria esperan: que el registro diga cuánto es.
     let us = antes.elapsed().as_micros();
     format!(
-        ", heap libre {} MiB (en uso {} de {} MiB; contarlo tomó {us} us)",
+        ", heap libre {} MiB (en uso {} de {} MiB; {pedazos} pedazos libres; contarlo tomó {us} us)",
         libre >> 20,
         en_uso >> 20,
         total >> 20
     )
 }
 
-/// Los bytes libres, en uso y totales del heap, sin asignar nada.
+/// Los bytes libres, en uso y totales del heap y en cuántos pedazos está lo libre, sin asignar nada.
 #[cfg(target_os = "horizon")]
-fn cuenta_heap() -> (usize, usize, usize) {
+fn cuenta_heap() -> (usize, usize, usize, usize) {
     #[repr(C)]
     struct Mallinfo {
         arena: usize,
@@ -811,7 +811,7 @@ fn cuenta_heap() -> (usize, usize, usize) {
     // SAFETY: `mallinfo` toma el candado de malloc y sólo lee; los símbolos los deja libnx.
     let (m, ini, fin) = unsafe { (mallinfo(), fake_heap_start as usize, fake_heap_end as usize) };
     let total = fin.saturating_sub(ini);
-    (total.saturating_sub(m.arena) + m.fordblks, m.uordblks, total)
+    (total.saturating_sub(m.arena) + m.fordblks, m.uordblks, total, m.ordblks)
 }
 
 /// El techo de la memoria del proceso en una línea del arranque: el bloque que libnx le dio al
@@ -2268,6 +2268,9 @@ fn main() {
             bloques::apagar();
             log("[nvhost] bloque 236: NVSW_BLOQUES=0, sin bloques guardados por hilo");
         }
+        if let Some(n) = std::env::var("NVSW_BLOQUES_LOTES").ok().and_then(|v| v.trim().parse().ok()) {
+            log(&format!("[nvhost] b280: NVSW_BLOQUES_LOTES, {} lotes por tamaño en el depósito", bloques::lotes(n)));
+        }
         log(&format!(
             "[nvhost] bloque 148: perfil NV_PRESET={}, hilos NV_THREADS={}, cuenta de memoria {}",
             std::env::var("NV_PRESET").unwrap_or_default(),
@@ -2669,6 +2672,8 @@ fn main() {
             if tirones.is_some() {
                 let (pedidos, sueltos, lotes) = bloques::cuentas();
                 log(&format!("[nvhost] bloque 236: de los bloques chicos, desde la línea anterior: {pedidos} a malloc, {sueltos} a free, {lotes} lotes de otro hilo (frame {})", FRAMES_SEEN.load(std::sync::atomic::Ordering::Relaxed)));
+                log(&format!("[nvhost] b280: malloc y free del sistema, desde la línea anterior: {}", bloques::tiempos()));
+                log(&format!("[nvhost] b280: esperas por candados, desde la línea anterior: {}", compat::esperas_texto()));
             }
             if let Some(pase) = tirones.as_mut().and_then(|t| t.take_gap_average()) {
                 log(&format!("[nvhost] bloque 233: pase entre cuadros {pase}"));

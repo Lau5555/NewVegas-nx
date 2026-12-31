@@ -14,6 +14,8 @@
 //! ([`d3d9_stream::scene::take_missing`]); and a capture begins its shader's pass again, so that
 //! the constants sent only by a pass's first draw (fog, time) are seen.
 
+mod skin_probe;
+
 use super::moved::LightRows;
 use super::skinned::{self, SkinRegisters};
 use crate::shader::layout::{
@@ -359,6 +361,7 @@ const REFUSED: u64 = u64::MAX - 1;
 /// Switch (b245): a skinned draw's capture under way: a template for each partition, numbered on from `first`.
 #[derive(Default)]
 struct SkinCapture {
+    observing: bool,
     first: u32,
     /// 0: the capture is of a draw without a skin.
     parts: u32,
@@ -834,6 +837,7 @@ struct ExtractState {
     /// Switch (b279): the rigid draws refused for their light's changes, those whose last template still matched, and
     /// how many of these are of a pass in [`PASADAS_DUDOSAS`]. Counted only with the statistics on.
     rigidos: [u64; 3],
+    monitor: skin_probe::Monitor<DrawKey, CachedDraw>,
     /// Switch (b278): the operations of [`submit_op`] the renderer didn't take, from the start.
     ops_lost: u64,
 }
@@ -924,6 +928,7 @@ impl Default for ExtractState {
             skin_routes: [SkinStat::default(); SKIN_ROUTES.len()],
             skin_misses: [0; 6],
             rigidos: [0; 3],
+            monitor: Default::default(),
             ops_lost: 0,
         }
     }
@@ -1158,36 +1163,45 @@ pub(crate) fn note_predefined(id: u32, register: u32) {
 /// constant `register` on by itself, not through the constant map: a capture takes it as the map's
 /// ([`note_predefined`]). Off, the capture never sees it and no template follows the skin.
 pub(crate) fn note_direct_camera(register: u32) {
-    static ON: OnceLock<bool> = OnceLock::new();
-    if is_capturing()
-        && *ON.get_or_init(|| std::env::var("NVSW_PIEL_CAMARA").is_ok_and(|v| v.trim() == "1"))
-    {
+    if is_capturing() && direct_camera_enabled() {
         note_predefined(31, register);
     }
+}
+
+fn direct_camera_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVSW_PIEL_CAMARA").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Switch (b245): a partition is about to be drawn in a capture: its template is armed. False for a capture that
 /// is not of a skin.
 pub(crate) fn capture_partition(e: &mut Engine) -> bool {
-    let armed = STATE.with(|s| {
+    let (armed, op) = STATE.with(|s| {
         let mut st = s.borrow_mut();
         let dynamic = st.captured_dyn;
         let skin = &mut st.captured_skin;
         if skin.armed >= skin.parts {
-            return None;
+            return (false, None);
         }
         skin.armed += 1;
-        Some(SceneOp::CaptureNext {
-            template_id: skin.first.wrapping_add(skin.armed - 1),
-            dynamic,
-            base_sun_diffuse: skin.sun.0,
-            base_sun_ambient: skin.sun.1,
-        })
+        if skin.observing {
+            // Still collect bound objects after the ordinary partition draw.
+            return (true, None);
+        }
+        (
+            true,
+            Some(SceneOp::CaptureNext {
+                template_id: skin.first.wrapping_add(skin.armed - 1),
+                dynamic,
+                base_sun_diffuse: skin.sun.0,
+                base_sun_ambient: skin.sun.1,
+            }),
+        )
     });
-    if let Some(op) = &armed {
+    if let Some(op) = &op {
         submit_op(e, op);
     }
-    armed.is_some()
+    armed
 }
 
 /// The partition [`capture_partition`] armed is drawn: the objects its draw named.
@@ -1267,6 +1281,7 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
         let overflow = st.cache.len() > MAX_CACHED_TEMPLATES;
         if overflow {
             st.cache.clear();
+            st.monitor.clear();
             st.cola.vaciar();
             st.by_object.clear();
         }
@@ -1302,6 +1317,7 @@ fn forget_destroyed(e: &mut Engine) {
         STATE.with(|s| {
             let mut st = s.borrow_mut();
             st.cache.clear();
+            st.monitor.clear();
             st.cola.vaciar();
             st.by_object.clear();
         });
@@ -1310,6 +1326,7 @@ fn forget_destroyed(e: &mut Engine) {
     }
     let retired = STATE.with(|s| {
         let mut st = s.borrow_mut();
+        st.monitor.invalidate(&gone);
         let ExtractState {
             cache, by_object, ..
         } = &mut *st;
@@ -1364,6 +1381,16 @@ pub fn end_world(e: &mut Engine) {
     flush(e);
     let (frame_items, report) = STATE.with(|s| {
         let mut st = s.borrow_mut();
+        if st.active && skin_probe::enabled() {
+            let frame = st.frame_count;
+            if let Some(line) = st.monitor.report(frame) {
+                native_renderer::log_line(&format!(
+                    "{line} piel={} camara_directa={}",
+                    follows_skins(),
+                    direct_camera_enabled()
+                ));
+            }
+        }
         st.active = false;
         let items = st.frame_items;
         let report = if stats_on() && st.frame_count > 0 && st.frame_count % 300 == 0 {
@@ -1634,6 +1661,7 @@ where
     let t0 = stats_on().then(Instant::now);
     let geom_addr = geometry.addr();
     let vtable = e.global::<u32>(shader);
+    let trial = skin_probe::index(vtable, pass_type).filter(|_| skin_probe::enabled());
 
     enum Probe {
         Inactive,
@@ -1698,6 +1726,13 @@ where
         if !st.active {
             return Probe::Inactive;
         }
+        if let Some(i) = trial {
+            // Count all candidates, even those rejected before a key can be formed.
+            st.monitor.counts[i].total += 1;
+            if skinned.is_none() {
+                return Probe::Ineligible("shader");
+            }
+        }
         let skinned = match &skinned {
             Some(Err(why)) => return Probe::Ineligible(*why),
             Some(Ok(draw)) => Some(draw),
@@ -1761,7 +1796,7 @@ where
                 ok
             }
         };
-        if !vt_ok {
+        if !vt_ok && (trial.is_none() || !geometry_supported(e, geometry)) {
             return Probe::Ineligible("shader");
         }
         if data_addr == 0 {
@@ -1995,7 +2030,9 @@ where
         } else {
             globals.hdr_extra_mix_bits
         };
-        let (cur_sun_diff, cur_sun_amb) = if let Some(sun) = sun_info {
+        let (cur_sun_diff, cur_sun_amb) = if trial.is_some() {
+            sun_info.map_or(([0.; 3], [0.; 3]), |sun| (sun.diffuse, sun.ambient))
+        } else if let Some(sun) = sun_info {
             if st.sun_light_ptr == 0 {
                 st.sun_light_ptr = sun.light_ptr;
             }
@@ -2019,7 +2056,12 @@ where
         let frame = st.frame_count;
         // Switch (b279): with the statistics on, a refused rigid draw goes on to the checks below, only to count it.
         let mut contar = false;
-        if let Some(&(count, until)) = st.unstable.get(&key) {
+        if let Some(i) = trial {
+            if st.monitor.blocked(&key, frame) {
+                st.monitor.counts[i].blocked += 1;
+                return Probe::Ineligible("shader");
+            }
+        } else if let Some(&(count, until)) = st.unstable.get(&key) {
             contar = stats_on() && skinned.is_none() && count > REFUSED && until > frame;
             if count >= REFUSED && until > frame && !contar {
                 return Probe::Ineligible(if skinned.is_some() && count == REFUSED {
@@ -2031,7 +2073,12 @@ where
                 });
             }
         }
-        let miss_reason = match st.cache.get_mut(&key) {
+        let cached = if trial.is_some() {
+            st.monitor.get(&key)
+        } else {
+            st.cache.get_mut(&key)
+        };
+        let miss_reason = match cached {
             None => Some(0usize),
             Some(c) if c.hdr_bits != hdr_bits => Some(2),
             Some(c) if c.light_sig != light_sig => Some(3),
@@ -2078,7 +2125,7 @@ where
                 Some(3)
             }
             // Nothing is drawn from it nor marked as used.
-            Some(_) if contar => None,
+            Some(_) if contar || trial.is_some() => None,
             Some(c) => {
                 c.usado = frame;
                 let template_id = c.template_id;
@@ -2203,7 +2250,24 @@ where
             }
         };
 
-        if let Some(reason) = miss_reason {
+        if let Some(i) = trial {
+            if let Some(reason) = miss_reason {
+                if st.monitor.miss(i, key, frame, reason) {
+                    return Probe::Ineligible("shader");
+                }
+            } else {
+                if let (Some(draw), Some(c)) = (skinned, st.monitor.get(&key)) {
+                    let fits = c.skin.is_some_and(|registers| {
+                        skin_probe::fits(c.parts, &draw.parts, |p| {
+                            registers.fit(u32::from(e.mem.u16(p.1.wrapping_add(PARTITION_BONES))))
+                        })
+                    });
+                    st.monitor.counts[i].valid += u64::from(fits);
+                }
+                // Even a match must execute the ordinary draw.
+                return Probe::Ineligible("shader");
+            }
+        } else if let Some(reason) = miss_reason {
             if stats_on() {
                 st.miss_reasons[reason] += 1;
                 let changed = match st.cache.get(&key) {
@@ -2235,7 +2299,7 @@ where
             }
             return Probe::Ineligible("luz inestable");
         }
-        if miss_reason == Some(3) {
+        if trial.is_none() && miss_reason == Some(3) {
             if stats_on() {
                 if let Some(c) = st.cache.get(&key) {
                     let why = if c.lights_alone != lights_alone {
@@ -2273,7 +2337,10 @@ where
                 return Probe::Ineligible("luz inestable");
             }
         }
-        if let (Some(reason), true) = (miss_reason, skinned.is_some() && stats_on()) {
+        if let (Some(reason), true) = (
+            miss_reason,
+            trial.is_none() && skinned.is_some() && stats_on(),
+        ) {
             st.skin_misses[reason] += 1;
         }
         Probe::Cold {
@@ -2521,6 +2588,9 @@ where
                 _ => 1,
             };
             let template_id = STATE.with(|s| {
+                if trial.is_some() {
+                    return 0;
+                }
                 let mut st = s.borrow_mut();
                 let id = st.next_template_id;
                 st.next_template_id = st.next_template_id.checked_add(parts).unwrap_or(1);
@@ -2555,6 +2625,7 @@ where
                 st.captured_rows = LightRows::default();
                 st.captured_alpha = AlphaRow::default();
                 st.captured_skin = SkinCapture {
+                    observing: trial.is_some(),
                     first: template_id,
                     parts: if is_skinned { parts } else { 0 },
                     sun: (cur_sun_diff, cur_sun_amb),
@@ -2567,7 +2638,7 @@ where
                 };
             });
             // (A skin's are armed one by one: [`capture_partition`].)
-            if !is_skinned {
+            if trial.is_none() && !is_skinned {
                 submit_op(
                     e,
                     &SceneOp::CaptureNext {
@@ -2585,7 +2656,7 @@ where
                     CAPTURING.store(false, Ordering::Relaxed);
                 }
             }
-            if e.global::<u32>(CURRENT_SHADER) != 0 {
+            if trial.is_none() && e.global::<u32>(CURRENT_SHADER) != 0 {
                 typed_call!(
                     crate::shader::FAMILY,
                     0x00b9_88e0,
@@ -2596,7 +2667,11 @@ where
             let draws_before = native_renderer::draws(e);
             CAPTURING.store(true, Ordering::Relaxed);
             let _capture_guard = CaptureGuard;
-            run_reference(e);
+            if trial.is_some() && t0.is_some() {
+                surveyed(e, (geom_addr, pass_type), run_reference);
+            } else {
+                run_reference(e);
+            }
             drop(_capture_guard);
             let emitted_draws = native_renderer::draws(e).wrapping_sub(draws_before);
 
@@ -2618,14 +2693,16 @@ where
                 (d, st.captured_colours, st.captured_lit, light_rows)
             });
             let templates = template_id..template_id.saturating_add(parts);
-            for template_id in templates.clone() {
-                submit_op(
-                    e,
-                    &SceneOp::UpdateDynamic {
-                        template_id,
-                        dynamic: discovered,
-                    },
-                );
+            if trial.is_none() {
+                for template_id in templates.clone() {
+                    submit_op(
+                        e,
+                        &SceneOp::UpdateDynamic {
+                            template_id,
+                            dynamic: discovered,
+                        },
+                    );
+                }
             }
             let skin_registers = (seen.bones.and_then(|r| u16::try_from(r).ok()))
                 .filter(|_| seen.camera && !seen.lost && seen.armed == parts)
@@ -2640,7 +2717,40 @@ where
                 || (lighting30.on && !lighting30.follows(pass_lights));
             let (colour_reg, rows) =
                 (lighting30.colours).unwrap_or((discovered.light0_col_ps_reg, rows));
-            if is_skinned && stats_on() {
+            if let Some(i) = trial {
+                if let Some(start) = t0 {
+                    record_skin(skinned.as_ref(), SKIN_PLAIN, start);
+                    STATE.with(|s| {
+                        *s.borrow_mut()
+                            .bail_by_pair
+                            .entry((vtable, pass_type, "shader"))
+                            .or_insert(0) += 1;
+                    });
+                    record_stat(
+                        vtable,
+                        false,
+                        false,
+                        true,
+                        u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    );
+                }
+                if unfollowed
+                    || emitted_draws != u64::from(parts)
+                    || native_renderer::destroy_gen() != gen_before
+                {
+                    STATE.with(|s| {
+                        let mut st = s.borrow_mut();
+                        let frame = st.frame_count;
+                        let counts = &mut st.monitor.counts[i];
+                        counts.refused += 1;
+                        counts.camera += u64::from(!seen.camera);
+                        if unfollowed {
+                            st.monitor.refuse(key, frame);
+                        }
+                    });
+                    return true;
+                }
+            } else if is_skinned && stats_on() {
                 let why = seen.refused(parts).or_else(|| {
                     if lighting30.on && !lighting30.follows(pass_lights) {
                         Some(("luz 3.0", 0))
@@ -2661,7 +2771,7 @@ where
                     }
                 });
             }
-            if unfollowed {
+            if trial.is_none() && unfollowed {
                 // Not tried again for a while: a capture costs more than the draw.
                 STATE.with(|s| {
                     let mut st = s.borrow_mut();
@@ -2670,9 +2780,10 @@ where
                 });
             }
             // One draw and nothing let go meanwhile, else the template may not be this draw's.
-            if unfollowed
-                || emitted_draws != u64::from(parts)
-                || native_renderer::destroy_gen() != gen_before
+            if trial.is_none()
+                && (unfollowed
+                    || emitted_draws != u64::from(parts)
+                    || native_renderer::destroy_gen() != gen_before)
             {
                 submit_op(e, &SceneOp::RetireTemplates(templates.collect()));
                 if let Some(start) = t0 {
@@ -2761,6 +2872,10 @@ where
             native_renderer::bound(e, &mut objects);
             objects.sort_unstable();
             objects.dedup();
+            if trial.is_some() {
+                STATE.with(|s| s.borrow_mut().monitor.store(key, entry, objects));
+                return true;
+            }
             let superseded = STATE.with(|s| {
                 let mut st = s.borrow_mut();
                 let ExtractState {
@@ -2850,11 +2965,15 @@ const MAX_HASHED_TEXTURES: u32 = 16;
 /// Checks whether `(geometry, shader)` vtables use the verified `ShadowLightShader` standard
 /// setup with no wrapped `BeginPass` hook.
 #[inline]
-fn check_vtable_pair(e: &Engine, geometry: Ptr<NiGeometry>, shader: u32) -> bool {
-    if !matches!(
+fn geometry_supported(e: &Engine, geometry: Ptr<NiGeometry>) -> bool {
+    matches!(
         crate::slot_target(e, geometry.addr(), SLOT_RENDER_IMMEDIATE),
         TRI_SHAPE_RENDER_IMMEDIATE | TRI_STRIPS_RENDER_IMMEDIATE
-    ) {
+    )
+}
+
+fn check_vtable_pair(e: &Engine, geometry: Ptr<NiGeometry>, shader: u32) -> bool {
+    if !geometry_supported(e, geometry) {
         return false;
     }
     if e.global::<u32>(shader) == UNLIT_SHADER {

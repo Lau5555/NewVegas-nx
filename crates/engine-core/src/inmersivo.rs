@@ -112,7 +112,7 @@ pub fn aparte(clave: &[u8]) -> Option<PathBuf> {
 
 static AVISO: AtomicBool = AtomicBool::new(false);
 
-/// El hilo del mando: se soltó un Joy-Con en plena partida y se puso la pausa.
+/// El hilo del mando: se desconectó el mando en plena partida y se puso la pausa.
 pub fn pedir_aviso() {
     AVISO.store(true, Ordering::Release);
 }

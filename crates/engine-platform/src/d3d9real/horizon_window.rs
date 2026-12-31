@@ -214,6 +214,7 @@ unsafe extern "C" {
     /// libnx: lee los mandos en un `PadState`.
     fn appletGetFocusState() -> u32;
     fn padUpdate(pad: *mut PadState);
+    fn hidGetNpadStatesJoyDual(id: u32, states: *mut EstadoNpad, count: usize) -> usize;
 }
 
 /// El `PadState` de libnx, campo por campo (`switch/runtime/pad.h`): los botones de ahora y los de
@@ -231,6 +232,41 @@ struct PadState {
     buttons_old: u64,
     sticks: [[i32; 2]; 2],
     gc_triggers: [u32; 2],
+}
+
+/// `HidNpadCommonState`.
+#[repr(C)]
+#[derive(Default)]
+#[allow(dead_code)]
+struct EstadoNpad {
+    sampling_number: u64,
+    buttons: u64,
+    sticks: [[i32; 2]; 2],
+    attributes: u32,
+    reserved: u32,
+}
+const _: () = assert!(std::mem::size_of::<EstadoNpad>() == 0x28);
+
+/// `HidNpadStyleTag_NpadJoyDual`.
+const JOY_DUAL: u32 = 1 << 2;
+
+/// Lo conectado en la última lectura. `padUpdate` junta los atributos del mando y los de la propia consola, que en la
+/// Switch Lite tiene siempre los dos lados: con ambos activos, los de los Joy-Con se piden aparte.
+fn conectados(pad: &PadState) -> mando_mano::cambio::Conectados {
+    let mut atributos = pad.attributes;
+    if pad.active_handheld && pad.active_id_mask & 1 != 0 && pad.style_set & JOY_DUAL != 0 {
+        let mut estado = EstadoNpad::default();
+        // SAFETY: hid está armado (lo comprueba `pad_loop`) y se pide un solo estado.
+        if unsafe { hidGetNpadStatesJoyDual(0, &mut estado, 1) } == 1 {
+            atributos = estado.attributes;
+        }
+    }
+    mando_mano::cambio::Conectados {
+        jugadores: pad.active_id_mask,
+        integrado: pad.active_handheld,
+        estilos: pad.style_set,
+        atributos,
+    }
 }
 
 /// `HidNpadButton_*`: un bit por botón.
@@ -821,7 +857,10 @@ fn pad_loop(mut pad: PadState) {
     let mut teclado = crate::teclado_nx::Filtro::default();
     let mut mano: Option<crate::mano_nx::Sensor> = None;
     let mut mano_pedida = false;
-    let mut desconexion = crate::mano_nx::Desconexion::default();
+    let mut vigia = mando_mano::cambio::Vigia::default();
+    let mut origen_visto = None;
+    // `NVSW_CAMBIO_MANDO=0` deja los mandos como hasta la b284.
+    let cambio = !kbm_activo() && std::env::var("NVSW_CAMBIO_MANDO").as_deref() != Ok("0");
     let mut last = std::time::Instant::now();
     loop {
         std::thread::sleep(PAD_EVERY);
@@ -836,7 +875,6 @@ fn pad_loop(mut pad: PadState) {
         let now = std::time::Instant::now();
         let ms = now.duration_since(last).as_secs_f64() * 1000.0;
         last = now;
-        desconexion.mirar(pad.style_set, pad.attributes, in_play());
         // Una vez por cambio: si el sensor no arranca, no se insiste en cada lectura.
         let pedida = mando_mano::activa();
         if pedida != mano_pedida {
@@ -853,24 +891,42 @@ fn pad_loop(mut pad: PadState) {
             r.sticks(now, &mut sticks);
         }
         let mut botones = pad.buttons_cur;
+        let mut ruta = recorrido.is_some();
         // b207: con la ruta de medición en marcha el mando es el suyo.
         if let Some((s, b)) = d3d9_wgpu::latido::mando_puesto() {
             let [ix, iy, dx, dy] = s.map(i32::from);
             sticks = [[ix, iy], [dx, dy]];
             botones = b;
+            ruta = true;
         }
-        let foco = !(vibracion || feed.perfil.retorno) || unsafe { appletGetFocusState() } == 1;
+        let foco = !(vibracion || cambio || feed.perfil.retorno) || unsafe { appletGetFocusState() } == 1;
         if vibracion {
             let habilitado = foco && !d3d9_wgpu::frame_rate::panel::open() && ms <= 1000.0;
             crate::vibracion_nx::mando(
                 pad.active_id_mask, pad.active_handheld, pad.style_set, habilitado,
             );
         }
-        if feed.perfil.retorno {
-            let origen = if foco {
-                u32::from(pad.active_id_mask) | (u32::from(pad.active_handheld) << 8)
-            } else { 0 };
-            let (limpiar, filtrados) = feed.perfil.filtrar(origen, ms > 1000.0, botones);
+        let conectados = conectados(&pad);
+        if cambio {
+            // Con la ruta de medición la entrada no sale de ningún mando.
+            let vale = foco && ms <= 1000.0 && !ruta;
+            let jugando = in_play() && !d3d9_wgpu::frame_rate::panel::open();
+            let perdido = vigia.mirar(conectados, ms, vale, jugando);
+            if perdido {
+                engine_core::inmersivo::pedir_aviso();
+            }
+            if origen_visto.replace(conectados.origen()) != Some(conectados.origen()) || perdido {
+                mark(&format!("[horizon] mando: {conectados:x?}, perdido jugando {perdido}"));
+            }
+            if vigia.apretar(ms) {
+                feed.step(NPAD_PLUS, [[0; 2]; 2], ms);
+                continue;
+            }
+        }
+        if feed.perfil.retorno || (cambio && !ruta) {
+            let retorno = feed.perfil.retorno;
+            let origen = if foco || !retorno { conectados.origen() } else { 0 };
+            let (limpiar, filtrados) = feed.perfil.filtrar(origen, retorno && ms > 1000.0, botones);
             if limpiar {
                 feed.neutralizar();
                 continue;
@@ -909,9 +965,6 @@ fn pad_loop(mut pad: PadState) {
             if entrada.golpear {
                 botones |= NPAD_ZR;
             }
-        }
-        if desconexion.apretar(ms) {
-            botones |= NPAD_PLUS;
         }
         feed.step(botones, sticks, ms);
     }

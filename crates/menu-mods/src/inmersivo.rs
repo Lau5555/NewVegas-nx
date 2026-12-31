@@ -48,35 +48,35 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             explica: "Modo inmersivo: en primera persona y con sus propias partidas, para no arriesgar las tuyas. Se \
                       apaga al cerrar el juego. Apuntar con el mando se activa en los controles.",
             fallo: "No se pudo preparar la carpeta de partidas del modo inmersivo. Comprueba la tarjeta SD.",
-            suelto: "Se desconectó un Joy-Con. Vuelve a conectarlo para seguir apuntando con la mano.",
+            suelto: "Se desconectó un mando. Vuelve a conectarlo o usa otro para seguir jugando.",
         },
         Some(Lengua::Frances) => &Frases {
             opcion: ["Mode immersif : Non", "Mode immersif : Oui"],
             explica: "Mode immersif : à la première personne, avec ses propres sauvegardes pour protéger les vôtres. Il se \
                       désactive à la fermeture du jeu. La visée par mouvements s'active dans les commandes.",
             fallo: "Impossible de préparer le dossier de sauvegardes du mode immersif. Vérifiez la carte SD.",
-            suelto: "Un Joy-Con s'est déconnecté. Reconnectez-le pour continuer à viser avec la main.",
+            suelto: "Une manette s'est déconnectée. Reconnectez-la ou utilisez-en une autre pour continuer à jouer.",
         },
         Some(Lengua::Italiano) => &Frases {
             opcion: ["Modalità immersiva: No", "Modalità immersiva: Sì"],
             explica: "Modalità immersiva: in prima persona e con salvataggi propri, per proteggere i tuoi. Si disattiva \
                       alla chiusura del gioco. La mira con movimento si attiva nei comandi.",
             fallo: "Impossibile preparare la cartella dei salvataggi della modalità immersiva. Controlla la scheda SD.",
-            suelto: "Un Joy-Con si è scollegato. Ricollegalo per continuare a mirare con la mano.",
+            suelto: "Un controller si è scollegato. Ricollegalo o usane un altro per continuare a giocare.",
         },
         Some(Lengua::Aleman) => &Frases {
             opcion: ["Immersiver Modus: Aus", "Immersiver Modus: Ein"],
             explica: "Immersiver Modus: Egoperspektive mit eigenen Spielständen, damit deine sicher bleiben. Beim Beenden \
                       schaltet er sich aus. Die Bewegungssteuerung wird in der Steuerung aktiviert.",
             fallo: "Der Spielstandordner des immersiven Modus konnte nicht angelegt werden. Prüfe die SD-Karte.",
-            suelto: "Ein Joy-Con wurde getrennt. Verbinde ihn wieder, um weiter mit der Hand zu zielen.",
+            suelto: "Ein Controller wurde getrennt. Verbinde ihn wieder oder nimm einen anderen, um weiterzuspielen.",
         },
         _ => &Frases {
             opcion: ["Immersive Mode: Off", "Immersive Mode: On"],
             explica: "Immersive mode: first person with its own saves, to keep yours safe. It turns off when you close \
                       the game. Motion aiming is turned on in Controls.",
             fallo: "The immersive mode's save folder could not be prepared. Check the SD card.",
-            suelto: "A Joy-Con was disconnected. Reconnect it to keep aiming with your hand.",
+            suelto: "A controller was disconnected. Reconnect it or use another one to keep playing.",
         },
     }
 }

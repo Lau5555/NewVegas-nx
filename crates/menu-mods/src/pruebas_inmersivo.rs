@@ -99,7 +99,7 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
     assert_eq!(p.m.borrow().resaltada, FILA);
     assert_eq!(p.m.borrow().mensajes.last().unwrap(), f.explica.as_bytes());
 
-    // El aviso del Joy-Con sale una vez, cuando el menú de pausa ya atiende.
+    // El aviso del mando desconectado sale una vez, cuando el menú de pausa ya atiende.
     modo::pedir_aviso();
     let cuantos = p.m.borrow().mensajes.len();
     p.m.borrow_mut().banderas = OCUPADO;

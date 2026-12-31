@@ -7,8 +7,6 @@ use std::time::Instant;
 /// `HidNpadIdType_No1` y `HidNpadStyleTag_NpadJoyDual`: los dos Joy-Con sueltos del jugador.
 const JUGADOR: u32 = 0;
 const JOY_DUAL: u32 = 1 << 2;
-/// Atributos de libnx: el Joy-Con izquierdo y el derecho, conectados.
-const LOS_DOS: u32 = 1 << 2 | 1 << 4;
 const CLIC_DERECHO: u64 = 1 << 5;
 const ZL: u64 = 1 << 8;
 /// Cuántas veces se anota el centro en `log.txt`.
@@ -36,36 +34,6 @@ unsafe extern "C" {
     fn hidStartSixAxisSensor(handle: u32) -> u32;
     fn hidStopSixAxisSensor(handle: u32) -> u32;
     fn hidGetSixAxisSensorStates(handle: u32, states: *mut Estado, count: usize) -> usize;
-}
-
-/// Apuntando con la mano, perder uno de los Joy-Con sueltos en plena partida pone la pausa.
-#[derive(Default)]
-pub struct Desconexion {
-    estaban: bool,
-    /// Lo que falta tener apretado +, en ms.
-    pausa: f64,
-}
-
-impl Desconexion {
-    /// Más de un cuadro del juego, para que vea el botón apretado.
-    const APRETADO: f64 = 100.0;
-
-    /// Mira lo conectado en cada lectura. Con uno solo el estilo sigue siendo el de los dos: lo dicen los atributos.
-    pub fn mirar(&mut self, estilos: u32, atributos: u32, jugando: bool) {
-        let estan = estilos & JOY_DUAL != 0 && atributos & LOS_DOS == LOS_DOS;
-        let antes = std::mem::replace(&mut self.estaban, estan);
-        if antes && !estan && jugando && mando_mano::activa() {
-            self.pausa = Self::APRETADO;
-            engine_core::inmersivo::pedir_aviso();
-        }
-    }
-
-    /// Si hay que sumar + a los botones de esta lectura, que duró `ms`.
-    pub fn apretar(&mut self, ms: f64) -> bool {
-        let si = self.pausa > 0.0;
-        self.pausa -= if si { ms } else { 0.0 };
-        si
-    }
 }
 
 /// Lo que la mano le suma al mando en una lectura.

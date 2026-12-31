@@ -88,6 +88,10 @@ fn cost(row: Row, value: usize) -> Cost {
         Row::Multisample => pixels(&[0.0, 2.5, 5.0]),
         Row::TransparencyMultisample => pixels(&[0.0, 0.8]),
         Row::Anisotropy => pixels(&[-0.4, 0.0, 0.5, 1.0]),
+        // Una lectura más por vecino en cada punto de la pantalla; el color es sólo cuentas.
+        Row::Fxaa => pixels(&[0.0, 0.9]),
+        Row::Sharpness => pixels(&[0.0, 0.6, 0.6, 0.6]),
+        Row::ColorStyle => pixels(&[0.0, 0.2, 0.2, 0.2]),
         Row::Ambient => pixels(&[0.0, 3.0, 3.0, 3.0]),
         Row::SunShadows => Cost {
             game: of(&[0.0, 3.0, 5.0]),

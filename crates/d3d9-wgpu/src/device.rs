@@ -1658,6 +1658,8 @@ pub struct Device {
     said: crate::ramp::Said,
     ramp_blit: Map<wgpu::TextureFormat, wgpu::RenderPipeline>,
     ramp_layout: Option<wgpu::BindGroupLayout>,
+    /// El acabado del port ([`crate::acabado`]), hecho la primera vez que se elige algo.
+    acabado: Option<crate::acabado::Acabado>,
     #[allow(clippy::type_complexity)]
     gamma_resolves:
         Map<(wgpu::TextureFormat, u32, bool), (wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
@@ -2601,6 +2603,7 @@ impl Device {
             said: crate::ramp::Said::default(),
             ramp_blit: Map::default(),
             ramp_layout: None,
+            acabado: None,
             gamma_resolves: Map::default(),
             depth_parts: Map::default(),
             clears: Map::default(),
@@ -8683,6 +8686,46 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         pass.draw(0..3, 0..1);
     }
 
+    /// Copia el cuadro del juego `source` a toda la ventana con el acabado elegido
+    /// ([`crate::acabado`]), en lugar de [`Device::blit_into`].
+    fn finish_into(
+        &mut self,
+        source: &wgpu::TextureView,
+        size: (u32, u32),
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        finish: frame_rate::Finish,
+        ramp: Option<&wgpu::Buffer>,
+    ) {
+        self.end_pass();
+        let device = self.device.clone();
+        let (pipeline, group) = self
+            .acabado
+            .get_or_insert_with(|| crate::acabado::Acabado::new(&device))
+            .prepare(&device, format, source, size, finish, ramp);
+        let span = self.pass_span(Kind::Copies);
+        let encoder = self.encoder();
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("finish"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: span.as_ref().map(|(q, i)| render_times(q, *i)),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     pub(crate) fn stretch_rect(
         &mut self,
         source: Handle,
@@ -12999,16 +13042,21 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             // the game's gamma ramp when it set one that changes the picture ([`crate::ramp`]:
             // not the original's, which shows a ramp only in exclusive full screen).
             let ramp = self.ramp.clone();
-            self.blit_into(
-                &sv,
-                size,
-                [0.0, 0.0, size.0 as f32, size.1 as f32],
-                &view,
-                (format, false),
-                [0.0, 0.0, cw as f32, ch as f32],
-                size != (cw, ch),
-                ramp.as_ref(),
-            );
+            let finish = frame_rate::finish();
+            if finish == frame_rate::Finish::default() {
+                self.blit_into(
+                    &sv,
+                    size,
+                    [0.0, 0.0, size.0 as f32, size.1 as f32],
+                    &view,
+                    (format, false),
+                    [0.0, 0.0, cw as f32, ch as f32],
+                    size != (cw, ch),
+                    ramp.as_ref(),
+                );
+            } else {
+                self.finish_into(&sv, size, &view, format, finish, ramp.as_ref());
+            }
             // The start: the loading screen over the frame while the game has drawn nothing.
             if self.start.is_some() {
                 // The count runs over the back buffer's own texture.

@@ -19,7 +19,7 @@
 //! each present takes one timestamp under an uncontended lock and draws one instanced quad list
 //! from buffers made once; the text and its quads are made again about four times a second.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Whether the counter shows ([`show`], [`window_key`]).
@@ -34,6 +34,26 @@ pub fn show(on: bool) {
 /// Whether the counter shows now.
 pub fn shown() -> bool {
     SHOWN.load(Ordering::Relaxed)
+}
+
+/// El acabado de la imagen que se eligió en el panel (`crate::acabado`): suavizado, nivel de nitidez
+/// y estilo de color. Todo en cero: la imagen del juego tal cual.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Finish {
+    pub fxaa: bool,
+    pub sharpness: u8,
+    pub color: u8,
+}
+
+static FINISH: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_finish(finish: Finish) {
+    FINISH.store(u32::from_le_bytes([u8::from(finish.fxaa), finish.sharpness, finish.color, 0]), Ordering::Relaxed);
+}
+
+pub fn finish() -> Finish {
+    let [fxaa, sharpness, color, _] = FINISH.load(Ordering::Relaxed).to_le_bytes();
+    Finish { fxaa: fxaa == 1, sharpness, color }
 }
 
 /// Whether a wgpu device draws the game's window, so the counter can show: set by the device that
@@ -1319,10 +1339,14 @@ pub mod panel {
         WaterMultisample,
         Language,
         Vibration,
+        /// Lo que el port hace sobre la imagen terminada ([`crate::frame_rate::Finish`]).
+        Fxaa,
+        Sharpness,
+        ColorStyle,
     }
 
     /// Cuántas filas tiene la pestaña de gráficos.
-    const ROW_COUNT: usize = 39;
+    const ROW_COUNT: usize = 42;
     /// Cuántas líneas de la lista (filas y títulos de sección) se ven: se corre con el cursor.
     const VISIBLE_ROWS: usize = 15;
 
@@ -1366,6 +1390,9 @@ pub mod panel {
         Row::WaterMultisample,
         Row::Language,
         Row::Vibration,
+        Row::Fxaa,
+        Row::Sharpness,
+        Row::ColorStyle,
     ];
 
     /// Las filas como se ven: por secciones. El índice de cada una sigue siendo el de [`ROWS`].
@@ -1377,8 +1404,8 @@ pub mod panel {
         ]),
         ("IMAGEN", "IMAGE", &[
             Row::Resolution, Row::Textures, Row::Multisample, Row::TransparencyMultisample,
-            Row::Anisotropy, Row::Ambient, Row::ScreenEffects, Row::DepthOfField,
-            Row::RadialBlur, Row::Decals,
+            Row::Fxaa, Row::Sharpness, Row::ColorStyle, Row::Anisotropy, Row::Ambient,
+            Row::ScreenEffects, Row::DepthOfField, Row::RadialBlur, Row::Decals,
         ]),
         ("SOMBRAS Y LUCES", "SHADOWS AND LIGHTS", &[
             Row::SunShadows, Row::ActorShadows, Row::ShadowResolution, Row::ShadowFilter,
@@ -1536,6 +1563,9 @@ pub mod panel {
         match row {
             Row::Language => &["Espanol", "English"],
             Row::Vibration => &["Suave", "Media", "Fuerte"],
+            Row::Fxaa => &ONOFF,
+            Row::Sharpness => &["OFF", "Baja", "Media", "Alta"],
+            Row::ColorStyle => &["OFF", "Vivo", "Natural", "Contraste"],
             Row::Profile => &PROFILE,
             Row::Preset => &PRESET,
             Row::Resolution => &RESOLUTION,
@@ -1566,6 +1596,9 @@ pub mod panel {
         match row {
             Row::Language => "Idioma / Language",
             Row::Vibration => tr("Vibracion", "Vibration"),
+            Row::Fxaa => tr("Suavizado rapido (FXAA)", "Fast smoothing (FXAA)"),
+            Row::Sharpness => tr("Nitidez", "Sharpness"),
+            Row::ColorStyle => tr("Color", "Color"),
             Row::Profile => tr("Calidad grafica", "Graphics quality"),
             Row::Preset => tr("Modo de motor", "Engine mode"),
             Row::Resolution => tr("Resolucion", "Resolution"),
@@ -1708,6 +1741,18 @@ pub mod panel {
                 "Fuerza. Se prende o apaga en el menu del juego",
                 "Strength. Turn it on or off in the game's menu",
             ),
+            Row::Fxaa => tr(
+                "Bordes mas suaves; ablanda un poco los textos",
+                "Smoother edges; softens text a little",
+            ),
+            Row::Sharpness => tr(
+                "Resalta el detalle de la imagen",
+                "Brings out detail in the image",
+            ),
+            Row::ColorStyle => tr(
+                "Natural afloja el tono anaranjado",
+                "Natural eases the orange tint",
+            ),
             Row::ActorShadows => tr(
                 "Cuantos dan sombra: afuera / adentro",
                 "How many cast shadows: outdoors / indoors",
@@ -1797,6 +1842,8 @@ pub mod panel {
             "Suave" => "Soft",
             "Fuerte" => "Strong",
             "Ninguno" => "None",
+            "Vivo" => "Vivid",
+            "Contraste" => "Contrast",
             "Sin definir" => "Unset",
             "Personalizadas" | "Personalizado" => "Custom",
             "Bloom (de fabrica)" => "Bloom (default)",
@@ -1812,7 +1859,9 @@ pub mod panel {
                 "Al guardar, pasto al reiniciar",
                 "On save, grass on restart",
             ),
-            Row::Ambient => tr("En el proximo cuadro", "Next frame"),
+            Row::Ambient | Row::Fxaa | Row::Sharpness | Row::ColorStyle => {
+                tr("En el proximo cuadro", "Next frame")
+            }
             Row::SunShadows => tr(
                 "ON/OFF en vivo, nivel al reiniciar",
                 "Live on/off, level on restart",
@@ -3211,7 +3260,7 @@ pub mod panel {
             assert_eq!(MIP_SKIP[c.values[row(Row::Textures)]], 0);
             assert!(c.custom[row(Row::Resolution)].is_none());
             for r in [Row::FpsCounter, Row::GameThreads, Row::DrawingThread, Row::AnimationTasks,
-                Row::Language, Row::Vibration] {
+                Row::Language, Row::Vibration, Row::Fxaa, Row::Sharpness, Row::ColorStyle] {
                 assert!(!c.dirty[row(r)] && c.values[row(r)] == 1, "{r:?}");
             }
             // De largo hacia otro: la resolución y el límite vuelven a lo guardado.
@@ -3305,10 +3354,22 @@ pub mod panel {
         }
     }
 
+    fn put_finish(values: &[usize; ROW_COUNT]) {
+        let level = |row: Row| values[row as usize] as u8;
+        crate::frame_rate::set_finish(crate::frame_rate::Finish {
+            fxaa: level(Row::Fxaa) == 1,
+            sharpness: level(Row::Sharpness),
+            color: level(Row::ColorStyle),
+        });
+    }
+
     fn apply(chosen: &Chosen, row: Row) {
         let changed = |r: Row| row == Row::Profile || row == r;
         if changed(Row::FpsCounter) {
             crate::frame_rate::show(chosen.values[4] == 1);
+        }
+        if changed(Row::Fxaa) || changed(Row::Sharpness) || changed(Row::ColorStyle) {
+            put_finish(&chosen.values);
         }
         if changed(Row::Ambient) || changed(Row::SunShadows) {
             crate::scene_light::panel_lighting(
@@ -3394,6 +3455,9 @@ pub mod panel {
             (Row::Preset, "nv-rs General", "sPreset", PRESET[v[1]].to_string()),
             (Row::FrameLimit, "nv-rs Display", "iFrameLimit", LIMIT_VALUES[v[3]].to_string()),
             (Row::FpsCounter, "nv-rs Display", "bShowFrameRate", u8::from(v[4] == 1).to_string()),
+            (Row::Fxaa, "nv-rs Display", "bFxaa", v[Row::Fxaa as usize].to_string()),
+            (Row::Sharpness, "nv-rs Display", "iSharpness", v[Row::Sharpness as usize].to_string()),
+            (Row::ColorStyle, "nv-rs Display", "iColorStyle", v[Row::ColorStyle as usize].to_string()),
             (Row::Ambient, "nv-rs Display", "bAmbientOcclusion", u8::from(v[8] > 0).to_string()),
             (Row::Ambient, "nv-rs Display",
                 "fAmbientOcclusionStrength",
@@ -3632,6 +3696,10 @@ pub mod panel {
         }
         values[Row::Language as usize] = usize::from(english());
         values[Row::Vibration as usize] = usize::from(vibration());
+        for (row, key) in [(Row::Fxaa, "bFxaa"), (Row::Sharpness, "iSharpness"), (Row::ColorStyle, "iColorStyle")] {
+            let levels = &[0, 1, 2, 3][..self::values(row).len()];
+            values[row as usize] = num("nv-rs Display", key, levels, from("nv-rs Display", key));
+        }
         let mut chosen = Chosen {
             values,
             row: 0,
@@ -3647,7 +3715,9 @@ pub mod panel {
 
     /// Carga la configuración sin crear archivos ni seleccionar un perfil.
     pub fn load_settings() {
-        drop(state_guard());
+        if let Some(chosen) = state_guard().as_ref() {
+            put_finish(&chosen.values);
+        }
     }
 
     /// Si el panel está abierto (el juego no debe ver ningún botón).

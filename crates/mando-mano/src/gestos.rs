@@ -9,14 +9,24 @@ use std::time::{Duration, Instant};
 
 /// Lo que se puede alejar o acercar la mano, en metros, y a cuántas unidades del juego equivale uno.
 const ALCANCE: f32 = 0.25;
-const UNIDADES: f32 = 32.0;
+/// Hacia adelante se nota más; hacia atrás el arma no se tiene que meter en la cámara.
+const UNIDADES: [f32; 2] = [48.0, 32.0];
 const GRAVEDAD: f32 = 9.81;
-/// Menos que esto es ruido del sensor, en gravedades.
-const QUIETA: f32 = 0.04;
+/// Menos que esto es el pulso y el error del sensor, en gravedades.
+const QUIETA: f32 = 0.08;
 /// Quieta este tiempo, la mano se detuvo de verdad: sin esto la velocidad se acumula sola.
 const DETENIDA_MS: f32 = 80.0;
 /// Girando más rápido que esto (radianes por segundo) la aceleración es del giro, no de un empujón.
-const GIRO_RAPIDO: f32 = 120.0 * GRADO;
+const GIRO_RAPIDO: f32 = 200.0 * GRADO;
+/// En segundos: lo que se alisa la aceleración, lo que tarda en aprender el error del sensor (con la
+/// mano casi quieta y en pleno gesto) y lo que dura la velocidad sin que nada la empuje.
+const ALISAR: f32 = 0.02;
+const APRENDER: [f32; 2] = [0.5, 3.0];
+const DURA: f32 = 1.2;
+/// Más aceleración que esto es un gesto.
+const GESTO: f32 = 0.15;
+/// Al frenar, la velocidad que sobra para el otro lado no cuenta hasta ser esta parte de la ida.
+const REBOTE: f32 = 0.5;
 /// Cerca del centro vuelve de a poco a él.
 const CERCA: f32 = 0.05;
 
@@ -170,7 +180,10 @@ pub fn publicar_avance(manos: [f32; 2]) {
 
 /// El juego: lo mismo en sus unidades, positivo hacia adelante.
 pub fn avance() -> [f32; 2] {
-    [0, 1].map(|i| f32::from_bits(AVANCE[i].load(Relaxed)) * UNIDADES)
+    [0, 1].map(|i| {
+        let metros = f32::from_bits(AVANCE[i].load(Relaxed));
+        metros * UNIDADES[usize::from(metros < 0.0)]
+    })
 }
 
 /// El juego, en cada cuadro: si con el arma en la mano hay delante algo para agarrar.
@@ -233,9 +246,16 @@ pub fn tomar_vista() -> Option<Angulos> {
 /// La distancia, sacada de la aceleración: sirve para un gesto corto, no para medir dónde está la mano.
 #[derive(Default)]
 struct Avance {
+    suave: f32,
+    /// Lo que el sensor marca con la mano quieta.
+    error: f32,
     velocidad: f32,
+    /// La mayor velocidad del gesto, con su sentido.
+    ida: f32,
     lugar: f32,
     quieta_ms: f32,
+    /// Hubo un giro brusco: hasta que la mano se calme no se sabe cuánto fue empujón.
+    girando: bool,
 }
 
 impl Avance {
@@ -244,19 +264,35 @@ impl Avance {
         if s <= 0.0 || !empuje.is_finite() {
             return self.lugar;
         }
-        let quieta = empuje.abs() < QUIETA;
+        let parte = |tarda: f32| 1.0 - (-s / tarda).exp();
+        self.suave += (empuje - self.suave) * parte(ALISAR);
+        let neto = self.suave - self.error;
+        self.error += neto * parte(APRENDER[usize::from(neto.abs() > GESTO)]);
+        let quieta = neto.abs() < QUIETA;
         self.quieta_ms = if quieta { self.quieta_ms + ms } else { 0.0 };
-        if vuelta > GIRO_RAPIDO * s || self.quieta_ms > DETENIDA_MS {
+        let detenida = self.quieta_ms > DETENIDA_MS;
+        self.girando = vuelta > GIRO_RAPIDO * s || (self.girando && !detenida);
+        if self.girando || detenida {
             self.velocidad = 0.0;
-        } else if !quieta {
-            self.velocidad += empuje * GRAVEDAD * s;
+            self.ida = 0.0;
+        } else {
+            if !quieta {
+                self.velocidad += neto * GRAVEDAD * s;
+            }
+            self.velocidad *= (-s / DURA).exp();
         }
-        self.lugar += self.velocidad * s;
+        let vuelve = self.velocidad * self.ida < 0.0;
+        if vuelve && self.velocidad.abs() > REBOTE * self.ida.abs() || !vuelve && self.velocidad.abs() > self.ida.abs() {
+            self.ida = self.velocidad;
+        }
+        if self.velocidad * self.ida > 0.0 {
+            self.lugar += self.velocidad * s;
+        }
         if self.lugar.abs() > ALCANCE {
             self.lugar = self.lugar.clamp(-ALCANCE, ALCANCE);
             self.velocidad = 0.0;
         }
-        if self.quieta_ms > DETENIDA_MS && self.lugar.abs() < CERCA {
+        if detenida && self.lugar.abs() < CERCA {
             self.lugar *= (-s).exp();
         }
         self.lugar
@@ -566,6 +602,46 @@ mod pruebas {
         assert_eq!(d.paso(&empujada(0.0), 10.0, true, Arma::default()).unwrap().avance, 0.0);
     }
 
+    /// El pulso de una mano real y el error del sensor, en gravedades.
+    fn pulso(i: usize) -> f32 {
+        let t = i as f32 * 0.01;
+        0.05 + 0.03 * (t * 9.0 * std::f32::consts::TAU).sin() + 0.015 * (t * 3.1 * std::f32::consts::TAU).sin()
+    }
+
+    #[test]
+    fn con_el_pulso_de_la_mano_no_se_corre_sola_y_el_empujon_se_nota() {
+        for error in [1.0, -1.0, 2.0] {
+            let mut a = Avance::default();
+            for i in 0..3000 {
+                let v = a.paso(error * pulso(i), 0.0, 10.0);
+                assert!(v.abs() < 0.03, "quieta {error} {i}: {v}");
+            }
+            let antes = a.lugar;
+            // Un empujón de 15 cm en medio segundo, y después quieta.
+            for i in 0..150 {
+                let g = if i < 50 { 0.385 * (i as f32 * 0.02 * std::f32::consts::TAU).sin() } else { 0.0 };
+                a.paso(error * pulso(i) + g, 0.0, 10.0);
+            }
+            let fue = a.lugar - antes;
+            assert!((0.07..=0.2).contains(&fue), "empujón {error}: {fue}");
+            for i in 0..1000 {
+                a.paso(error * pulso(i), 0.0, 10.0);
+            }
+            assert!((a.lugar - antes - fue).abs() < 0.03, "se queda {error}: {}", a.lugar - antes);
+        }
+    }
+
+    #[test]
+    fn un_giro_brusco_en_medio_del_empujon_no_la_manda_al_reves() {
+        let mut a = Avance::default();
+        for i in 0..100 {
+            let g = if i < 20 { 0.4 } else if i < 40 { -0.4 } else { 0.0 };
+            let vuelta = if (12..18).contains(&i) { 4.0 * GRADO } else { 0.0 };
+            a.paso(g, vuelta, 10.0);
+        }
+        assert!(a.lugar > 0.0, "{}", a.lugar);
+    }
+
     #[test]
     fn solo_un_arma_con_mira_la_pone_al_acercarla() {
         let con_mira = Arma { con_mira: true, ..Arma::default() };
@@ -677,7 +753,7 @@ mod pruebas {
         girar_vista([0.25, -1.0]);
         assert_eq!((tomar_vista(), tomar_vista()), (Some([0.75, -1.0]), None));
         publicar_avance([-0.25, 0.125]);
-        assert_eq!(avance(), [-8.0, 4.0]);
+        assert_eq!(avance(), [-8.0, 6.0]);
         publicar_avance([0.0; 2]);
         publicar_ladeo([0.5, -0.25]);
         assert_eq!(ladeo(), [0.5, -0.25]);

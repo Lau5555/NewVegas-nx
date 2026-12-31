@@ -1,6 +1,6 @@
-//! La opción «Immersive Mode» contra el menú de mentira de `pruebas`. Una sola prueba: el modo es uno por proceso.
+//! La opción «Immersive Mode» contra el menú de mentira de `pruebas`.
 use super::*;
-use crate::pruebas::{cstr, mundo};
+use crate::pruebas::{cstr, mundo, un_solo_modo};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -12,6 +12,7 @@ const HABILITADA: u32 = 0x2222;
 
 #[test]
 fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
+    let _solo = un_solo_modo();
     let mut p = mundo("inmersivo");
     let datos = p.e.mem.alloc(0x40);
     p.e.mem.set_u32(OPCIONES + 4, datos);
@@ -74,8 +75,9 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
 
     // Sin dónde guardar no se enciende, y el menú sigue andando.
     p.s.inmersivo.elegida(FILA);
+    let personajes = Partidas { disponible: || true, carpeta: |_| None, preparar: |_, _| false };
     let sin_sd = Inmersion { disponible: || true, preparar: || false };
-    p.s.alternar_inmersivo(&mut p.e, &sin_sd, f);
+    p.s.alternar_inmersivo(&mut p.e, &sin_sd, &personajes, f);
     assert!(!modo::encendido() && leidas.get() == 0);
     assert!(p.m.borrow().habilitadas.contains(&(menu + LISTA_PRINCIPAL)));
     assert_eq!(p.m.borrow().mensajes.last().unwrap(), f.fallo.as_bytes());
@@ -83,7 +85,7 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
     let bien = Inmersion { disponible: || true, preparar: || true };
     p.m.borrow_mut().habilitadas.clear();
     p.m.borrow_mut().resaltada = 0;
-    p.s.alternar_inmersivo(&mut p.e, &bien, f);
+    p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
     assert!(modo::encendido());
     assert_eq!(
         modo::desviar(br"C:\juego\Saves\Save 1.fos").as_deref(),
@@ -110,12 +112,12 @@ fn cambia_de_partidas_y_deja_el_menu_como_estaba() {
     assert_eq!(p.m.borrow().mensajes.last().unwrap(), f.suelto.as_bytes());
 
     // Apagado, todo vuelve; la explicación no se repite.
-    p.s.alternar_inmersivo(&mut p.e, &bien, f);
+    p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
     assert!(!modo::encendido() && modo::desviar(br"C:\juego\Saves\Save 1.fos").is_none());
     assert_eq!((p.numero(CONTINUAR, HABILITADA), p.numero(CARGAR, HABILITADA)), (1, 1));
     assert_eq!(p.texto(FILA), b"Immersive Mode: Off");
-    p.s.alternar_inmersivo(&mut p.e, &bien, f);
-    p.s.alternar_inmersivo(&mut p.e, &bien, f);
+    p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
+    p.s.alternar_inmersivo(&mut p.e, &bien, &personajes, f);
     assert_eq!(p.m.borrow().mensajes.len(), cuantos + 1);
     assert_eq!(leidas.get(), 4);
 }

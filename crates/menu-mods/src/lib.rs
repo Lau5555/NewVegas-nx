@@ -19,6 +19,7 @@ mod actualizar;
 mod controles;
 mod idioma;
 mod inmersivo;
+mod personajes;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
 pub use controles::{
@@ -32,6 +33,9 @@ pub use idioma::{
 pub use idiomas::Cual;
 pub use inmersivo::{
     agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO,
+};
+pub use personajes::{
+    cuadro_personajes, elegir_personaje, habilitar_personajes, personaje_nuevo, Partidas,
 };
 
 use engine_core::{args, Engine};
@@ -151,6 +155,7 @@ struct Estado {
     idioma: idioma::Idioma,
     controles: controles::Controles,
     inmersivo: inmersivo::Inmersivo,
+    personajes: personajes::Personajes,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -176,6 +181,7 @@ impl Estado {
             idioma: idioma::Idioma::nuevo(),
             controles: controles::Controles::nuevo(),
             inmersivo: inmersivo::Inmersivo::nuevo(),
+            personajes: personajes::Personajes::nuevo(),
             opciones: Vec::new(),
             textos: Vec::new(),
         }
@@ -221,7 +227,9 @@ pub fn abrir(e: &mut Engine) {
 pub fn clic(e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
     con_estado(|s| {
         s.inmersivo.elegida(tile);
-        s.clic(e, menu, codigo, tile) || s.clic_actualizar(e, menu, codigo, tile)
+        s.clic(e, menu, codigo, tile)
+            || s.clic_actualizar(e, menu, codigo, tile)
+            || s.clic_personajes(e, menu, codigo, tile)
     })
 }
 

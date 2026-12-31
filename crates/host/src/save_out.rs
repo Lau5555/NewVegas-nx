@@ -24,7 +24,7 @@
 //! OneDrive's Documents or AppData is refused, and nothing is written.
 
 use engine::Engine;
-use engine_core::inmersivo::{es_aparte, CARPETA};
+use engine_core::inmersivo::{aparte, carpeta_de_personaje, personaje_de_carpeta, CARPETA};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -37,10 +37,7 @@ fn out_dir() -> Option<&'static Path> {
             PathBuf::from(std::env::var_os("NV_SAVE_OUT")?),
             &refused_here,
         )?;
-        for name in [dir.clone(), dir.join(CARPETA)]
-            .iter()
-            .flat_map(|d| clean_parts(d))
-        {
+        for name in save_folders(&dir).iter().flat_map(|d| clean_parts(d)) {
             println!("NV_SAVE_OUT: removed {name}, a copy cut short by an earlier run's end");
         }
         Some(dir)
@@ -48,25 +45,59 @@ fn out_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// The folder of `dir` the save `key` goes to: the immersive mode's saves have their own
-/// (`engine_core::inmersivo`), so that they never replace the others.
+/// The folder of `dir` the save `key` goes to: the immersive mode's saves and those of each other
+/// character have their own (`engine_core::inmersivo`), so that they never replace the others.
 fn folder_of(dir: &Path, key: &[u8]) -> PathBuf {
-    if es_aparte(key) {
-        dir.join(CARPETA)
-    } else {
-        dir.to_path_buf()
+    aparte(key).map_or_else(|| dir.to_path_buf(), |own| dir.join(own))
+}
+
+/// The folders under `dir` that hold saves: `dir`, the immersive mode's and the characters' of both.
+pub fn save_folders(dir: &Path) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    for base in [dir.to_path_buf(), dir.join(CARPETA)] {
+        let entries = std::fs::read_dir(&base).into_iter().flatten().flatten();
+        let characters = entries
+            .map(|entry| entry.file_name())
+            .filter(|name| personaje_de_carpeta(name.as_encoded_bytes()).is_some());
+        let characters: Vec<PathBuf> = characters.map(|name| base.join(name)).collect();
+        folders.push(base);
+        folders.extend(characters);
     }
+    folders
+}
+
+/// The save folder of the immersive mode or the usual one, without the characters' part. `None`
+/// when saves are not kept.
+pub fn mode_folder(immersive: bool) -> Option<PathBuf> {
+    out_dir().map(|dir| {
+        if immersive {
+            dir.join(CARPETA)
+        } else {
+            dir.to_path_buf()
+        }
+    })
 }
 
 /// Makes the immersive mode's save folder. `false` when its saves could not be kept.
 pub fn make_immersive_folder() -> bool {
-    let Some(dir) = out_dir().map(|dir| dir.join(CARPETA)) else {
+    mode_folder(true).is_some_and(|dir| make_folder(&dir))
+}
+
+/// Makes the save folder of the character `n` in one of the modes. `false` when its saves could
+/// not be kept.
+pub fn make_character_folder(immersive: bool, n: u32) -> bool {
+    let Some(base) = mode_folder(immersive) else {
         return false;
     };
-    if refused_here(&dir).is_some() {
+    (!immersive || make_folder(&base))
+        && (n == 0 || make_folder(&base.join(carpeta_de_personaje(n))))
+}
+
+fn make_folder(dir: &Path) -> bool {
+    if refused_here(dir).is_some() {
         return false;
     }
-    let made = dir.is_dir() || std::fs::create_dir(&dir).is_ok();
+    let made = dir.is_dir() || std::fs::create_dir(dir).is_ok();
     #[cfg(not(windows))]
     if let Some(parent) = dir.parent() {
         engine_platform::host_paths::forget(parent);
@@ -1320,6 +1351,30 @@ mod tests {
         look(&e, &mut watch, Some(&dir), None);
         assert_eq!(read(first).as_deref(), Some(b"one".as_slice()));
         assert_eq!(read(second), None);
+        // Each character's saves too, in either mode.
+        let (third, fourth) = ("Personaje 2", "Inmersivo/Personaje 13");
+        put(
+            &mut e,
+            br"c:\scratch\saves\personaje 2\quicksave.fos",
+            b"three",
+        );
+        put(
+            &mut e,
+            br"c:\scratch\saves\inmersivo\personaje 13\quicksave.fos",
+            b"four",
+        );
+        assert_eq!(look(&e, &mut watch, Some(&dir), None).len(), 2);
+        for (folder, bytes) in [(third, b"three".as_slice()), (fourth, b"four")] {
+            assert_eq!(
+                read(dir.join(folder).join("quicksave.fos")).as_deref(),
+                Some(bytes)
+            );
+        }
+        let mut folders = save_folders(&dir);
+        folders.sort();
+        let mut expected = ["", CARPETA, third, fourth].map(|folder| dir.join(folder));
+        expected.sort();
+        assert_eq!(folders, expected);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

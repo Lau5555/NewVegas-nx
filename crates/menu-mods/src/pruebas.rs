@@ -51,6 +51,12 @@ impl Drop for Prueba {
     }
 }
 
+/// El modo inmersivo y el personaje son uno por proceso: las pruebas que los cambian van de a una.
+pub(crate) fn un_solo_modo() -> std::sync::MutexGuard<'static, ()> {
+    static UNA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    UNA.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(crate) fn cstr(e: &Engine, a: u32) -> Vec<u8> {
     (a..).map(|a| e.mem.u8(a)).take_while(|&b| b != 0).collect()
 }

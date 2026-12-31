@@ -11,20 +11,20 @@ use idiomas::Lengua;
 /// La función de la opción. No es del juego: queda fuera de su imagen.
 pub const ALTERNAR_INMERSIVO: u32 = 0x7ff0_0dc0;
 
-const PARTIDAS: u32 = 0x011d_e134;
+pub(super) const PARTIDAS: u32 = 0x011d_e134;
 /// Escribe en un texto de 0x104 la carpeta de partidas.
-const CARPETA_DE_PARTIDAS: u32 = 0x0084_ff30;
+pub(super) const CARPETA_DE_PARTIDAS: u32 = 0x0084_ff30;
 const LARGO_RUTA: u32 = 0x104;
 /// Vuelve a leer la carpeta y arma la lista de nuevo.
-const LEER_PARTIDAS: u32 = 0x0085_1330;
+pub(super) const LEER_PARTIDAS: u32 = 0x0085_1330;
 const OPERATOR_DELETE: u32 = 0x0040_1030;
 /// Dentro de `PARTIDAS`: el nombre de la última partida usada.
 const ULTIMA: u32 = 0x14;
 
 // Dentro del menú: las filas que el juego apaga sin partidas y el rasgo con el que lo hace.
 const FILA_CONTINUAR: u32 = 0x1c4;
-const FILA_CARGAR: u32 = 0x1c0;
-const RASGO_HABILITADA: u32 = 0x1d0;
+pub(super) const FILA_CARGAR: u32 = 0x1c0;
+pub(super) const RASGO_HABILITADA: u32 = 0x1d0;
 
 /// Lo que pone el anfitrión.
 pub struct Inmersion {
@@ -106,8 +106,8 @@ pub fn agregar_inmersivo(e: &mut Engine, inmersion: &Inmersion) {
 }
 
 /// La opción ([`ALTERNAR_INMERSIVO`]).
-pub fn alternar_inmersivo(e: &mut Engine, inmersion: &Inmersion) {
-    con_estado(|s| s.alternar_inmersivo(e, inmersion, frases(idiomas::lengua())));
+pub fn alternar_inmersivo(e: &mut Engine, inmersion: &Inmersion, partidas: &Partidas) {
+    con_estado(|s| s.alternar_inmersivo(e, inmersion, partidas, frases(idiomas::lengua())));
 }
 
 /// Después de `DoIdle`, en cada cuadro del menú.
@@ -142,7 +142,7 @@ impl Estado {
         }
     }
 
-    fn alternar_inmersivo(&mut self, e: &mut Engine, inmersion: &Inmersion, f: &Frases) {
+    fn alternar_inmersivo(&mut self, e: &mut Engine, inmersion: &Inmersion, partidas: &Partidas, f: &Frases) {
         let menu = e.global::<u32>(START_MENU);
         if menu == 0 {
             return;
@@ -156,7 +156,9 @@ impl Estado {
         };
         let fila = self.inmersivo.fila;
         if hecho {
-            leer_partidas(e, menu);
+            self.revisar_personajes(e, partidas);
+            leer_partidas(e);
+            habilitar_segun_partidas(e, menu, self.personajes.varios());
             let texto = self.texto(e, f.opcion[usize::from(quiere)]);
             let nuestra = |e: &Engine, o: u32| o != 0 && e.mem.u32(o + 8) == ALTERNAR_INMERSIVO;
             if let Some(o) = opciones(e).1.into_iter().find(|&o| nuestra(e, o)) {
@@ -199,19 +201,23 @@ impl Estado {
     }
 }
 
-/// Le pregunta al juego cuál es su carpeta de partidas y enciende el modo con ella.
-fn encender(e: &mut Engine) -> bool {
+/// La carpeta de partidas del juego, sin importar cuáles se estén usando.
+pub(super) fn carpeta_de_partidas(e: &mut Engine) -> Vec<u8> {
     let partidas = e.global::<u32>(PARTIDAS);
-    let carpeta = e.with_stack(LARGO_RUTA, |e, ruta| {
+    e.with_stack(LARGO_RUTA, |e, ruta| {
         e.mem.set_u8(ruta.addr(), 0);
         e.call(CARPETA_DE_PARTIDAS, &args![partidas, ruta]);
         e.mem.cstr(ruta.addr()).to_vec()
-    });
+    })
+}
+
+fn encender(e: &mut Engine) -> bool {
+    let carpeta = carpeta_de_partidas(e);
     modo::encender(&carpeta)
 }
 
-/// La lista de partidas del modo que quedó, y «Continue» y «Load» según haya alguna.
-fn leer_partidas(e: &mut Engine, menu: u32) {
+/// Vuelve a armar la lista de partidas del juego, con las del modo y el personaje que quedaron.
+pub(super) fn leer_partidas(e: &mut Engine) {
     let partidas = e.global::<u32>(PARTIDAS);
     if partidas == 0 {
         return;
@@ -222,14 +228,31 @@ fn leer_partidas(e: &mut Engine, menu: u32) {
         e.call(OPERATOR_DELETE, &args![ultima]);
     }
     e.call(LEER_PARTIDAS, &args![partidas]);
-    let lista = e.mem.u32(partidas);
-    let hay = lista != 0 && e.mem.u32(lista) != 0;
-    let rasgo = e.mem.u32(menu + RASGO_HABILITADA);
-    for donde in [FILA_CONTINUAR, FILA_CARGAR] {
-        let fila = e.mem.u32(menu + donde);
-        if fila != 0 {
-            set_int(e, fila, rasgo, i32::from(hay));
-        }
+}
+
+/// Si la lista del juego tiene alguna.
+pub(super) fn hay_partidas(e: &Engine) -> bool {
+    let partidas = e.global::<u32>(PARTIDAS);
+    let lista = if partidas == 0 { 0 } else { e.mem.u32(partidas) };
+    lista != 0 && e.mem.u32(lista) != 0
+}
+
+/// «Continue» y «Load» según haya partidas; «Load», también si las hay de otro personaje (`otras`).
+pub(super) fn habilitar_segun_partidas(e: &mut Engine, menu: u32, otras: bool) {
+    let hay = hay_partidas(e);
+    habilitar(e, menu, FILA_CONTINUAR, hay);
+    habilitar(e, menu, FILA_CARGAR, hay || otras);
+}
+
+pub(super) fn habilitar_cargar(e: &mut Engine, menu: u32) {
+    habilitar(e, menu, FILA_CARGAR, true);
+}
+
+fn habilitar(e: &mut Engine, menu: u32, donde: u32, si: bool) {
+    let fila = e.mem.u32(menu + donde);
+    if fila != 0 {
+        let rasgo = e.mem.u32(menu + RASGO_HABILITADA);
+        set_int(e, fila, rasgo, i32::from(si));
     }
 }
 

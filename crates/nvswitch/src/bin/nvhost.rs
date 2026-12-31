@@ -2168,8 +2168,8 @@ fn main() {
         // b259: una partida que la corrida anterior apartó y no llegó a reemplazar vuelve a su nombre, antes de que el
         // juego las liste. También el `.ini` de la carpeta de arriba.
         if let Some(saves) = std::env::var_os("NV_SAVE_OUT").map(std::path::PathBuf::from) {
-            let inmersivas = saves.join(engine_core::inmersivo::CARPETA);
-            for dir in [Some(saves.as_path()), Some(inmersivas.as_path()), saves.parent()].into_iter().flatten() {
+            let carpetas = host::save_out::save_folders(&saves);
+            for dir in carpetas.iter().map(|c| c.as_path()).chain(saves.parent()) {
                 for name in host::save_out::restore_replaced(dir) {
                     log(&format!("[guardado259] recuperado {name}: la copia anterior se cortó"));
                 }

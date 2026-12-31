@@ -10,12 +10,16 @@
 //! «Immersive Mode», above everything, turns on the hand aiming of the right Joy-Con and the mode's own
 //! saves (`engine_core::inmersivo`; only on the Switch, and off at every start).
 //!
+//! Every new game starts a character with its own saves, and the first row of the main menu's «Load»
+//! page goes from one character to the next (`menu_mods::Partidas`; only on the Switch).
+//!
 //! A fix of the `fixes` preset ([`crate::fixes`]): **not 1:1 with FalloutNV.exe**; in the
 //! `vanilla` preset nothing here runs. The page is `crates/menu-mods`; without
 //! `mods_carpeta::instalar` (only the Switch host calls it) the menu stays as it was.
 
 use crate::fixes::Fix;
 use d3d9_wgpu::frame_rate::panel;
+use engine::engine_typed::interface::menu_selection::start_confirm_new_game;
 use engine::prelude::*;
 use engine::units::fallout_interface::startmenu::{
     start_menu_choose_settings, start_menu_create_inner, start_menu_create_menu_elements,
@@ -35,11 +39,13 @@ pub const FIX: Fix = Fix {
         0x007c_e9b0,
         0x007c_f9a0,
         0x007d_0700,
+        0x007d_32b0,
     ],
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
               turned on and off and put in order, Settings gets a Language page for the texts \
               and the voices, from the next start on, and Controls gets the rumble's \
-              strength; on the Switch, an immersive mode with hand aiming and its own saves",
+              strength; on the Switch, an immersive mode with its own saves, and separate \
+              saves for each character",
     install,
 };
 
@@ -53,6 +59,8 @@ fn install(e: &mut Engine) {
     let (at, f) = engine::entry!(0x007c_f9a0, do_idle(Ptr<StartMenu>));
     e.register(at, f);
     let (at, f) = engine::entry!(0x007d_0700, choose_settings());
+    e.register(at, f);
+    let (at, f) = engine::entry!(0x007d_32b0, confirm_new_game());
     e.register(at, f);
     if !e.is_registered(menu_mods::ABRIR) {
         let (_, f) = engine::entry!(0x7ff0_0d50, open_mods());
@@ -91,7 +99,9 @@ fn install(e: &mut Engine) {
 
 fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
     menu_mods::antes_de_crear(e, in_game == 0);
+    menu_mods::elegir_personaje(e, in_game == 0, &SAVES);
     start_menu_create_inner(e, this, in_game, flag_b);
+    menu_mods::habilitar_personajes(e, this.addr(), in_game == 0);
 }
 
 fn create_menu_elements(e: &mut Engine) {
@@ -112,6 +122,12 @@ fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     menu_mods::cuadro(e);
     menu_mods::cuadro_controles(e);
     menu_mods::cuadro_inmersivo(e);
+    menu_mods::cuadro_personajes(e, &SAVES);
+}
+
+fn confirm_new_game(e: &mut Engine) {
+    menu_mods::personaje_nuevo(e, &SAVES);
+    start_confirm_new_game(e);
 }
 
 fn choose_settings(e: &mut Engine) {
@@ -141,12 +157,18 @@ fn change_voices(e: &mut Engine, option: Ptr) {
 }
 
 fn toggle_immersive(e: &mut Engine) {
-    menu_mods::alternar_inmersivo(e, &IMMERSIVE);
+    menu_mods::alternar_inmersivo(e, &IMMERSIVE, &SAVES);
 }
 
 const IMMERSIVE: menu_mods::Inmersion = menu_mods::Inmersion {
     disponible: || cfg!(target_os = "horizon"),
     preparar: crate::save_out::make_immersive_folder,
+};
+
+const SAVES: menu_mods::Partidas = menu_mods::Partidas {
+    disponible: || cfg!(target_os = "horizon"),
+    carpeta: crate::save_out::mode_folder,
+    preparar: crate::save_out::make_character_folder,
 };
 
 /// The vibration is the quick menu's own value, so both menus always show the same. The rest is

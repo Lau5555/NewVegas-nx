@@ -9,18 +9,22 @@
 //! lleno u ocupado) se va a `malloc`: nadie espera acá, porque en Horizon girar esperando a un hilo de
 //! menor prioridad del mismo núcleo no termina.
 //!
+//! b280: el depósito guarda hasta 128 lotes por clase (eran 16; `NVSW_BLOQUES_LOTES` lo cambia) y se mide cuánto
+//! tarda lo que llega al sistema, por tamaño. `malloc` y `free` recorren de a uno los pedazos libres de 512 B o más
+//! con el candado tomado: con el heap muy partido tardan más, y los demás hilos esperan.
+//!
 //! `NVSW_BLOQUES=0` no guarda nada (los tamaños son los mismos, así que se puede apagar en cualquier momento).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Clases de 16 en 16: la `n` guarda bloques de `16n+8` bytes (24, 40 … 2040).
 const CLASES: usize = 128;
 const MAYOR: usize = 16 * (CLASES - 1) + 8;
-/// Lotes que guarda el depósito de cada clase.
-const LOTES: usize = 16;
+/// Lotes que guarda como mucho el depósito de cada clase: hasta 512 KiB, 64 MiB entre todas.
+const LOTES: usize = 128;
 /// Lo que un hilo puede tener guardado, en bytes.
 const TOPE: usize = 512 << 10;
 
@@ -127,7 +131,7 @@ impl Deposito {
     }
     fn dejar(&self, lote: *mut u8) -> bool {
         self.con(|(lotes, n)| {
-            let entra = *n < LOTES;
+            let entra = *n < TOPE_LOTES.load(Ordering::Relaxed).min(LOTES);
             if entra {
                 lotes[*n] = lote;
                 *n += 1;
@@ -146,6 +150,7 @@ impl Deposito {
 }
 
 static APAGADO: AtomicBool = AtomicBool::new(false);
+static TOPE_LOTES: AtomicUsize = AtomicUsize::new(LOTES);
 /// Pedidos chicos que fueron a `malloc`, bloques chicos que fueron a `free` y lotes tomados del depósito.
 static A_MALLOC: AtomicU64 = AtomicU64::new(0);
 static A_FREE: AtomicU64 = AtomicU64::new(0);
@@ -155,6 +160,74 @@ static LLEVADOS: AtomicU64 = AtomicU64::new(0);
 #[allow(dead_code)]
 pub fn apagar() {
     APAGADO.store(true, Ordering::Relaxed);
+}
+
+/// `NVSW_BLOQUES_LOTES`: cuántos lotes guarda el depósito de cada clase (hasta [`LOTES`]; 16 era lo de la b236).
+#[allow(dead_code)]
+pub fn lotes(n: usize) -> usize {
+    let n = n.min(LOTES);
+    TOPE_LOTES.store(n, Ordering::Relaxed);
+    n
+}
+
+/// Los tamaños en que se separa lo medido: hasta 2040 B (los que se guardan), 4 KiB, 16 KiB, 64 KiB, 1 MiB y más.
+const HASTA: [usize; 5] = [MAYOR, 4 << 10, 16 << 10, 64 << 10, 1 << 20];
+/// Por tamaño, las veces que se fue al sistema y lo que tardó, en ticks del contador (19,2 MHz).
+static VECES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static TICKS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// Lo que más tardó uno solo, y cuántos pasaron de [`LENTO`].
+static MAXIMO: AtomicU64 = AtomicU64::new(0);
+static LENTOS: AtomicU64 = AtomicU64::new(0);
+/// 100 µs.
+const LENTO: u64 = 1920;
+
+#[inline(always)]
+fn reloj() -> u64 {
+    #[cfg(target_os = "horizon")]
+    {
+        let t: u64;
+        // SAFETY: sólo lee el contador.
+        unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
+        t
+    }
+    #[cfg(not(target_os = "horizon"))]
+    0
+}
+
+/// Una ida al sistema (`malloc`, `free` o `realloc`) de `n` bytes, medida.
+#[inline(always)]
+fn medido<R>(n: usize, f: impl FnOnce() -> R) -> R {
+    let antes = reloj();
+    let r = f();
+    let t = reloj().wrapping_sub(antes);
+    let i = HASTA.iter().position(|&h| n <= h).unwrap_or(HASTA.len());
+    VECES[i].fetch_add(1, Ordering::Relaxed);
+    TICKS[i].fetch_add(t, Ordering::Relaxed);
+    if t > LENTO {
+        LENTOS.fetch_add(1, Ordering::Relaxed);
+        MAXIMO.fetch_max(t, Ordering::Relaxed);
+    }
+    r
+}
+
+/// Lo medido desde la última vez, para una línea del registro.
+#[allow(dead_code)]
+pub fn tiempos() -> String {
+    use std::fmt::Write as _;
+    let c = |x: &AtomicU64| x.swap(0, Ordering::Relaxed);
+    let us = |t: u64| t * 10 / 192;
+    let mut s = String::new();
+    let mut total = 0;
+    for (i, nombre) in ["2040 B", "4 KiB", "16 KiB", "64 KiB", "1 MiB", "mas"]
+        .iter()
+        .enumerate()
+    {
+        let (n, t) = (c(&VECES[i]), us(c(&TICKS[i])));
+        total += t;
+        let _ = write!(s, "; {nombre}: {n} en {t} us");
+    }
+    let (lentos, maximo) = (c(&LENTOS), us(c(&MAXIMO)));
+    format!("{total} us entre todos los hilos, {lentos} de mas de 100 us (el mayor {maximo} us){s}")
 }
 
 /// Los pedidos a `malloc`, los `free` y los lotes tomados desde la última vez.
@@ -172,7 +245,7 @@ pub struct Bloques;
 fn a_malloc(clase: usize) -> *mut u8 {
     A_MALLOC.fetch_add(1, Ordering::Relaxed);
     // SAFETY: una disposición válida y no vacía.
-    unsafe { System.alloc(disposicion(clase)) }
+    medido(bytes(clase), || unsafe { System.alloc(disposicion(clase)) })
 }
 
 #[cold]
@@ -180,7 +253,9 @@ fn a_malloc(clase: usize) -> *mut u8 {
 unsafe fn a_free(p: *mut u8, clase: usize) {
     A_FREE.fetch_add(1, Ordering::Relaxed);
     // SAFETY: `p` lo dio `a_malloc` con esta misma clase.
-    unsafe { System.dealloc(p, disposicion(clase)) };
+    medido(bytes(clase), || unsafe {
+        System.dealloc(p, disposicion(clase))
+    });
 }
 
 /// Suelta una lista entera.
@@ -249,7 +324,7 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let Some(clase) = clase(layout) else {
             // SAFETY: el contrato de `alloc`.
-            return unsafe { System.alloc(layout) };
+            return medido(layout.size(), || unsafe { System.alloc(layout) });
         };
         if APAGADO.load(Ordering::Relaxed) {
             return a_malloc(clase);
@@ -270,7 +345,7 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if clase(layout).is_none() {
             // SAFETY: el contrato de `alloc_zeroed`.
-            return unsafe { System.alloc_zeroed(layout) };
+            return medido(layout.size(), || unsafe { System.alloc_zeroed(layout) });
         }
         // SAFETY: el contrato de `alloc`; el bloque tiene al menos `size` bytes.
         unsafe {
@@ -286,7 +361,7 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         let Some(clase) = clase(layout) else {
             // SAFETY: el contrato de `dealloc`: lo dio `System` con esta disposición.
-            return unsafe { System.dealloc(p, layout) };
+            return medido(layout.size(), || unsafe { System.dealloc(p, layout) });
         };
         HILO.with(|h| {
             // SAFETY: como en `alloc`.
@@ -312,7 +387,7 @@ unsafe impl GlobalAlloc for Bloques {
         let otra = unsafe { Layout::from_size_align_unchecked(nuevo, layout.align()) };
         match (clase(layout), clase(otra)) {
             // SAFETY: el contrato de `realloc`.
-            (None, None) => unsafe { System.realloc(p, layout, nuevo) },
+            (None, None) => medido(nuevo, || unsafe { System.realloc(p, layout, nuevo) }),
             (Some(a), Some(b)) if a == b => p,
             // SAFETY: el bloque nuevo es otro; se copia lo que entra en los dos.
             _ => unsafe {

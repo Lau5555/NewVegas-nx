@@ -15,6 +15,11 @@
 #[path = "detached.rs"]
 pub mod detached;
 
+#[path = "esperas.rs"]
+mod esperas;
+#[path = "ranuras.rs"]
+mod ranuras;
+
 use core::ffi::{c_char, c_int, c_long, c_void};
 
 unsafe extern "C" {
@@ -316,10 +321,8 @@ struct ReentPool([u8; REENT_SIZE * REENTS]);
 
 /// Los `struct _reent` de los hilos, de a uno ([`newlib_reent`]).
 static mut REENT_POOL: ReentPool = ReentPool([0; REENT_SIZE * REENTS]);
-/// La región de TLS de cada ranura entregada, para reconocerla si el hilo vuelve ([`reent_slot`]).
-static mut REENT_REGIONS: [usize; REENTS] = [0; REENTS];
-/// Cuántas ranuras se entregaron: las primeras [`REENT_USED`] de [`REENT_REGIONS`].
-static REENT_USED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// De qué región de TLS es cada ranura ([`reent_slot`]).
+static mut REENT_RANURAS: ranuras::Ranuras<REENTS> = ranuras::Ranuras::new();
 /// El candado del reparto: los hilos del juego se crean de a varios a la vez.
 static REENT_TAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -405,7 +408,7 @@ fn texto_a(line: &mut [u8], mut at: usize, texto: &[u8]) -> usize {
 }
 
 /// Bloque 64: la ranura de [`REENT_POOL`] para el hilo de esta región de TLS, con `true` si la
-/// ranura ya era suya y `false` si es nueva. `None` sólo si el pozo se llenó de regiones distintas.
+/// ranura ya era suya y `false` si es nueva. `None` sólo si las [`REENTS`] son de hilos vivos.
 ///
 /// libnx no le da una página de TLS nueva a cada hilo: la de un hilo que muere vuelve al pozo del
 /// kernel y se la lleva el siguiente, así que el decodificador de la pista 12 cae en la misma
@@ -416,23 +419,28 @@ unsafe fn reent_slot(region: usize) -> Option<(usize, bool)> {
     while REENT_TAKE.swap(true, Ordering::Acquire) {
         core::hint::spin_loop();
     }
-    let usadas = REENT_USED.load(Ordering::Relaxed);
-    let mut out = None;
-    for i in 0..usadas {
-        // SAFETY: `i < usadas <= REENTS`.
-        if unsafe { REENT_REGIONS[i] } == region {
-            out = Some((i, true));
-            break;
-        }
-    }
-    if out.is_none() && usadas < REENTS {
-        // SAFETY: `usadas < REENTS`.
-        unsafe { REENT_REGIONS[usadas] = region };
-        REENT_USED.store(usadas + 1, Ordering::Relaxed);
-        out = Some((usadas, false));
-    }
+    // SAFETY: con `REENT_TAKE` tomado nadie más la toca.
+    let out = unsafe { (*core::ptr::addr_of_mut!(REENT_RANURAS)).tomar(region) };
     REENT_TAKE.store(false, Ordering::Release);
     out
+}
+
+/// b280: el hilo que llama termina: su ranura queda para otro cuando no haya sin usar. En otra función por lo mismo
+/// que [`FIN_DE_HILO`]. Si el reparto está ocupado no espera: la ranura queda como hasta la b279.
+#[inline(never)]
+fn reent_fin() {
+    use std::sync::atomic::Ordering;
+    let tp: usize;
+    // SAFETY: sólo lee el registro.
+    unsafe {
+        core::arch::asm!("mrs {}, tpidrro_el0", out(reg) tp, options(nostack, preserves_flags));
+    }
+    if tp == 0 || REENT_TAKE.swap(true, Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: con `REENT_TAKE` tomado nadie más la toca.
+    unsafe { (*core::ptr::addr_of_mut!(REENT_RANURAS)).soltar((tp + TV_OFF) & !(TLS_REGION - 1)) };
+    REENT_TAKE.store(false, Ordering::Release);
 }
 
 /// Bloque 64: le pone al hilo que llama el `_reent` que libnx no le arma (ver [`TV_OFF`]) y deja
@@ -706,6 +714,7 @@ unsafe extern "C" fn thread_start(start: *mut c_void) {
     if let Some(fin) = FIN_DE_HILO.get() {
         fin();
     }
+    reent_fin();
 }
 
 /// b236: lo que hay que hacer cuando un hilo termina (`bloques::fin_de_hilo`). Vacía en el binario de dibujo.
@@ -812,8 +821,53 @@ pub unsafe extern "C" fn __wrap_mutexLock(m: *mut u32) {
             }
             core::hint::spin_loop();
         }
+    } else if unsafe { mutexTryLock(m) } {
+        return;
     }
-    unsafe { __real_mutexLock(m) }
+    // b280: estaba tomado; se anota cuánto se lo esperó.
+    let antes = ticks();
+    unsafe { __real_mutexLock(m) };
+    ESPERAS.anotar(m as u64, thread_vars() as u64, ticks().wrapping_sub(antes));
+}
+
+static ESPERAS: esperas::Esperas = esperas::Esperas::new();
+
+/// La `ThreadVars` del hilo que llama, la misma dirección que dice su línea del bloque 64.
+#[inline(always)]
+fn thread_vars() -> usize {
+    let tp: usize;
+    // SAFETY: sólo lee el registro.
+    unsafe {
+        core::arch::asm!("mrs {}, tpidrro_el0", out(reg) tp, options(nomem, nostack, preserves_flags));
+    }
+    tp + TV_OFF
+}
+
+/// b280: las esperas por candados más largas desde la última vez, para una línea del registro. Un candado que no es
+/// del heap se busca en el ELF restando la diferencia del ancla (`hilo_actual`).
+#[allow(dead_code)]
+pub fn esperas_texto() -> String {
+    use std::fmt::Write as _;
+    let us = |t: u64| t * 10 / 192;
+    let (mejores, total, fuera) = ESPERAS.sacar::<6>();
+    let mut s = format!(
+        "{} us entre todos los hilos, {} us sin separar",
+        us(total + fuera),
+        us(fuera)
+    );
+    for e in mejores.iter().flatten() {
+        let _ = write!(
+            s,
+            "; candado 0x{:x} hilo 0x{:x}: {} en {} us (el mayor {} us)",
+            e.candado,
+            e.hilo,
+            e.veces,
+            us(e.ticks),
+            us(e.mayor)
+        );
+    }
+    let _ = write!(s, "; ancla 0x{:x}", hilo_actual as *const () as usize);
+    s
 }
 
 #[unsafe(no_mangle)]

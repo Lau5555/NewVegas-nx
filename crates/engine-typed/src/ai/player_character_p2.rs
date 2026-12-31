@@ -5686,6 +5686,8 @@ pub fn fn_00953ff0(e: &mut Engine, this: Ptr<PlayerCharacter>, item: u32, count:
             return;
         }
     }
+    // Del port: lo que lleva la mano izquierda se guarda y se equipa.
+    let de_la_mano = super::manos::soltar_para_equipar(e, player, item);
     let base = typed_call!(leaf::FAMILY, 0x007a_f430, leaf::word_at_20(e, item));
     typed_call!(
         crate::ai::FAMILY,
@@ -6131,6 +6133,9 @@ pub fn fn_00953ff0(e: &mut Engine, this: Ptr<PlayerCharacter>, item: u32, count:
                 e.vcall(player, 0x3ec, &args![form, mode, u32::from(modded), 0u32]);
             }
         }
+    }
+    if let Some(de_la_mano) = de_la_mano {
+        super::manos::equipar(e, player, item, count, de_la_mano);
     }
     if taken_whole && item != 0 {
         e.vcall(item, 0x10, &args![1u32]);

@@ -42,6 +42,13 @@ const AL_ALCANCE: f32 = 130.0;
 const FUERZA_DEL_TIRON: i32 = 5;
 /// El tipo de ficha de una persona; las criaturas tienen otro.
 const PERSONA: u8 = 0x2a;
+/// Los tipos de ficha que se equipan al recogerlos con la mano.
+const ROPA: u8 = 0x18;
+const ARMA: u8 = 0x28;
+/// Cuántas piezas iguales, cada una con su estado, se miran como mucho en el inventario.
+const PIEZAS: usize = 64;
+/// Si el jugador lleva algo agarrado.
+const AGARRA_ALGO: u32 = 0x011e_0d5c;
 const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
 
 /// El hueso que lleva el arma y cuánto se corre en el mundo.
@@ -285,6 +292,99 @@ fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
             super::actor_p7::attack_alarm(e, Ptr::new(otro), crate::word_as(this), true, 1)
         );
     }
+}
+
+/// Lo que hay que recordar de una pieza antes de guardarla: su ficha y las iguales que ya había.
+pub struct DeLaMano {
+    ficha: u32,
+    antes: Vec<u32>,
+}
+
+/// Si `pieza` es un arma o ropa que lleva la mano izquierda, la suelta (al guardarla deja de existir y
+/// el resorte quedaría enganchado a ella) y devuelve lo necesario para [`equipar`].
+pub fn soltar_para_equipar(e: &mut Engine, jugador: u32, pieza: u32) -> Option<DeLaMano> {
+    if pieza == 0
+        || !mando_mano::activa()
+        || !gestos::agarrando()
+        || e.mem.u32(jugador + 0x63c) != 1
+        || e.mem.u32(jugador + 0x638) != pieza
+    {
+        return None;
+    }
+    let ficha = e.mem.u32(pieza + 0x20);
+    if ficha == 0 || !matches!(e.mem.u8(ficha + 4), ROPA | ARMA) {
+        return None;
+    }
+    typed_call!(
+        FAMILY,
+        0x0096_1280,
+        super::methods::playercharacter_release(e, Ptr::new(jugador))
+    );
+    e.mem.set_u8(AGARRA_ALGO, 0);
+    let antes = piezas(e, jugador, ficha);
+    Some(DeLaMano { ficha, antes })
+}
+
+/// Equipa la pieza recién guardada, y no otra igual en distinto estado. El juego pone sus límites:
+/// rota, servoarmadura sin entrenamiento o equipo trabado.
+pub fn equipar(e: &mut Engine, jugador: u32, pieza: u32, cuantas: u32, de: DeLaMano) {
+    let ahora = piezas(e, jugador, de.ficha);
+    let nueva = ahora.iter().copied().find(|lista| !de.antes.contains(lista));
+    // Sin lista nueva se sumó a una idéntica: sirve cualquiera con la misma salud.
+    let salud = salud_de(e, pieza + 0x44);
+    let lista = nueva.or_else(|| ahora.into_iter().find(|&lista| salud_de(e, lista) == salud));
+    typed_call!(
+        FAMILY,
+        0x0088_c650,
+        super::actor_p2_equip::queue_equip_object(
+            e,
+            Ptr::new(jugador),
+            Ptr::new(de.ficha),
+            cuantas.max(1) as i32,
+            Ptr::new(lista.unwrap_or(0)),
+            0,
+            0,
+            1
+        )
+    );
+}
+
+/// Las listas de datos (estado, mejoras) de las piezas de esa ficha que lleva el jugador.
+fn piezas(e: &mut Engine, jugador: u32, ficha: u32) -> Vec<u32> {
+    let cambios = typed_call!(
+        crate::forms::FAMILY,
+        0x004b_f220,
+        crate::forms::component_queries::inventory_changes_get_inventory_changes(
+            e,
+            crate::word_as(jugador)
+        )
+    );
+    if cambios == 0 {
+        return Vec::new();
+    }
+    let entrada = typed_call!(
+        crate::dispatch::FAMILY,
+        0x004b_fba0,
+        crate::dispatch::refs::entry_for(e, Ptr::new(cambios), ficha, 0, 0)
+    );
+    let mut listas = Vec::new();
+    let mut nodo = if entrada != 0 { e.mem.u32(entrada) } else { 0 };
+    while nodo != 0 && listas.len() < PIEZAS {
+        let lista = e.mem.u32(nodo);
+        if lista != 0 {
+            listas.push(lista);
+        }
+        nodo = e.mem.u32(nodo + 4);
+    }
+    listas
+}
+
+fn salud_de(e: &mut Engine, lista: u32) -> f32 {
+    typed_call!(
+        crate::extra_data::FAMILY,
+        0x0041_86f0,
+        crate::extra_data::access::health(e, lista)
+    )
 }
 
 /// Una persona viva y de pie, que el juego deja caer: ni chicos, ni compañeros, ni fantasmas.

@@ -1,6 +1,7 @@
 //! Partidas por personaje. Cada partida nueva empieza una ranura con su propia carpeta (`engine_core::inmersivo`), que
 //! es donde se guardan y se buscan las suyas. En la página «Load» del menú principal, la primera fila dice de qué
-//! personaje son las partidas y pasa al siguiente. Al abrir el juego queda elegido el último que se guardó.
+//! personaje son las partidas: izquierda y derecha pasan de uno a otro, y con ella resaltada se ven la foto y los datos
+//! de su partida más nueva. Al abrir el juego queda elegido el último que se guardó.
 //!
 //! Con un solo personaje no se ve nada nuevo ni se recorre la tarjeta.
 
@@ -25,6 +26,7 @@ const MOSTRAR_RESALTADA: u32 = 0x007d_4df0;
 /// Abre la página: con la lista vacía, el juego la llena solo unos cuadros después.
 const PREPARAR_PAGINA: u32 = 0x007d_3b60;
 const RESALTAR: u32 = 0;
+const FILA_RESALTADA: u32 = 4;
 const VACIAR: u32 = 0x1c;
 
 /// En plena partida, y guardando en vez de cargando.
@@ -32,6 +34,12 @@ const EN_PARTIDA: u32 = 1;
 const MODO_GUARDAR: u32 = 8;
 
 const CLIC_BORRAR: i32 = 4;
+
+/// Los botones de `DoGamepad`.
+const DERECHA: i32 = 3;
+const IZQUIERDA: i32 = 4;
+const SONIDO: u32 = 0x00a0_b110;
+const SONIDO_CLIC: u32 = 0xfcb;
 
 /// Lo que pone el anfitrión. El `bool` es si se trata de las partidas inmersivas.
 pub struct Partidas {
@@ -44,7 +52,6 @@ pub struct Partidas {
 }
 
 struct Frases {
-    personaje: &'static str,
     nuevo: &'static str,
     de: &'static str,
     fallo: &'static str,
@@ -53,36 +60,31 @@ struct Frases {
 fn frases(lengua: Option<Lengua>) -> &'static Frases {
     match lengua {
         Some(Lengua::Espanol) => &Frases {
-            personaje: "Personaje",
-            nuevo: "nuevo",
+            nuevo: "Personaje nuevo",
             de: "de",
             fallo: "No se pudo preparar una carpeta para el personaje. Sus partidas se guardan con las del anterior. \
                     Comprueba la tarjeta SD.",
         },
         Some(Lengua::Frances) => &Frases {
-            personaje: "Personnage",
-            nuevo: "nouveau",
+            nuevo: "Nouveau personnage",
             de: "sur",
             fallo: "Impossible de préparer un dossier pour ce personnage. Ses sauvegardes vont avec celles du précédent. \
                     Vérifiez la carte SD.",
         },
         Some(Lengua::Italiano) => &Frases {
-            personaje: "Personaggio",
-            nuevo: "nuovo",
+            nuevo: "Nuovo personaggio",
             de: "di",
             fallo: "Impossibile preparare una cartella per il personaggio. I suoi salvataggi vanno con quelli del \
                     precedente. Controlla la scheda SD.",
         },
         Some(Lengua::Aleman) => &Frases {
-            personaje: "Charakter",
-            nuevo: "neu",
+            nuevo: "Neuer Charakter",
             de: "von",
             fallo: "Für den Charakter konnte kein Ordner angelegt werden. Seine Spielstände liegen bei denen des \
                     vorigen. Prüfe die SD-Karte.",
         },
         _ => &Frases {
-            personaje: "Character",
-            nuevo: "new",
+            nuevo: "New character",
             de: "of",
             fallo: "A folder for this character could not be prepared. Its saves are kept with the previous \
                     character's. Check the SD card.",
@@ -104,14 +106,14 @@ pub(super) struct Personajes {
     /// El último usado en las partidas normales y en las inmersivas.
     usado: [Option<u32>; 2],
     ranuras: Vec<Ranura>,
-    /// Se eligió la fila: se cambia en el próximo cuadro, fuera de `DoClick`.
-    pasar: bool,
+    /// Hacia dónde cambiar en el próximo cuadro, fuera de `DoClick` y `DoGamepad`: 1 al siguiente, -1 al anterior.
+    pasar: i32,
     avisar: bool,
 }
 
 impl Personajes {
     pub(super) const fn nuevo() -> Personajes {
-        Personajes { usado: [None; 2], ranuras: Vec::new(), pasar: false, avisar: false }
+        Personajes { usado: [None; 2], ranuras: Vec::new(), pasar: 0, avisar: false }
     }
 
     /// Los números en orden, con el que está en uso aunque todavía no tenga partidas.
@@ -128,14 +130,14 @@ impl Personajes {
         self.ranuras.iter().any(|r| r.numero != activo)
     }
 
-    /// «Personaje: Nombre (2 de 3)», en la letra del juego.
+    /// «< Nombre (2 de 3) >», en la letra del juego.
     fn fila(&self, f: &Frases) -> Vec<u8> {
         let (todos, activo) = (self.numeros(), modo::personaje());
         let lugar = todos.iter().position(|&n| n == activo).map_or(1, |i| i + 1);
         let nombre = self.ranuras.iter().find(|r| r.numero == activo).map(|r| r.nombre.as_slice());
         let nombre = nombre.filter(|n| !n.is_empty()).map_or_else(|| latin(f.nuevo), <[u8]>::to_vec);
-        let mut fila = latin(&format!("{}: ", f.personaje));
-        let cuenta = latin(&format!(" ({lugar} {} {})", f.de, todos.len()));
+        let mut fila = b"< ".to_vec();
+        let cuenta = latin(&format!(" ({lugar} {} {}) >", f.de, todos.len()));
         let entra = LARGO.saturating_sub(fila.len() + cuenta.len());
         if nombre.len() > entra {
             fila.extend(&nombre[..entra.saturating_sub(3)]);
@@ -216,6 +218,56 @@ pub fn cuadro_personajes(e: &mut Engine, p: &Partidas) {
     con_estado(|s| s.cuadro_personajes(e, p, frases(idiomas::lengua())));
 }
 
+/// Antes de `DoGamepad`: `true` si era para cambiar de personaje.
+pub fn mando_personajes(e: &mut Engine, menu: u32, boton: i32) -> bool {
+    con_estado(|s| s.mando_personajes(e, menu, boton))
+}
+
+/// Alrededor de lo que muestra la partida resaltada: con la fila del personaje, `mostrar` ve la más nueva de las suyas.
+pub fn con_la_ultima<R>(e: &mut Engine, menu: u32, mostrar: impl FnOnce(&mut Engine) -> R) -> R {
+    let Some((fila, partida)) = la_ultima(e, menu) else { return mostrar(e) };
+    e.mem.set_u32(fila + DATO, partida);
+    let r = mostrar(e);
+    e.mem.set_u32(fila + DATO, 0);
+    // «Borrar» es para las partidas, no para la fila.
+    let borrar = e.mem.u32(menu + BOTON_SUBIR);
+    set_int(e, borrar, TARGET, 0);
+    r
+}
+
+/// Lo que guarda la lista por cada fila: su tile y su dato.
+const DATO: u32 = 4;
+
+/// La fila del personaje, si es la resaltada, y su partida más nueva: la primera, como las ordena el juego.
+fn la_ultima(e: &mut Engine, menu: u32) -> Option<(u32, u32)> {
+    let lista = pagina(e, menu)?;
+    let resaltada = fila_resaltada(e, lista)?;
+    let (mut nodo, mut fila) = (lista + 4, None);
+    while nodo != 0 {
+        let x = e.mem.u32(nodo);
+        if x == 0 {
+            break;
+        }
+        let dato = e.mem.u32(x + DATO);
+        if e.mem.u32(x) == resaltada {
+            fila = Some(x);
+        } else if let (Some(fila), true) = (fila, dato != 0) {
+            return Some((fila, dato));
+        }
+        nodo = e.mem.u32(nodo + 4);
+    }
+    None
+}
+
+/// La fila del personaje, si es la resaltada.
+fn fila_resaltada(e: &mut Engine, lista: u32) -> Option<u32> {
+    let fila = e.call(PRIMERA_FILA, &args![lista]).u32();
+    let suya = fila != 0
+        && e.vcall(lista, FILA_RESALTADA, &args![]).u32() == fila
+        && e.call(DATO_DE_FILA, &args![lista, fila]).u32() == 0;
+    suya.then_some(fila)
+}
+
 /// Antes de empezar una partida nueva: le busca un lugar propio.
 pub fn personaje_nuevo(e: &mut Engine, p: &Partidas) {
     if (p.disponible)() {
@@ -239,7 +291,7 @@ impl Estado {
     /// otro sí. `true` si cambió.
     pub(super) fn revisar_personajes(&mut self, e: &mut Engine, p: &Partidas) -> bool {
         let inmersivo = modo::encendido();
-        self.personajes.pasar = false;
+        self.personajes.pasar = 0;
         self.personajes.ranuras = listar((p.carpeta)(inmersivo));
         let (ranuras, activo) = (&self.personajes.ranuras, modo::personaje());
         let usado = self.personajes.usado[usize::from(inmersivo)];
@@ -288,8 +340,25 @@ impl Estado {
         let nuestra = tile != 0
             && e.call(TIENE_FILA, &args![lista, tile]).bool()
             && e.call(DATO_DE_FILA, &args![lista, tile]).u32() == 0;
-        self.personajes.pasar |= nuestra;
+        if nuestra {
+            self.personajes.pasar = 1;
+        }
         nuestra
+    }
+
+    fn mando_personajes(&mut self, e: &mut Engine, menu: u32, boton: i32) -> bool {
+        let hacia = match boton {
+            DERECHA => 1,
+            IZQUIERDA => -1,
+            _ => return false,
+        };
+        if !self.personajes.varios() {
+            return false;
+        }
+        let Some(fila) = pagina(e, menu).and_then(|lista| fila_resaltada(e, lista)) else { return false };
+        self.personajes.pasar = hacia;
+        e.call(SONIDO, &args![fila, SONIDO_CLIC]);
+        true
     }
 
     fn cuadro_personajes(&mut self, e: &mut Engine, p: &Partidas, f: &Frases) {
@@ -307,8 +376,8 @@ impl Estado {
             return;
         }
         let Some(lista) = pagina(e, menu) else { return };
-        if pasar {
-            self.pasar_de_personaje(e, p, menu, lista);
+        if pasar != 0 {
+            self.pasar_de_personaje(e, p, menu, lista, pasar);
             return;
         }
         let fila = e.call(PRIMERA_FILA, &args![lista]).u32();
@@ -322,13 +391,21 @@ impl Estado {
             con_texto(e, &texto, |e, texto| set_string(e, fila, texto));
             set_int(e, fila, rasgo, 1);
             e.call(PARTIDAS_FILTRAR, &args![lista, 0u32]);
+            // El juego ya dejó el mando en la primera fila: que se vea, con su última partida arriba.
+            e.vcall(lista, RESALTAR, &args![fila]);
+            e.call(MOSTRAR_RESALTADA, &args![menu]);
         }
     }
 
-    fn pasar_de_personaje(&mut self, e: &mut Engine, p: &Partidas, menu: u32, lista: u32) {
+    fn pasar_de_personaje(&mut self, e: &mut Engine, p: &Partidas, menu: u32, lista: u32, hacia: i32) {
         self.personajes.ranuras = listar((p.carpeta)(modo::encendido()));
         let (todos, activo) = (self.personajes.numeros(), modo::personaje());
-        let siguiente = todos.iter().find(|&&n| n > activo).or(todos.first()).copied().unwrap_or(0);
+        let siguiente = if hacia > 0 {
+            todos.iter().find(|&&n| n > activo).or(todos.first())
+        } else {
+            todos.iter().rfind(|&&n| n < activo).or(todos.last())
+        };
+        let siguiente = siguiente.copied().unwrap_or(0);
         if siguiente == activo || !self.usar_personaje(e, siguiente) {
             return;
         }

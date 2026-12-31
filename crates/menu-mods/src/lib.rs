@@ -43,7 +43,8 @@ pub use jugabilidad::{
 };
 pub use medidas::{acomodar_menu, cuadro_medidas};
 pub use personajes::{
-    cuadro_personajes, elegir_personaje, habilitar_personajes, personaje_nuevo, Partidas,
+    con_la_ultima, cuadro_personajes, elegir_personaje, habilitar_personajes, mando_personajes, personaje_nuevo,
+    Partidas,
 };
 
 use engine_core::{args, Engine};

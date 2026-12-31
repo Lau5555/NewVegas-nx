@@ -26,7 +26,10 @@ use engine::engine_typed::interface::menu_selection::start_confirm_new_game;
 use engine::prelude::*;
 use engine::units::fallout_interface::startmenu::{
     start_menu_choose_settings, start_menu_create_inner, start_menu_create_menu_elements,
-    start_menu_do_click, start_menu_do_idle, StartMenu,
+    start_menu_do_click, start_menu_do_gamepad, start_menu_do_idle, StartMenu,
+};
+use engine::units::fallout_interface::startmenu_p2::{
+    start_menu_set_save_game_screenshot, start_menu_update_highlighted_save_game_info,
 };
 
 /// The row in [`crate::fixes::FIXES`]. `install` also registers [`menu_mods::ABRIR`],
@@ -40,9 +43,12 @@ pub const FIX: Fix = Fix {
         0x007c_baf0,
         0x007c_c6e0,
         0x007c_e9b0,
+        0x007c_efc0,
         0x007c_f9a0,
         0x007d_0700,
         0x007d_32b0,
+        0x007d_4df0,
+        0x007d_51a0,
     ],
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
               turned on and off and put in order, Settings gets a Language page for the texts \
@@ -65,6 +71,12 @@ fn install(e: &mut Engine) {
     let (at, f) = engine::entry!(0x007d_0700, choose_settings());
     e.register(at, f);
     let (at, f) = engine::entry!(0x007d_32b0, confirm_new_game());
+    e.register(at, f);
+    let (at, f) = engine::entry!(0x007c_efc0, do_gamepad(Ptr<StartMenu>, i32, u32) -> bool);
+    e.register(at, f);
+    let (at, f) = engine::entry!(0x007d_4df0, show_highlighted_save(Ptr<StartMenu>));
+    e.register(at, f);
+    let (at, f) = engine::entry!(0x007d_51a0, show_screenshot(Ptr<StartMenu>, u32) -> bool);
     e.register(at, f);
     if !e.is_registered(menu_mods::ABRIR) {
         let (_, f) = engine::entry!(0x7ff0_0d50, open_mods());
@@ -131,6 +143,23 @@ fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
     {
         start_menu_do_click(e, this, code, tile);
     }
+}
+
+fn do_gamepad(e: &mut Engine, this: Ptr<StartMenu>, button: i32, unused: u32) -> bool {
+    menu_mods::mando_personajes(e, this.addr(), button) || start_menu_do_gamepad(e, this, button, unused)
+}
+
+/// With the character's row highlighted, the picture and the data are those of its newest save.
+fn show_highlighted_save(e: &mut Engine, this: Ptr<StartMenu>) {
+    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_update_highlighted_save_game_info(e, this));
+}
+
+/// The menu asks for the picture half a second later, by what is highlighted (`entry` 0).
+fn show_screenshot(e: &mut Engine, this: Ptr<StartMenu>, entry: u32) -> bool {
+    if entry != 0 {
+        return start_menu_set_save_game_screenshot(e, this, entry);
+    }
+    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_set_save_game_screenshot(e, this, 0))
 }
 
 fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {

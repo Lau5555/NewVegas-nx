@@ -12,6 +12,7 @@ const FILA: u32 = 0x910;
 const CARGAR: u32 = 0x902;
 const VACIADA: u32 = 0x4000;
 const TABLA: u32 = 0x0100_0000;
+const RESALTADA: u32 = 0x4010;
 
 thread_local! {
     static CARPETA: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
@@ -89,10 +90,17 @@ fn abierto(nombre: &str) -> (Prueba, Rc<Cell<(u32, u32)>>) {
     e.register_double(PRIMERA_FILA, |_, _| RetVal::into_ret(FILA));
     e.register_double(TIENE_FILA, |_, a| RetVal::into_ret(u32::from(a[1] == FILA || a[1] == FILA + 1)));
     e.register_double(DATO_DE_FILA, |_, a| RetVal::into_ret(if a[1] == FILA { 0 } else { 0x77u32 }));
-    for a in [PARTIDAS_FILTRAR, MOSTRAR_RESALTADA, VACIADA, VACIADA + 1] {
+    for a in [PARTIDAS_FILTRAR, MOSTRAR_RESALTADA, SONIDO, VACIADA] {
         e.register_double(a, |_, _| RetVal::into_ret(0u32));
     }
-    e.put_vtable(TABLA, &[VACIADA + 1, 0, 0, 0, 0, 0, 0, VACIADA]);
+    let resaltada = Rc::new(Cell::new(0));
+    let r = resaltada.clone();
+    e.register_double(VACIADA + 1, move |_, a| {
+        r.set(a[1]);
+        RetVal::into_ret(1u32)
+    });
+    e.register_double(RESALTADA, move |_, _| RetVal::into_ret(resaltada.get()));
+    e.put_vtable(TABLA, &[VACIADA + 1, RESALTADA, 0, 0, 0, 0, 0, VACIADA]);
     e.mem.set_u32(menu + LISTA_PARTIDAS, TABLA);
     inmersivo::leer_partidas(e);
     cuenta.set((0, 0));
@@ -144,7 +152,7 @@ fn cada_personaje_tiene_su_lugar_y_se_pasa_de_uno_a_otro() {
 
     // La fila dice de quién son; una vez puesta, no se toca más.
     p.cuadro();
-    assert_eq!(p.texto(FILA), b"Character: \xcd\xf1igo (2 of 2)");
+    assert_eq!(p.texto(FILA), b"< \xcd\xf1igo (2 of 2) >");
     assert_eq!(p.numero(FILA, HABILITADA), 1);
     p.m.borrow_mut().textos.clear();
     p.cuadro();
@@ -170,7 +178,7 @@ fn cada_personaje_tiene_su_lugar_y_se_pasa_de_uno_a_otro() {
     assert_eq!((p.e.mem.u32(menu + PARTIDA_ELEGIDA), p.numero(CARGAR, HABILITADA)), (0, 1));
     p.m.borrow_mut().numeros.clear();
     p.cuadro();
-    assert_eq!(p.texto(FILA), b"Character: Ana (1 of 2)");
+    assert_eq!(p.texto(FILA), b"< Ana (1 of 2) >");
 
     // Sin lugar para otro, la partida nueva sigue con las de ahora y el próximo menú lo dice.
     ENTRA.set(false);
@@ -193,6 +201,65 @@ fn cada_personaje_tiene_su_lugar_y_se_pasa_de_uno_a_otro() {
 }
 
 #[test]
+fn izquierda_y_derecha_cambian_y_la_fila_muestra_la_ultima_partida() {
+    let _solo = un_solo_modo();
+    let (mut p, _) = abierto("personajes-mando");
+    let (menu, lista) = (p.menu, p.menu + LISTA_PARTIDAS);
+    // Con un solo personaje, el mando sigue siendo del juego.
+    p.e.vcall(lista, RESALTAR, &args![FILA]);
+    assert!(!p.s.mando_personajes(&mut p.e, menu, DERECHA));
+
+    for (n, carpeta) in ["", "Personaje 1", "Personaje 2"].into_iter().enumerate() {
+        guardar(carpeta, "Save 1.fos", &[b'A' + n as u8], n as u64);
+    }
+    p.s.personajes.usado = [Some(0), None];
+    p.s.revisar_personajes(&mut p.e, &PARTIDAS);
+    assert_eq!(modo::personaje(), 0);
+    p.e.vcall(lista, RESALTAR, &args![0u32]);
+    p.cuadro();
+    assert_eq!(p.e.vcall(lista, FILA_RESALTADA, &args![]).u32(), FILA, "queda resaltada al abrir");
+    for (boton, quien) in [(DERECHA, 1), (DERECHA, 2), (DERECHA, 0), (IZQUIERDA, 2), (IZQUIERDA, 1), (IZQUIERDA, 0)] {
+        assert!(p.s.mando_personajes(&mut p.e, menu, boton));
+        p.cuadro();
+        assert_eq!(modo::personaje(), quien);
+        // El juego vuelve a armar la página, con la fila apagada.
+        p.m.borrow_mut().numeros.remove(&(FILA, HABILITADA));
+        p.cuadro();
+        assert!(p.texto(FILA).starts_with(&[b'<', b' ', b'A' + quien as u8, b' ']));
+    }
+    assert!(!p.s.mando_personajes(&mut p.e, menu, 1), "arriba y abajo son del juego");
+
+    // La lista: la fila, la partida más nueva y otra.
+    let filas = [(FILA, 0), (FILA + 1, 0x77), (FILA + 2, 0x88)].map(|(tile, dato)| {
+        let x = p.e.mem.alloc(8);
+        p.e.mem.set_u32(x, tile);
+        p.e.mem.set_u32(x + DATO, dato);
+        x
+    });
+    let nodos = [lista + 4, p.e.mem.alloc(8), p.e.mem.alloc(8)];
+    for i in 0..3 {
+        p.e.mem.set_u32(nodos[i], filas[i]);
+        p.e.mem.set_u32(nodos[i] + 4, nodos.get(i + 1).copied().unwrap_or(0));
+    }
+    let borrar = p.e.mem.u32(menu + BOTON_SUBIR);
+    p.m.borrow_mut().numeros.insert((borrar, TARGET), 1);
+    assert_eq!(con_la_ultima(&mut p.e, menu, |e| e.mem.u32(filas[0] + DATO)), 0x77);
+    assert_eq!((p.e.mem.u32(filas[0] + DATO), p.numero(borrar, TARGET)), (0, 0), "queda como estaba");
+
+    // Con otra fila, guardando o sin partidas, lo del juego.
+    p.m.borrow_mut().banderas = MODO_GUARDAR;
+    assert_eq!(con_la_ultima(&mut p.e, menu, |e| e.mem.u32(filas[0] + DATO)), 0);
+    p.m.borrow_mut().banderas = 0;
+    p.e.vcall(lista, RESALTAR, &args![FILA + 1]);
+    assert_eq!(con_la_ultima(&mut p.e, menu, |e| e.mem.u32(filas[0] + DATO)), 0);
+    assert!(!p.s.mando_personajes(&mut p.e, menu, DERECHA));
+    p.e.vcall(lista, RESALTAR, &args![FILA]);
+    p.e.mem.set_u32(nodos[0] + 4, 0);
+    assert_eq!(con_la_ultima(&mut p.e, menu, |e| e.mem.u32(filas[0] + DATO)), 0);
+    assert!(modo::elegir_personaje(0, JUEGO));
+}
+
+#[test]
 fn el_nombre_sale_de_la_partida_y_entra_en_la_fila() {
     let _solo = un_solo_modo();
     let c = cabecera(b"Ana");
@@ -207,7 +274,7 @@ fn el_nombre_sale_de_la_partida_y_entra_en_la_fila() {
     let ranura = |numero, nombre: &[u8]| Ranura { numero, nombre: nombre.to_vec(), fecha: SystemTime::UNIX_EPOCH };
     for l in [None, Some(Lengua::Espanol), Some(Lengua::Frances), Some(Lengua::Italiano), Some(Lengua::Aleman)] {
         let f = frases(l);
-        for t in [f.personaje, f.nuevo, f.de, f.fallo] {
+        for t in [f.nuevo, f.de, f.fallo] {
             assert!(!latin(t).contains(&b'?') && !t.contains("  "), "{t}");
         }
         let mut p = Personajes::nuevo();
@@ -216,6 +283,6 @@ fn el_nombre_sale_de_la_partida_y_entra_en_la_fila() {
         // El que está en uso todavía no guardó.
         p.ranuras.remove(0);
         assert!(p.varios() && p.fila(f).len() <= LARGO);
-        assert!(p.fila(f).ends_with(latin(&format!("{} (1 {} 2)", f.nuevo, f.de)).as_slice()));
+        assert!(p.fila(f).ends_with(latin(&format!("{} (1 {} 2) >", f.nuevo, f.de)).as_slice()));
     }
 }

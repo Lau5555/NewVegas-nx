@@ -1587,6 +1587,15 @@ static MEDIDAS: [std::sync::atomic::AtomicU64; 5] = [
     std::sync::atomic::AtomicU64::new(0),
 ];
 
+/// Si las cuentas de búsquedas y lecturas van a `log.txt` (`NVSW_CUENTAS_ARCHIVOS=1`; apagado). Cada renglón abre,
+/// escribe y cierra el archivo de la SD dentro de una llamada de plataforma, con el candado del núcleo tomado: en la
+/// b285 `main` esperó 45 y 73 ms por ese candado en plena pelea, y las búsquedas en sí no pasaban de 21.
+#[cfg(target_os = "horizon")]
+fn cuentas_al_registro() -> bool {
+    static SI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SI.get_or_init(|| std::env::var("NVSW_CUENTAS_ARCHIVOS").is_ok_and(|v| v.trim() == "1"))
+}
+
 fn medir_busqueda(comodin: bool, tardo: std::time::Duration) {
     use std::sync::atomic::Ordering::Relaxed;
     let (cuantas, ns) = if comodin { (2, 3) } else { (0, 1) };
@@ -1594,7 +1603,7 @@ fn medir_busqueda(comodin: bool, tardo: std::time::Duration) {
     MEDIDAS[ns].fetch_add(tardo.as_nanos() as u64, Relaxed);
     let total = MEDIDAS[0].load(Relaxed) + MEDIDAS[2].load(Relaxed);
     #[cfg(target_os = "horizon")]
-    if total % 200 == 0 {
+    if total % 200 == 0 && cuentas_al_registro() {
         let ms = |i: usize| MEDIDAS[i].load(Relaxed) as f64 / 1e6;
         let linea = format!(
             "[engine-platform] bloque 96: FindFirstFileA sin comodín {} ({:.1} ms en total, {} del «no está» guardado), con comodín {} ({:.1} ms en total, {} del listado guardado)\n",
@@ -2635,7 +2644,7 @@ fn contar_106(perfil: bool, de_cache: bool) {
     }
     let total = n.fetch_add(1, Relaxed) + 1;
     #[cfg(target_os = "horizon")]
-    if total % 2000 == 0 {
+    if total % 2000 == 0 && cuentas_al_registro() {
         let linea = format!(
             "[engine-platform] bloque 106: lecturas de .ini {} ({} desde la caché), atributos del disco {} ({} desde la caché); el índice contestó {}, la SD tardó {} ms\n",
             PERFIL_N.load(Relaxed), PERFIL_CACHE.load(Relaxed), ATRIB_N.load(Relaxed), ATRIB_CACHE.load(Relaxed),
@@ -2666,7 +2675,7 @@ fn contar_busqueda(comodin: bool, de_cache: bool) {
     }
     let n = BUSQUEDAS.fetch_add(1, Relaxed) + 1;
     #[cfg(target_os = "horizon")]
-    if n % 2000 == 0 {
+    if n % 2000 == 0 && cuentas_al_registro() {
         let linea = format!(
             "[engine-platform] bloque 95: FindFirstFileA sin comodín {n} ({} desde la caché de «no está»), con comodín {}\n",
             BUSQUEDAS_CACHE.load(Relaxed),

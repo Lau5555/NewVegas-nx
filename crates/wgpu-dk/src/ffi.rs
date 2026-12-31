@@ -227,6 +227,8 @@ unsafe extern "C" {
     pub fn dkp_barrier_stats(out: *mut u64);
     pub fn dkp_bind_stats(out: *mut u64);
     pub fn dkp_program_stats(out: *mut u64);
+    /// Estado, listas, trozos y bytes de `native/ctrl_chunks.h`.
+    pub fn dkp_ctrl_stats(out: *mut u64);
     pub fn dkp_compression_stats(out: *mut u64);
     /// Tamaño, y 0 al no entrar, 1 si entró al soltar los bloques guardados, 2 si tampoco.
     pub fn dkp_set_refusal_hook(aviso: extern "C" fn(u64, i32));

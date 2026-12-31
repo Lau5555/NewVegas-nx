@@ -121,6 +121,23 @@ fn mandar(listas: Vec<Vec<Comando>>) -> u64 {
             let (total, pico, esperas, sin_lugar) = memoria::resumen_trozos();
             crate::marca(&format!("[trozos] {total} de 1 MiB, pico {pico}, {esperas} esperas a la GPU, {sin_lugar} escrituras sin lugar"));
         }
+        #[cfg(target_os = "horizon")]
+        {
+            let mut t = [0u64; 4];
+            // SAFETY: dkp_ctrl_stats writes exactly four counters.
+            unsafe { crate::ffi::dkp_ctrl_stats(t.as_mut_ptr()) };
+            let estado = match t[0] {
+                1 => "activo",
+                2 => "apagado",
+                _ => "sin usar: la biblioteca no es la esperada",
+            };
+            crate::marca(&format!(
+                "[trozos-deko] {estado} (NVSW_TROZOS_DEKO): envio={n} listas={} trozos={} KiB={}",
+                t[1],
+                t[2],
+                t[3] >> 10
+            ));
+        }
         let (hechos, fallidos) = crate::pipelines::resumen();
         let (leidos, compilados, seg) = crate::shader_cache::resumen();
         #[allow(unused_mut)]

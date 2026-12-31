@@ -22,6 +22,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=native/bridge.c");
+    println!("cargo:rerun-if-changed=native/ctrl_chunks.h");
     println!("cargo:rerun-if-changed=native/overlay.h");
     println!("cargo:rerun-if-changed=native/reserva.h");
     println!("cargo:rerun-if-changed=native/teclado.h");

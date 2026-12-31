@@ -8,6 +8,7 @@
 #include <string.h>
 #include <switch.h>
 #include <stddef.h>
+#include "ctrl_chunks.h"
 #include "overlay.h"
 #include "reserva.h"
 #include "teclado.h"
@@ -597,6 +598,7 @@ static DkResult device_alloc(void *user, size_t alignment, size_t size, void **o
     // As deko3d's default callback.
     size = (size + alignment - 1) & ~(alignment - 1);
     *out = aligned_alloc(alignment, size);
+    ctrl_note_alloc(*out, size);
     return *out ? DkResult_Success : DkResult_OutOfMemory;
 }
 
@@ -826,6 +828,7 @@ void *dkp_open(void) {
         free(ctx);
         return NULL;
     }
+    ctrl_check(ctx->device);
 
     const uint32_t image_bytes = image_descriptor_count * sizeof(DkImageDescriptor);
     const uint32_t sampler_bytes = sampler_descriptor_count * sizeof(DkSamplerDescriptor);
@@ -1320,6 +1323,13 @@ void dkp_program_stats(uint64_t *out) {
         out[i] = __atomic_load_n(&program_stats[i], __ATOMIC_RELAXED);
 }
 
+// `ctrl_chunks.h`: its state, command buffers that had chunks deko3d would lose, those chunks, their bytes.
+void dkp_ctrl_stats(uint64_t *out) {
+    out[0] = (uint64_t)__atomic_load_n(&ctrl_state, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < 3; ++i)
+        out[1 + i] = __atomic_load_n(&ctrl_stats[i], __ATOMIC_RELAXED);
+}
+
 // The shared program of a DKSH image that check_dksh accepted: the one there is, or a new one. False: no memory, or
 // deko3d refused it.
 static bool shared_program(Context *ctx, const uint8_t *dksh, size_t size, DkStage stage, DkShader *out) {
@@ -1739,6 +1749,7 @@ void dkp_cmd_free(void *ptr) {
         return;
     uint64_t started = armGetSystemTick();
     Context *ctx = cmd->ctx;
+    ctrl_release(cmd->buffer);
     dkCmdBufDestroy(cmd->buffer);
     for (uint32_t i = 0; i < cmd->arena_count; ++i) {
         mutexLock(&ctx->alloc_lock);
@@ -2637,6 +2648,7 @@ static void clear_swapchain_images(Context *ctx, const DkImage *const *images, u
             queue_healthy_locked(ctx); // marks the queue lost if the clear faulted
         }
         mutexUnlock(&ctx->queue_lock);
+        ctrl_release(buffer);
         dkCmdBufDestroy(buffer);
     }
     destroy_memory(memory, gpu_flags);

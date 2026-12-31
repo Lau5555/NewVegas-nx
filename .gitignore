@@ -11,6 +11,8 @@ nv-rs-*.txt
 *.nif
 *.kf
 *.dds
+# Dibujada por switch/logo/dibujar.py, sin nada del juego.
+!/switch/logo/loading_screen_nvrs.dds
 *.ogg
 *.mp3
 *.wav

@@ -1866,6 +1866,23 @@ fn preparar_actualizador() {
     log(&format!("[actualizador] {}: corre {ruta:?}", if listo { "listo" } else { "sin página" }));
 }
 
+/// La pantalla del arranque con los créditos y el aviso del port, antes de «PLEASE STAND BY». Se dibuja con
+/// `switch/logo/dibujar.py` y se deja una sola vez en la carpeta propia. `NVSW_LOGO_PORT=0` la saca.
+fn preparar_pantalla_propia() {
+    const IMAGEN: &[u8] = include_bytes!("../../../../switch/logo/loading_screen_nvrs.dds");
+    if std::env::var("NVSW_LOGO_PORT").is_ok_and(|v| v.trim() == "0") {
+        return log("[logos] la pantalla del port, apagada (NVSW_LOGO_PORT=0)");
+    }
+    let puesta = host::own_folder().and_then(|own| {
+        let ruta = own.join("loading_screen_nvrs.dds");
+        engine_core::logos::instalar(&ruta, IMAGEN).map_err(|e| format!("{}: {e}", ruta.display()))
+    });
+    match puesta {
+        Ok(()) => log("[logos] la pantalla del port, lista"),
+        Err(e) => log(&format!("[logos] sin la pantalla del port: {e}")),
+    }
+}
+
 /// Bloque 111: el modo rápido de CPU de libnx mientras el juego carga (como `boost.rs` de
 /// horizon-nx, que midió 174 s → 88 s). `appletSetCpuBoostMode(FastLoad)` sube la CPU de 1020 a
 /// 1785 MHz y baja la GPU al mínimo, así que sólo se usa en el arranque, el menú principal y las
@@ -2224,6 +2241,7 @@ fn main() {
     preparar_mods(&data);
     preparar_idioma(&data);
     preparar_actualizador();
+    preparar_pantalla_propia();
     // b275: los símbolos de la Switch (L, R, ZL, ZR, +, − y las palancas), antes de que el juego
     // cree la primera textura. `NVSW_SIMBOLOS=0` deja los de Xbox.
     if std::env::var("NVSW_SIMBOLOS").is_ok_and(|v| v.trim() == "0") {

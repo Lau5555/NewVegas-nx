@@ -388,6 +388,9 @@ fn real_path(path: &[u8]) -> std::path::PathBuf {
 /// `CafÃ©.esp` is listed as `43 61 66 C3 A9 2E ...`, which as UTF-8 is `Café.esp`) opens.
 #[cfg(not(windows))]
 fn real_path(path: &[u8]) -> std::path::PathBuf {
+    if let Some(real) = engine_core::logos::archivo(path) {
+        return real.to_path_buf();
+    }
     if let Some(mods) = mods_carpeta::capa() {
         let k = key(path);
         if mods.oculto(&k) {
@@ -2491,6 +2494,10 @@ fn recordar_ausente(k: &[u8], cambios: u64, code: u32) {
 /// ([`crate::indice`]); `None`: lo dice el disco.
 #[cfg(not(windows))]
 fn indice_sd(path: &[u8]) -> Option<crate::indice::Hay> {
+    // La pantalla propia del arranque no está en `Data`.
+    if engine_core::logos::archivo(path).is_some() {
+        return Some(crate::indice::Hay::Archivo);
+    }
     static ENCENDIDO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static INDICE: crate::indice::Indice = crate::indice::Indice::nuevo();
     if !*ENCENDIDO

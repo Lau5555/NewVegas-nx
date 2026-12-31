@@ -1744,6 +1744,26 @@ fn add_load_screen(e: &mut Engine, this: Ptr<LoadingMenu>, add: u32, screen: u32
     });
 }
 
+/// La pantalla con los créditos y el aviso del port ([`engine_core::logos::PANTALLA`]), que el juego no tiene.
+fn pantalla_propia(e: &mut Engine, this: Ptr<LoadingMenu>) {
+    e.with_stack(0x20, |e, name| {
+        e.mem.write(name.addr(), engine_core::logos::PANTALLA);
+        e.mem
+            .set_u8(name.addr() + engine_core::logos::PANTALLA.len() as u32, 0);
+        e.call(
+            STRING_FORMAT,
+            &args![
+                string_buffer(this),
+                SCREEN_PATH_FORMAT,
+                LOADING_DIRECTORY,
+                name.addr()
+            ],
+        );
+    });
+    let screen = new_load_screen(e, this);
+    add_load_screen(e, this, LIST_ADD, screen);
+}
+
 // Translated from 0078a5a0 (decompiled, FalloutNV.exe 1.4.0.525)
 /// `LoadingMenu::MakeLoadScreenList` (Xbox PDB): rebuilds `LoadScreens`.
 /// A non-empty list is cleared first. On the initial load (and no XUI) it
@@ -1776,6 +1796,9 @@ pub fn loading_menu_make_load_screen_list(e: &mut Engine, this: Ptr<LoadingMenu>
             e.mem.set_i32(index.addr(), start);
             while e.mem.i32(index.addr()) < 5 {
                 let position = e.mem.i32(index.addr());
+                if position == 3 && engine_core::logos::con_pantalla() {
+                    pantalla_propia(e, this);
+                }
                 let directory = if position == 4 {
                     MAIN_DIRECTORY
                 } else {

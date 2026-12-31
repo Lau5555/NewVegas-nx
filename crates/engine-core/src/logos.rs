@@ -6,6 +6,7 @@
 //!
 //! `NVSW_LOGOS_BOTON=0` lo apaga.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -74,9 +75,84 @@ pub fn apretado() -> bool {
     encendido() && LOGOS.apretado(ahora())
 }
 
+/// La pantalla propia, antes de «PLEASE STAND BY»: quiénes hicieron nv-rs y el port, y el aviso. Es el nombre que el
+/// juego pone en la ruta, en `Data\\Textures\\Interface\\Loading`, sin tocar `Data`: el archivo está en la carpeta del port.
+pub const PANTALLA: &[u8] = b"loading_screen_nvrs";
+
+/// El archivo de la pantalla propia. Sin él, el arranque queda como el del juego.
+static ARCHIVO: OnceLock<PathBuf> = OnceLock::new();
+
+/// Deja `imagen` en `ruta` (sólo escribe si falta o es otra) y agrega la pantalla.
+pub fn instalar(ruta: &Path, imagen: &[u8]) -> std::io::Result<()> {
+    if !std::fs::read(ruta).is_ok_and(|esta| esta == imagen) {
+        if let Some(carpeta) = ruta.parent() {
+            std::fs::create_dir_all(carpeta)?;
+        }
+        std::fs::write(ruta, imagen)?;
+    }
+    let _ = ARCHIVO.set(ruta.to_path_buf());
+    Ok(())
+}
+
+/// El menú de carga: si hay pantalla propia para poner.
+pub fn con_pantalla() -> bool {
+    ARCHIVO.get().is_some()
+}
+
+/// Los archivos: si la ruta del juego es la de la pantalla propia, dónde está de verdad.
+pub fn archivo(ruta: &[u8]) -> Option<&'static Path> {
+    let real = ARCHIVO.get()?;
+    es_la_pantalla(ruta).then_some(real.as_path())
+}
+
+fn es_la_pantalla(ruta: &[u8]) -> bool {
+    let nombre = ruta
+        .rsplit(|&b| b == b'\\' || b == b'/')
+        .next()
+        .unwrap_or(ruta);
+    nombre.len() == PANTALLA.len() + 4
+        && nombre[..PANTALLA.len()].eq_ignore_ascii_case(PANTALLA)
+        && nombre[PANTALLA.len()..].eq_ignore_ascii_case(b".dds")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_pantalla_propia_por_su_nombre() {
+        assert!(es_la_pantalla(
+            b"C:\\Data\\Textures\\Interface\\Loading\\Loading_Screen_NVRS.dds"
+        ));
+        assert!(es_la_pantalla(
+            b"data/textures/interface/loading/loading_screen_nvrs.dds"
+        ));
+        assert!(!es_la_pantalla(
+            b"Data\\Textures\\Interface\\Loading\\loading_screen01.dds"
+        ));
+        assert!(!es_la_pantalla(b"Data\\otra_loading_screen_nvrs.dds"));
+        assert!(!es_la_pantalla(b"Data\\loading_screen_nvrs.dds\\algo"));
+        assert!(!es_la_pantalla(b""));
+    }
+
+    #[test]
+    fn instalar_escribe_una_vez_y_corrige() {
+        let ruta = std::env::temp_dir().join(format!("nvrs-logo-{}.dds", std::process::id()));
+        let _ = std::fs::remove_file(&ruta);
+        assert!(!con_pantalla() && archivo(b"loading_screen_nvrs.dds").is_none());
+        // Si no se puede escribir, no hay pantalla.
+        assert!(instalar(&std::env::current_exe().unwrap().join("no"), b"uno").is_err());
+        assert!(!con_pantalla());
+        instalar(&ruta, b"uno").unwrap();
+        let fecha = std::fs::metadata(&ruta).unwrap().modified().unwrap();
+        instalar(&ruta, b"uno").unwrap();
+        assert_eq!(std::fs::metadata(&ruta).unwrap().modified().unwrap(), fecha);
+        instalar(&ruta, b"dos").unwrap();
+        assert_eq!(std::fs::read(&ruta).unwrap(), b"dos");
+        assert_eq!(archivo(b"X\\loading_screen_nvrs.dds"), Some(ruta.as_path()));
+        assert!(archivo(b"X\\loading_screen01.dds").is_none());
+        std::fs::remove_file(&ruta).unwrap();
+    }
 
     #[test]
     fn un_boton_con_los_logos_los_saltea() {

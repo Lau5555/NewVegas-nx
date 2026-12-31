@@ -55,6 +55,15 @@ pub struct Muestra {
     pub aceleracion: Vec3,
 }
 
+impl Muestra {
+    /// Cuánto se sacude la mano, sin la gravedad: 0 quieta.
+    pub(crate) fn sacudida(&self) -> f32 {
+        let [x, y, z] = aplicar_a(self.direccion, self.aceleracion);
+        // Quieto, el sensor marca (0, 0, -1) en el mundo.
+        punto([x, y, z + 1.0], [x, y, z + 1.0]).sqrt()
+    }
+}
+
 /// Lo que sale de cada lectura.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Salida {

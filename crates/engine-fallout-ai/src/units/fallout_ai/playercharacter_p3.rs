@@ -1656,10 +1656,32 @@ fn la_izquierda_toca(e: &mut Engine, this: Ptr<PlayerCharacter>) -> bool {
         leaf::word_at_0(e, this.byte_add(0x634))
     ) != 0
         && e.get(this, PlayerCharacter::eGrabType) == 1;
+    if lleva && se_levanto(e, this) {
+        e.call(0x0096_1280, &engine_core::args![this]);
+        e.mem.set_u8(FLAG_011E0D5C, 0);
+        return false;
+    }
+    if mando_mano::gestos::derribo() {
+        // Recién derribado tarda en caer: se prueba en cada cuadro hasta tenerlo.
+        if lleva {
+            mando_mano::gestos::publicar_derribo(false);
+        } else if mando_mano::gestos::agarrando() && hay_que_agarrar(e) {
+            return true;
+        }
+    }
     let arma = mando_mano::gestos::arma();
     let libre = arma.otra_libre && !arma.guardada;
     mando_mano::gestos::publicar_agarrable(libre && (lleva || hay_que_agarrar(e)));
     mando_mano::gestos::tocar_agarre(lleva)
+}
+
+/// Si lo que lleva la mano es alguien vivo que ya se paró: moverlo de pie traba la física.
+fn se_levanto(e: &mut Engine, this: Ptr<PlayerCharacter>) -> bool {
+    let otro = e.get(this, PlayerCharacter::pGrabbedObject).addr();
+    otro != 0
+        && e.vcall(otro, 0x100, &args![]).bool()
+        && !e.vcall(otro, 0x22c, &args![0u32]).bool()
+        && !e.call(0x0088_4560, &args![otro]).bool()
 }
 
 /// Si lo que se mira se puede agarrar: las cuentas de [`fn_0095f6c0`] y la del tipo de cuerpo de

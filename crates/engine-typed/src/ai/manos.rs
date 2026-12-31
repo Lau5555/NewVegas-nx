@@ -34,6 +34,14 @@ const RANURA_DEL_ATAQUE: u32 = 4;
 const ANTES_DE_SOLTAR: f64 = 0.1;
 /// En `ucControlsDisabled`: un guion no deja pelear.
 const PELEAR: u32 = 8;
+/// Desde esta condición, en %, el arma atraviesa: por debajo el juego ya le baja el daño.
+const ATRAVIESA: f32 = 75.0;
+/// Hasta dónde llega la mano para derribar a alguien de un tirón.
+const AL_ALCANCE: f32 = 130.0;
+/// Lo que pesa el tirón para el juego, en daño: lo mismo que usa al derribar de un golpe.
+const FUERZA_DEL_TIRON: i32 = 5;
+/// El tipo de ficha de una persona; las criaturas tienen otro.
+const PERSONA: u8 = 0x2a;
 const INVERTIR_Y: u32 = 0x011e_0a5c + 4;
 
 /// El hueso que lleva el arma y cuánto se corre en el mundo.
@@ -80,6 +88,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         soltar(e, this);
     }
     golpear(e, this, arma);
+    derribar(e, this);
     let vista = gestos::tomar_vista();
     if let Some([giro, cabeceo]) = vista.filter(|_| e.mem.u32(VATS_MODE) == 0) {
         typed_call!(
@@ -122,17 +131,183 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
         if haciendo != -1 {
             return;
         }
+        let fuerte = golpe == Fuerza::Fuerte;
+        let otros = atravesados(e, this, arma);
         typed_call!(
             FAMILY,
             0x0089_9200,
             super::actor_p3::fn_00899200(
                 e,
                 crate::word_as(this),
-                crate::word_as(u32::from(golpe == Fuerza::Fuerte)),
+                crate::word_as(u32::from(fuerte)),
                 crate::word_as(1u32)
             )
         );
+        for otro in otros.into_iter().filter(|&otro| otro != 0) {
+            typed_call!(
+                FAMILY,
+                0x0089_9cb0,
+                super::actor_p3::actor_combat_hit(
+                    e,
+                    crate::word_as(this),
+                    crate::word_as(otro),
+                    u8::from(fuerte),
+                    Ptr::new(0),
+                    0
+                )
+            );
+        }
     }
+}
+
+/// A quién más alcanza el golpe después del primero, con un arma de mano en buena condición. Sólo
+/// enemigos: a un compañero o a quien no pelea no le llega de rebote.
+fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 2] {
+    if !(arma.una_mano || arma.dos_manos) || condicion(e, this) < ATRAVIESA {
+        return [0; 2];
+    }
+    let primero = typed_call!(
+        FAMILY,
+        0x0089_90f0,
+        super::actor_p3::fn_008990f0(e, crate::word_as(this))
+    );
+    if primero == 0 {
+        return [0; 2];
+    }
+    let ficha = arma_en_uso(e, this);
+    let crudo = typed_call!(
+        crate::forms::FAMILY,
+        0x0064_47f0,
+        crate::forms::fields::combatformulas_read_f32_at_fc(e, crate::word_as(ficha))
+    );
+    let alcance = typed_call!(
+        crate::forms::FAMILY,
+        0x0064_63e0,
+        crate::forms::entry_conditions::combat_formulas_calc_weapon_reach(e, crate::word_as(crudo))
+    );
+    let escala = typed_call!(
+        crate::cell_refs::FAMILY,
+        0x0056_7400,
+        crate::cell_refs::refr_ownership::scale(e, crate::word_as(this))
+    );
+    let alcance = (escala as f64 * alcance as f64) as f32;
+    super::run_009a6050::tambien_alcanza(e, this.addr(), primero, alcance)
+        .map(|otro| if otro != 0 && es_enemigo(e, this, otro) { otro } else { 0 })
+}
+
+/// La condición del arma en uso, en %. La que no se gasta cuenta como nueva.
+fn condicion(e: &mut Engine, this: Ptr<PlayerCharacter>) -> f32 {
+    let proceso = e.get(this, PlayerCharacter::pCurrentProcess).addr();
+    if proceso == 0 {
+        return 0.0;
+    }
+    let item = e.vcall(proceso, 0x148, &args![]).u32();
+    if item == 0 {
+        return 0.0;
+    }
+    let salud = typed_call!(
+        crate::forms::FAMILY,
+        0x004b_cdb0,
+        crate::forms::component_queries::item_change_get_item_health(e, Ptr::new(item), true)
+    );
+    if salud < 0.0 {
+        100.0
+    } else {
+        salud
+    }
+}
+
+fn es_enemigo(e: &mut Engine, this: Ptr<PlayerCharacter>, otro: u32) -> bool {
+    if es_fantasma(e, otro) {
+        return false;
+    }
+    e.with_stack(4, |e, reaccion| {
+        e.mem.set_u32(reaccion.addr(), 0);
+        typed_call!(
+            FAMILY,
+            0x008b_06d0,
+            super::actor_reactions::should_attack_actor(
+                e,
+                Ptr::new(otro),
+                crate::word_as(this),
+                false,
+                crate::word_as(reaccion),
+                true
+            )
+        )
+    })
+}
+
+fn es_fantasma(e: &mut Engine, actor: u32) -> bool {
+    typed_call!(FAMILY, 0x008a_ce90, super::actor_life_state::is_ghost(e, Ptr::new(actor))) != 0
+}
+
+/// Con ZL apretado y un tirón de la izquierda, la persona de pie que se mira se cae hacia el
+/// jugador; ya caída, la mano la agarra como a un cuerpo.
+fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    if !gestos::tomar_tiron()
+        || e.mem.u32(VATS_MODE) != 0
+        || typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PELEAR)
+        )
+    {
+        return;
+    }
+    let otro = typed_call!(
+        crate::interface::FAMILY,
+        0x0070_3350,
+        crate::interface::interface_cpp::fn_00703350(e)
+    );
+    if otro == 0 || otro == this.addr() || !se_puede_derribar(e, otro) {
+        return;
+    }
+    let mio = lugar(e, this.addr());
+    let suyo = lugar(e, otro);
+    let [x, y, _] = resta(suyo, mio);
+    let lejos = x.hypot(y);
+    if !(1.0..=AL_ALCANCE).contains(&lejos) {
+        return;
+    }
+    let enemigo = es_enemigo(e, this, otro);
+    // El empuje sale de detrás de la persona: cae hacia el jugador.
+    let desde = [suyo[0] + x / lejos * 50.0, suyo[1] + y / lejos * 50.0, suyo[2]];
+    let velocidad = e.call(0x0064_6580, &args![otro + 0xa4, FUERZA_DEL_TIRON]).f32();
+    let proceso = e.mem.u32(otro + 0x68);
+    e.vcall(proceso, 0x418, &args![otro, desde[0], desde[1], desde[2], velocidad]);
+    gestos::publicar_derribo(true);
+    if !enemigo {
+        // Es una agresión: la víctima se enoja y los testigos también cuentan.
+        typed_call!(
+            FAMILY,
+            0x008c_0460,
+            super::actor_p7::attack_alarm(e, Ptr::new(otro), crate::word_as(this), true, 1)
+        );
+    }
+}
+
+/// Una persona viva y de pie, que el juego deja caer: ni chicos, ni compañeros, ni fantasmas.
+fn se_puede_derribar(e: &mut Engine, otro: u32) -> bool {
+    if e.vcall(otro, 0x100, &args![]).u8() == 0 || e.vcall(otro, 0x22c, &args![0u32]).u8() != 0 {
+        return false;
+    }
+    let ficha = e.mem.u32(otro + 0x20);
+    let proceso = e.mem.u32(otro + 0x68);
+    if ficha == 0 || e.mem.u8(ficha + 4) != PERSONA || proceso == 0 || e.mem.u32(proceso + 0x28) != 0 {
+        return false;
+    }
+    let p = Ptr::new(otro);
+    !es_fantasma(e, otro)
+        && !typed_call!(FAMILY, 0x0088_4560, super::actor_frame::knocked(e, p))
+        && typed_call!(FAMILY, 0x0056_6950, super::movement::force_next_update(e, p)) == 0
+        && !typed_call!(FAMILY, 0x008d_40e0, super::run_008d40e0::is_child(e, p, 0))
+        && typed_call!(FAMILY, 0x0088_45a0, super::actor_frame::can_knock_down(e, p))
+}
+
+fn lugar(e: &mut Engine, actor: u32) -> Vec3 {
+    let en = e.vcall(actor, 0x1f4, &args![]).u32();
+    std::array::from_fn(|i| e.mem.f32(en + 4 * i as u32))
 }
 
 fn arma_en_uso(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {

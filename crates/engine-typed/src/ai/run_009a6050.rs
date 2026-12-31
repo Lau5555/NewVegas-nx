@@ -9,6 +9,8 @@ const COUNTED_ARRAY: u32 = 0x011f_2250;
 const PLAYER: u32 = 0x011d_ea3c;
 /// The float `FLT_MAX` (`0x01016970`) each distance starts from.
 const FLOAT_MAX: u32 = 0x0101_6970;
+/// The same value's bits.
+const FLOAT_MAX_BITS: u32 = f32::MAX.to_bits();
 
 /// Whether the actor's reach test passes for `candidate` and gives a distance no larger
 /// than `best` (`FCOMPP` on `best` against it: taken when `C0` is clear). Returns the
@@ -287,6 +289,68 @@ pub fn fn_009a60e0(e: &mut Engine, actor: u32, range: f32) -> u32 {
         }
     }
     best
+}
+
+/// Los otros a los que llega el golpe de `actor` además de `primero`: vivos, a la vista y dentro de
+/// `range`, con las cuentas de [`fn_009a60e0`]. Hasta dos; 0 donde no hay.
+pub fn tambien_alcanza(e: &mut Engine, actor: u32, primero: u32, range: f32) -> [u32; 2] {
+    let mut otros = [0u32; 2];
+    let mut hay = 0;
+    let list = typed_call!(
+        engine_core::typed::shared::FAMILY,
+        0x0071_7e50,
+        engine_core::typed::shared::address_plus_4(e, PROCESS_OWNER)
+    )
+    .into_ret()
+    .u32();
+    let count = typed_call!(
+        crate::process::FAMILY,
+        0x005b_e5c0,
+        crate::process::array::level_tail(e, crate::word_as(list), crate::word_as(0u32))
+    )
+    .into_ret()
+    .u32();
+    for index in 0..count {
+        if hay == otros.len() {
+            break;
+        }
+        let candidate = typed_call!(
+            crate::dispatch::FAMILY,
+            0x0096_8670,
+            crate::dispatch::refs::array_item(e, crate::word_as(list), crate::word_as(index))
+        )
+        .into_ret()
+        .u32();
+        if candidate == 0
+            || candidate == primero
+            || e.vcall(candidate, 0x100, &[]).u8() == 0
+            || e.vcall(candidate, 0x22c, &args![0u32]).u8() != 0
+            || !in_range(e, actor, candidate, candidate, range)
+            || reach_distance(e, actor, candidate, FLOAT_MAX_BITS).is_none()
+        {
+            continue;
+        }
+        let seen = typed_call!(
+            crate::ai::FAMILY,
+            0x0088_b880,
+            crate::ai::actor_p2_sight::line_of_sight(
+                e,
+                crate::word_as(actor),
+                crate::word_as(1u32),
+                crate::word_as(candidate),
+                crate::word_as(1u32),
+                crate::word_as(0u32),
+                crate::word_as(0u32)
+            )
+        )
+        .into_ret()
+        .u8();
+        if seen != 0 {
+            otros[hay] = candidate;
+            hay += 1;
+        }
+    }
+    otros
 }
 
 /// This module's functions by address.

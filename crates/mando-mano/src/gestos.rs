@@ -52,6 +52,10 @@ const MIDIENDO_MS: f32 = 50.0;
 const ESPERAS_MS: [f32; 2] = [300.0, 600.0];
 /// Cuánto más con un arma de dos manos, que pesa y pega más.
 const PESADA: f32 = 1.6;
+/// Un tirón de la izquierda, en gravedades: con ZL, a quien está de pie lo tira al suelo.
+const TIRON: f32 = 2.2;
+/// Lo que hay para agarrar a quien se acaba de tirar al suelo.
+const VIGENCIA_DEL_DERRIBO: Duration = Duration::from_secs(1);
 /// Moviendo el arma así de rápido se está pegando: la vista no gira con la mano.
 const PEGANDO: f32 = 2.0;
 
@@ -92,6 +96,9 @@ static AVANCE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static AGARRABLE: AtomicBool = AtomicBool::new(false);
 static CERRADA: AtomicBool = AtomicBool::new(false);
 static AGARRANDO: AtomicBool = AtomicBool::new(false);
+/// La izquierda tiró con ZL apretado; y el juego derribó a alguien con eso.
+static TIRO_DE_ALGUIEN: AtomicBool = AtomicBool::new(false);
+static DERRIBO: Mutex<Option<Instant>> = Mutex::new(None);
 static LADEO: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 
@@ -208,6 +215,21 @@ pub fn tocar_agarre(lleva: bool) -> bool {
     let cerrada = CERRADA.load(Relaxed);
     let antes = AGARRANDO.swap(cerrada, Relaxed);
     cerrada != antes && lleva == antes
+}
+
+/// El juego: si la izquierda pegó un tirón con ZL apretado. Una sola vez.
+pub fn tomar_tiron() -> bool {
+    TIRO_DE_ALGUIEN.swap(false, Relaxed)
+}
+
+/// El juego: `true` al derribar a alguien de un tirón, `false` cuando ya lo agarró.
+pub fn publicar_derribo(si: bool) {
+    *DERRIBO.lock().unwrap_or_else(PoisonError::into_inner) = si.then(Instant::now);
+}
+
+/// Si hay alguien recién derribado que la mano todavía no agarró.
+pub fn derribo() -> bool {
+    DERRIBO.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|t| t.elapsed() < VIGENCIA_DEL_DERRIBO)
 }
 
 /// Si lo agarrado va en la mano izquierda.
@@ -532,6 +554,8 @@ pub struct Izquierda {
     agarraba: bool,
     /// ZL en la lectura anterior.
     apretado: bool,
+    /// Lo que falta para que cuente otro tirón.
+    descanso: f32,
     ajustes: Ajustes,
 }
 
@@ -564,6 +588,8 @@ impl Izquierda {
             _ if !zl => Zl::Suelto,
             Zl::Agarra => Zl::Agarra,
             _ if arma.guardada => Zl::Agarra,
+            // Apuntaba o se cubría, y con el tirón derribó a alguien: ahora lo lleva.
+            Zl::DelJuego if arma.otra_libre && derribo() => Zl::Agarra,
             Zl::Suelto if arma.otra_libre && AGARRABLE.load(Relaxed) => Zl::Agarra,
             _ => Zl::DelJuego,
         };
@@ -575,9 +601,21 @@ impl Izquierda {
         matches!(self.zl, Zl::Agarra | Zl::Soltando)
     }
 
+    /// Un solo tirón por vez, aunque la mano siga sacudiéndose.
+    fn tironear(&mut self, muestra: &Muestra, ms: f32, arma: Arma) {
+        self.descanso -= ms;
+        if !self.apretado || !(arma.guardada || arma.otra_libre) {
+            TIRO_DE_ALGUIEN.store(false, Relaxed);
+        } else if self.descanso <= 0.0 && muestra.sacudida() > TIRON * self.ajustes.dureza() {
+            self.descanso = ESPERA_MS;
+            TIRO_DE_ALGUIEN.store(true, Relaxed);
+        }
+    }
+
     /// Mientras [`agarra`](Self::agarra) cuenta con cualquier arma, y el centro es donde se cerró.
     pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<Pasada> {
         let agarra = self.zl == Zl::Agarra;
+        self.tironear(muestra, ms, arma);
         if std::mem::replace(&mut self.agarraba, agarra) != agarra || ms > HUECO_MS {
             self.soltar();
         }
@@ -988,6 +1026,23 @@ mod pruebas {
             d.paso(&girada(0.02), 16.0, false, Arma::default()).unwrap().mano.unwrap()[0].abs()
         };
         assert!(primer(con(|a| a.suavizado = 2)) < primer(con(|_| {})) * 0.5);
+    }
+
+    #[test]
+    fn con_zl_y_un_tiron_se_derriba_una_sola_vez() {
+        let guardada = Arma { guardada: true, ..Arma::default() };
+        let tira = |i: &mut Izquierda, g, zl, arma| {
+            i.agarra(zl, arma);
+            i.paso(&empujada(g), 15.0, false, arma);
+            tomar_tiron()
+        };
+        let mut i = Izquierda::default();
+        assert!(!tira(&mut i, 4.0, false, guardada), "sin ZL no cuenta");
+        assert!(!tira(&mut i, 0.5, true, guardada), "ni un movimiento flojo");
+        assert!(tira(&mut i, 4.0, true, guardada));
+        assert!(!tira(&mut i, 4.0, true, guardada), "la misma sacudida no cuenta dos veces");
+        let mut i = Izquierda::default();
+        assert!(!tira(&mut i, 4.0, true, Arma::default()), "un rifle ocupa las dos manos");
     }
 
     #[test]

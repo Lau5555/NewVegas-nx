@@ -1,6 +1,8 @@
 //! Los sensores de los dos Joy-Con para jugar con las manos (`mando_mano`). Los lee el hilo del mando;
 //! con «Apuntar con el mando» apagado no se enciende nada.
+use mando_mano::botones::Botones;
 use mando_mano::gestos::{self, Derecha, Izquierda};
+use mando_mano::opciones::Ajustes;
 use mando_mano::posturas::Posturas;
 use mando_mano::{Angulos, Muestra, Vec3};
 use std::time::Instant;
@@ -58,6 +60,7 @@ pub struct Sensor {
     derecha: Derecha,
     izquierda: Izquierda,
     posturas: Posturas,
+    botones: Botones,
     gatillo: bool,
     ultima: Option<Instant>,
     clic: bool,
@@ -95,6 +98,7 @@ impl Sensor {
             derecha: Derecha::default(),
             izquierda: Izquierda::default(),
             posturas: Posturas::default(),
+            botones: Botones::default(),
             gatillo: false,
             ultima: None,
             clic: false,
@@ -134,7 +138,6 @@ impl Sensor {
         gestos::cerrar_izquierda(agarrar);
         // El toque que suelta, alternando, tampoco es del juego.
         let agarrar = self.izquierda.usa_zl();
-        let sostiene = botones & ZL != 0 && !agarrar;
         let muestra = (jugando && estilos & JOY_DUAL != 0)
             .then(|| medir(self.derecho))
             .flatten();
@@ -145,6 +148,14 @@ impl Sensor {
         let ms = self.ultima.replace(ahora).map_or(0.0, |antes| {
             ahora.duration_since(antes).as_secs_f32() * 1000.0
         });
+        // SL y SR, después de saber que son los dos Joy-Con sueltos.
+        let pulsado = self.botones.paso(botones, ms, ajustes);
+        let pedido = pedido || pulsado.centrar;
+        let sostiene = (botones & ZL != 0 || pulsado.acoplar) && !agarrar;
+        if pulsado.acoplar {
+            // El botón elegido para unir las manos alcanza, aunque ZL no lo haga.
+            self.derecha.poner_ajustes(Ajustes { dos_manos: true, ..ajustes });
+        }
         let por_grado = mando_mano::opciones::por_grado();
         self.derecha.poner_sensibilidad(por_grado);
         self.izquierda.poner_sensibilidad(por_grado);
@@ -213,6 +224,7 @@ impl Sensor {
         self.derecha.soltar();
         self.izquierda.soltar();
         self.posturas.soltar();
+        self.botones.soltar();
         self.ultima = None;
         mando_mano::publicar(None);
         mando_mano::publicar_izquierda(None);

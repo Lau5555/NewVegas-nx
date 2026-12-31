@@ -1,6 +1,7 @@
 //! Lo que se elige en «Tweaks»: apuntar con el Joy-Con, cuánto lo sigue y qué hace cada gesto, el campo de visión y la
 //! retícula. Vale en el momento. Acá está el estado y su texto; el archivo lo escribe `d3d9-wgpu`.
 
+use crate::botones::{Accion, Tabla, RECOMENDADA};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
@@ -54,6 +55,9 @@ pub struct Ajustes {
     pub estimulante: bool,
     /// Para manos que tiemblan: 0 normal, 1 alto, 2 máximo.
     pub suavizado: u8,
+    /// SL y SR hacen lo de `botones`.
+    pub sl_sr: bool,
+    pub botones: Tabla,
 }
 
 impl Ajustes {
@@ -73,6 +77,8 @@ impl Ajustes {
         pipboy: false,
         estimulante: false,
         suavizado: 0,
+        sl_sr: false,
+        botones: RECOMENDADA,
     };
 
     /// Por cuánto se multiplica el envión que hace falta para pegar.
@@ -192,14 +198,24 @@ pub fn poner_al_apuntar(n: u8) {
     AL_APUNTAR.store(n.min(2), Relaxed);
 }
 
+/// SL y SR en el archivo: con un toque, y con `_mantener` manteniéndolos.
+const BOTONES: [&str; 4] = ["sl_izquierdo", "sr_izquierdo", "sl_derecho", "sr_derecho"];
+const MANTENER: &str = "_mantener";
+
+/// El botón y la forma de apretarlo de una clave del archivo.
+fn boton(clave: &str) -> Option<(usize, usize)> {
+    let (nombre, forma) = clave.strip_suffix(MANTENER).map_or((clave, 0), |nombre| (nombre, 1));
+    BOTONES.iter().position(|&b| b == nombre).map(|cual| (cual, forma))
+}
+
 /// El texto que se guarda.
 pub fn escribir() -> String {
     let a = ajustes();
-    format!(
+    let mut texto = format!(
         "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
          girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\n\
          atravesar={}\nderribar={}\nequipar={}\nalternar={}\n\
-         pipboy={}\nestimulante={}\ndos_manos={}\ndos_manos_precisa={}\nsuavizado={}\n",
+         pipboy={}\nestimulante={}\ndos_manos={}\ndos_manos_precisa={}\nsuavizado={}\nsl_sr={}\n",
         u8::from(apuntar()),
         por_ciento(),
         CAMPOS[usize::from(campo())],
@@ -219,8 +235,13 @@ pub fn escribir() -> String {
         u8::from(a.estimulante),
         u8::from(a.dos_manos),
         u8::from(a.dos_manos_precisa),
-        a.suavizado
-    )
+        a.suavizado,
+        u8::from(a.sl_sr)
+    );
+    for (nombre, [toque, mantener]) in BOTONES.iter().zip(a.botones) {
+        texto += &format!("{nombre}={}\n{nombre}{MANTENER}={}\n", toque as u8, mantener as u8);
+    }
+    texto
 }
 
 /// Todo lo que se guarda, como sin archivo.
@@ -267,7 +288,14 @@ pub fn leer(texto: &str) {
             "dos_manos" => cambiar_ajustes(|a| a.dos_manos = n != 0),
             "dos_manos_precisa" => cambiar_ajustes(|a| a.dos_manos_precisa = n != 0),
             "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
-            _ => {}
+            "sl_sr" => cambiar_ajustes(|a| a.sl_sr = n != 0),
+            clave => {
+                if let Some((cual, forma)) = boton(clave) {
+                    if let Some(&accion) = Accion::elegibles(forma).get(usize::from(n)) {
+                        cambiar_ajustes(|a| a.botones[cual][forma] = accion);
+                    }
+                }
+            }
         }
     }
 }
@@ -306,6 +334,13 @@ mod pruebas {
             pipboy: true,
             estimulante: true,
             suavizado: 1,
+            sl_sr: true,
+            botones: [
+                [Accion::Nada, Accion::Acoplar],
+                [Accion::Centrar, Accion::Pipboy],
+                [Accion::Linterna, Accion::Nada],
+                [Accion::Guardar, Accion::Municion],
+            ],
         };
         cambiar_ajustes(|a| *a = otros);
         let texto = escribir();
@@ -324,6 +359,8 @@ mod pruebas {
         assert_eq!(escribir(), texto);
         // Un archivo roto o de otra versión no cambia lo que no entiende.
         leer("campo=77\nsensibilidad=0\nsensibilidad=300\nreticula=x\notra=1\nbasura\n");
+        // Acoplar no vale para un toque, y no hay acción 8.
+        leer("sl_derecho=7\nsr_derecho_mantener=8\nzl=1\n");
         assert_eq!(escribir(), texto);
         for n in 0..=SENSIBILIDADES {
             poner_sensibilidad(n);

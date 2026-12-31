@@ -10,6 +10,7 @@ use opciones::Ajustes;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod acople;
+pub mod botones;
 pub mod cambio;
 pub mod gestos;
 pub mod opciones;

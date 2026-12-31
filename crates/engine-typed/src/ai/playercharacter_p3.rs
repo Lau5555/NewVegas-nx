@@ -2557,6 +2557,54 @@ fn light_target(e: &mut Engine) -> u32 {
     }
 }
 
+/// The Pip-Boy light goes off, or on: what holding the button does. Port: SL and SR use it too.
+fn toggle_pipboy_light(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let magic_target = this.addr() + MAGIC_TARGET_OFFSET;
+    let target = light_target(e);
+    if typed_call!(
+        crate::magic::FAMILY,
+        0x0082_2b90,
+        crate::magic::magic_target::is_spell_target(
+            e,
+            crate::word_as(magic_target),
+            crate::word_as(target),
+            true
+        )
+    ) {
+        show_pipboy_light_effect(e, 1, 0, 1);
+        show_pipboy_light_effect(e, 0, 0, 1);
+        play_ui_sound(e, PIPBOY_LIGHT_OFF_SOUND);
+        let target = light_target(e);
+        typed_call!(
+            crate::magic::FAMILY,
+            0x0082_4400,
+            crate::magic::magic_target::dispel(
+                e,
+                crate::word_as(magic_target),
+                crate::word_as(target),
+                0u32,
+                0u32
+            )
+        );
+    } else if !e
+        .call(
+            PLAYER_HAS_CONTROL_BITS,
+            &args![e.global::<u32>(PLAYER_CHARACTER), 4u32],
+        )
+        .bool()
+    {
+        show_pipboy_light_effect(e, 1, 1, 1);
+        show_pipboy_light_effect(e, 0, 1, 1);
+        play_ui_sound(e, PIPBOY_LIGHT_ON_SOUND);
+        let caster = typed_call!(
+            super::FAMILY,
+            0x0093_ccd0,
+            super::fields::playercharacter_read_global_u32_1(e)
+        );
+        e.vcall(this.addr() + MAGIC_CASTER_OFFSET, 0, &args![caster, 0u32]);
+    }
+}
+
 // Typed from 009673d0
 pub fn player_character_update_menu_mode_button(
     e: &mut Engine,
@@ -2570,7 +2618,22 @@ pub fn player_character_update_menu_mode_button(
         crate::game_update::readers::controls(e, crate::word_as(owner))
     );
     let magic_target = this.addr() + MAGIC_TARGET_OFFSET;
-    // Port: mirarse la muñeca cuenta como el toque del botón.
+    if mando_mano::botones::tomar_linterna() && mando_mano::activa() {
+        let pipboy = typed_call!(
+            crate::interface::FAMILY,
+            0x0070_5990,
+            crate::interface::interface_cpp::interface_get_pipboy(e)
+        );
+        if typed_call!(
+            crate::forms::FAMILY,
+            0x0050_7d80,
+            crate::forms::methods::get_offset_7(e, crate::word_as(pipboy))
+        ) != 0
+        {
+            toggle_pipboy_light(e, this);
+        }
+    }
+    // Port: mirarse la muñeca, o SL y SR, cuentan como el toque del botón.
     let mut clicked = mando_mano::posturas::tomar_pipboy() && mando_mano::activa();
     if clicked {
         e.set(this, PlayerCharacter::bMenuModeButtonClicked, 1);
@@ -2643,49 +2706,7 @@ pub fn player_character_update_menu_mode_button(
                     let threshold = setting_float(e, MENU_BUTTON_HOLD_SETTING);
                     let timer = e.get(this, PlayerCharacter::fMenuModeButtonTimer);
                     if threshold < timer {
-                        let target = light_target(e);
-                        if typed_call!(
-                            crate::magic::FAMILY,
-                            0x0082_2b90,
-                            crate::magic::magic_target::is_spell_target(
-                                e,
-                                crate::word_as(magic_target),
-                                crate::word_as(target),
-                                true
-                            )
-                        ) {
-                            show_pipboy_light_effect(e, 1, 0, 1);
-                            show_pipboy_light_effect(e, 0, 0, 1);
-                            play_ui_sound(e, PIPBOY_LIGHT_OFF_SOUND);
-                            let target = light_target(e);
-                            typed_call!(
-                                crate::magic::FAMILY,
-                                0x0082_4400,
-                                crate::magic::magic_target::dispel(
-                                    e,
-                                    crate::word_as(magic_target),
-                                    crate::word_as(target),
-                                    0u32,
-                                    0u32
-                                )
-                            );
-                        } else if !e
-                            .call(
-                                PLAYER_HAS_CONTROL_BITS,
-                                &args![e.global::<u32>(PLAYER_CHARACTER), 4u32],
-                            )
-                            .bool()
-                        {
-                            show_pipboy_light_effect(e, 1, 1, 1);
-                            show_pipboy_light_effect(e, 0, 1, 1);
-                            play_ui_sound(e, PIPBOY_LIGHT_ON_SOUND);
-                            let caster = typed_call!(
-                                super::FAMILY,
-                                0x0093_ccd0,
-                                super::fields::playercharacter_read_global_u32_1(e)
-                            );
-                            e.vcall(this.addr() + MAGIC_CASTER_OFFSET, 0, &args![caster, 0u32]);
-                        }
+                        toggle_pipboy_light(e, this);
                         e.set_global(MENU_MODE_BUTTON_FIRED, 1u8);
                     }
                 }

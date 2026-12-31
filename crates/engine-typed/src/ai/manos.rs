@@ -35,6 +35,10 @@ const ANTES_DE_SOLTAR: f64 = 0.1;
 /// En `ucControlsDisabled`: un guion no deja pelear, o no deja abrir el Pip-Boy.
 const PELEAR: u32 = 8;
 const PIPBOY: u32 = 4;
+/// En las banderas del movimiento: ahora no se puede sacar el arma.
+const SIN_ARMA: u32 = 0x800;
+/// `Actor::pCurrentProcess`.
+const PROCESO: u32 = 0x68;
 /// El estimulante, entre los objetos que el juego conoce por su número.
 const ESTIMULANTE: u32 = 0;
 /// Desde esta condición, en %, el arma atraviesa: por debajo el juego ya le baja el daño.
@@ -100,6 +104,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     golpear(e, this, arma);
     derribar(e, this);
     curarse(e, this);
+    cambiar_municion_o_guardar(e, this);
     let vista = gestos::tomar_vista();
     if let Some([giro, cabeceo]) = vista.filter(|_| e.mem.u32(VATS_MODE) == 0) {
         typed_call!(
@@ -301,6 +306,51 @@ fn curarse(e: &mut Engine, this: Ptr<PlayerCharacter>) {
             1
         )
     );
+}
+
+/// Lo que hacen el botón de la munición y el de recargar mantenido, desde SL y SR.
+fn cambiar_municion_o_guardar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let municion = mando_mano::botones::tomar_municion();
+    let guardar = mando_mano::botones::tomar_guardar();
+    if !(municion || guardar)
+        || e.mem.u32(VATS_MODE) != 0
+        || typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PELEAR)
+        )
+        || typed_call!(FAMILY, 0x008a_7570, super::actor_steps::anim_action(e, crate::word_as(this))) != -1
+    {
+        return;
+    }
+    let jugador = this.addr();
+    let afuera = typed_call!(
+        FAMILY,
+        0x008a_6970,
+        super::actor_packages::is_weapon_out(e, crate::word_as(this))
+    ) != 0;
+    if guardar {
+        // Colgado o a caballo de algo, el juego tampoco deja sacarla.
+        let trabado = typed_call!(FAMILY, 0x0088_46e0, super::actor_frame::mover_flags(e, crate::word_as(this)))
+            & SIN_ARMA
+            != 0;
+        if afuera || !trabado {
+            typed_call!(
+                FAMILY,
+                0x008a_6840,
+                super::actor_packages::set_weapon_out(e, crate::word_as(this), u8::from(!afuera))
+            );
+        }
+        return;
+    }
+    let proceso = e.mem.u32(jugador + PROCESO);
+    if afuera
+        && proceso != 0
+        && e.vcall(proceso, 0x148, &args![]).u32() != 0
+        && typed_call!(FAMILY, 0x008a_16d0, super::actor_p3::actor_is_weapon_drawn(e, Ptr::new(jugador))) != 0
+    {
+        crate::game_update::player::next_ammo(e, jugador);
+    }
 }
 
 /// Con ZL apretado y un tirón de la izquierda, la persona de pie que se mira se cae hacia el

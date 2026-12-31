@@ -298,6 +298,27 @@ fn setting(e: &Engine, setting: u32) -> f32 {
     e.mem.f32(setting.wrapping_add(4))
 }
 
+/// The next ammunition for the weapon out: the tail of the ammo swap button at `00940998`. Port: the
+/// SL and SR buttons use it too (`ai::manos`).
+pub(crate) fn next_ammo(e: &mut Engine, this: u32) {
+    let interval = setting(e, AMMO_SWAP_SETTING);
+    let timer = e.mem.f32(this.wrapping_add(F_AMMO_SWAP_TIMER));
+    let long_enough = (interval as f64) < timer as f64;
+    engine_core::typed_call!(
+        crate::ai::FAMILY,
+        0x0094_62c0,
+        crate::ai::player_character::player_character_ammo_swap_helper(
+            e,
+            crate::word_as(this),
+            crate::word_as(long_enough),
+            crate::word_as(0u32)
+        )
+    );
+    if long_enough {
+        e.mem.set_f32(this.wrapping_add(F_AMMO_SWAP_TIMER), 0.0);
+    }
+}
+
 /// The player's process (+0x68), read afresh each time the exe does.
 #[inline]
 fn process_of(e: &Engine, this: u32) -> u32 {
@@ -2334,22 +2355,7 @@ fn update_in_frame(e: &mut Engine, this: u32, delta: f32, frame: u32) {
                 let second_up = second == 2 || second == 0;
                 let third_up = third == 2 || third == 0;
                 if !first_up || (!second_up && !third_up) {
-                    let interval = setting(e, AMMO_SWAP_SETTING);
-                    let timer = e.mem.f32(this.wrapping_add(F_AMMO_SWAP_TIMER));
-                    let long_enough = (interval as f64) < timer as f64;
-                    engine_core::typed_call!(
-                        crate::ai::FAMILY,
-                        0x0094_62c0,
-                        crate::ai::player_character::player_character_ammo_swap_helper(
-                            e,
-                            crate::word_as(this),
-                            crate::word_as(long_enough),
-                            crate::word_as(0u32)
-                        )
-                    );
-                    if long_enough {
-                        e.mem.set_f32(this.wrapping_add(F_AMMO_SWAP_TIMER), 0.0);
-                    }
+                    next_ammo(e, this);
                 }
             }
         }

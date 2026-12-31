@@ -947,3 +947,66 @@ fn a_scene_draws_its_captured_template() {
         std::array::from_fn(|i| f32::from_le_bytes(px[4 * i..4 * i + 4].try_into().unwrap()));
     assert_eq!(got, one);
 }
+
+/// A template captured with the scissor on (a scope's margins) draws whole once the scissor is off: the game sets
+/// that rectangle for the frame, not for the piece.
+#[test]
+fn a_template_captured_through_a_scope_draws_whole_after_it() {
+    use d3d9_stream::scene::{DynamicBindings, ExtractedScene, SceneOp};
+    const WIDE: u32 = 0x3200;
+    const SCISSOR_TEST: u32 = 174;
+    let Some(mut r) = Rig::new() else { return };
+    let scene = |r: &mut Rig, op: SceneOp| {
+        let mut rec = d3d9_stream::native::Recorder::new();
+        rec.scene(&op.encode());
+        r.b.execute(Cmd::Packets { device: DEVICE, packets: Data::Bytes(rec.packets()) });
+    };
+    let row = |r: &mut Rig| -> Vec<f32> {
+        let (_, _, px) = r.b.device().unwrap().read_surface_pixels(WIDE).expect("the target's pixels");
+        px.chunks_exact(16).map(|p| f32::from_le_bytes(p[..4].try_into().unwrap())).collect()
+    };
+    let clear = |r: &mut Rig| {
+        r.b.execute(Cmd::Clear {
+            device: DEVICE,
+            count: 0,
+            rects: None,
+            flags: 1,
+            colour: 0,
+            z: 0,
+            stencil: 0,
+            model: 0,
+        });
+    };
+    r.b.execute(Cmd::CreateSurface {
+        device: DEVICE,
+        surface: WIDE,
+        depth: false,
+        width: 4,
+        height: 1,
+        format: 116,
+        multisample: 0,
+        quality: 0,
+        flag: 0,
+    });
+    r.b.execute(Cmd::SetRenderTarget { device: DEVICE, index: 0, surface: WIDE });
+    clear(&mut r);
+    r.b.execute(Cmd::SetRenderState { device: DEVICE, state: SCISSOR_TEST, value: 1 });
+    r.b.execute(Cmd::SetScissorRect { device: DEVICE, rect: [1, 0, 3, 1] });
+    scene(
+        &mut r,
+        SceneOp::CaptureNext {
+            template_id: 7,
+            dynamic: DynamicBindings::default(),
+            base_sun_diffuse: [0.0; 3],
+            base_sun_ambient: [0.0; 3],
+        },
+    );
+    r.run(&ins(1, &[r0(0xF), c(0)]), [[5.0; 4]; 3]);
+    assert_eq!(row(&mut r), [0.0, 5.0, 5.0, 0.0], "the draw itself keeps the game's scissor");
+    r.b.execute(Cmd::SetRenderState { device: DEVICE, state: SCISSOR_TEST, value: 0 });
+    clear(&mut r);
+    let mut batch = ExtractedScene::default();
+    batch.push_draw(7, 1, 0x230, 0, [0.0; 9], [0.0; 4], [0.0; 4]);
+    scene(&mut r, SceneOp::DrawBatch(Box::new(batch)));
+    assert_eq!(row(&mut r), [5.0; 4]);
+}

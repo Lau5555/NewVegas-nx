@@ -173,8 +173,13 @@ impl Device {
         let psf_len = (packet.block.ps.fregs as usize)
             .saturating_mul(16)
             .min(4096);
+        // Switch: the scissor is the frame's (the margins `00b4f540` sets while a scope is up), not the piece's:
+        // kept, a piece first seen through a scope stayed cut to the scope's square after it.
+        let mut packet = packet.clone();
+        let (width, height) = self.target_size(packet.block.depth.as_ref().map(|d| (d.3, d.4)));
+        packet.scissor = (0, 0, width, height);
         let tpl = Arc::new(NativeTemplate {
-            packet: packet.clone(),
+            packet,
             dynamic,
             base_sun_diffuse,
             base_sun_ambient,

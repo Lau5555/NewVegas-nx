@@ -3892,6 +3892,14 @@ impl Device {
         // [`Device::write_blocks`] compares at each draw.
     }
 
+    /// The size of the bound render target, or of the depth surface (`depth`) without one.
+    fn target_size(&self, depth: Option<(u32, u32)>) -> (u32, u32) {
+        (self.out.rt.iter().flatten().next())
+            .map(|s| (s.width, s.height))
+            .or(depth)
+            .unwrap_or((1, 1))
+    }
+
     pub(crate) fn set_scissor(&mut self, r: Rect) {
         self.st.scissor = r;
     }
@@ -6410,15 +6418,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         // The viewport is Direct3D 9's own rectangle of whole pixels, inside the target (or the
         // depth surface without one).
         let v = self.b().viewport;
-        let (tw, th) = self
-            .out
-            .rt
-            .iter()
-            .flatten()
-            .next()
-            .map(|s| (s.width, s.height))
-            .or(block.depth.map(|d| (d.3, d.4)))
-            .unwrap_or((1, 1));
+        let (tw, th) = self.target_size(block.depth.as_ref().map(|d| (d.3, d.4)));
         let vx = v.x.min(tw.saturating_sub(1));
         let vy = v.y.min(th.saturating_sub(1));
         let vw = v.w.min(tw - vx).max(1);

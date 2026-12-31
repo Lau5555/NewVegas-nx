@@ -242,6 +242,10 @@ impl Derecha {
         self.mano.traspuesta()
     }
 
+    pub fn poner_sensibilidad(&mut self, por_grado: f32) {
+        self.mano.poner_sensibilidad(por_grado);
+    }
+
     pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<Pasada> {
         if recentrar || ms > HUECO_MS {
             self.soltar();
@@ -282,7 +286,7 @@ impl Derecha {
                 for i in 0..2 {
                     let d = s.cruda[i] - antes[i];
                     if d.abs() < SALTO {
-                        self.por_girar[i] += d * EN_LA_MIRA;
+                        self.por_girar[i] += d * EN_LA_MIRA * self.mano.por_grado();
                     }
                 }
             }
@@ -314,6 +318,10 @@ impl Izquierda {
         self.mano.soltar();
         self.avance = Avance::default();
         self.golpe = Golpe::default();
+    }
+
+    pub fn poner_sensibilidad(&mut self, por_grado: f32) {
+        self.mano.poner_sensibilidad(por_grado);
     }
 
     /// Si ZL agarra. Se decide al apretarlo, para que no cambie en el medio; el arma guardada no usa ZL.

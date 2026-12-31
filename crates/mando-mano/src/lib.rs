@@ -82,6 +82,8 @@ pub struct Mano {
     ladeo: f32,
     traspuesta: bool,
     anterior: Option<Mat3>,
+    /// Lo que el arma gira de más (o de menos) por cada grado de la mano; en 0 la sigue igual.
+    de_mas: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +161,15 @@ impl Mano {
         self.anterior = None;
     }
 
+    /// Cuánto gira el arma por cada grado de la mano ([`opciones::por_grado`]). Dura hasta que se cambie.
+    pub fn poner_sensibilidad(&mut self, por_grado: f32) {
+        self.de_mas = por_grado - 1.0;
+    }
+
+    fn por_grado(&self) -> f32 {
+        1.0 + self.de_mas
+    }
+
     pub fn traspuesta(&self) -> bool {
         self.traspuesta
     }
@@ -209,18 +220,20 @@ impl Mano {
         if ladeo == 0.0 && self.ladeo.abs() < 0.05 * GRADO {
             self.ladeo = 0.0;
         }
+        // El pulso se filtra sobre la mano, antes de la sensibilidad: así se siente igual con cualquiera.
+        let por_grado = self.por_grado();
         let objetivo = if descansa {
             [0.0; 2]
         } else {
             [
-                sin_temblor(giro, ZONA_MUERTA, LIMITE[0]),
-                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1]),
+                sin_temblor(giro, ZONA_MUERTA, LIMITE[0] / por_grado),
+                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1] / por_grado),
             ]
         };
         for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
             *actual = filtrar(*actual, meta, ms);
         }
-        let camara = if descansa { [0.0; 2] } else { [camara(giro, 0), camara(cabeceo, 1)] };
+        let camara = if descansa { [0.0; 2] } else { [camara(giro * por_grado, 0), camara(cabeceo * por_grado, 1)] };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
         let marca = aplicar_a(al_mundo, muestra.aceleracion);
         let propia = [-marca[0], -marca[1], -marca[2] - 1.0];
@@ -230,7 +243,7 @@ impl Mano {
             ((traza - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
         });
         Some(Salida {
-            mano: self.filtrada,
+            mano: self.filtrada.map(|v| v * por_grado),
             ladeo: self.ladeo,
             camara,
             cruda: [giro, cabeceo],

@@ -20,7 +20,7 @@ pub(crate) fn con_valores(e: &mut Engine) {
     }
     e.register_double(OPCION_CON_VALOR_NUEVA, |e, a| {
         let valores = e.mem.alloc(4 * a[5]);
-        assert_eq!(a.len(), 7 + a[5] as usize);
+        assert_eq!(a.len(), 7 + if a[4] == BARRA { 0 } else { a[5] as usize });
         for (i, &v) in (0u32..).zip(&a[7..]) {
             e.mem.set_u32(valores + 4 * i, v);
         }

@@ -339,3 +339,35 @@ fn el_brazo_gira_sobre_la_linea_a_la_mano() {
     assert!(ladeo_del_brazo(brazo, [0.0; 3], 1.0).is_none());
     assert!(ladeo_del_brazo([[0.0; 3]; 3], a_la_mano, 1.0).is_none());
 }
+
+#[test]
+fn la_sensibilidad_agranda_o_achica_el_giro_sin_pasar_el_limite() {
+    let con = |por_grado: f32, giro: f32, cabeceo: f32| {
+        let mut m = Mano::default();
+        m.poner_sensibilidad(por_grado);
+        m.paso(&lectura(UNO), 10.0, false);
+        let movida = lectura(rotacion([giro * GRADO, cabeceo * GRADO]));
+        (0..200).map(|_| m.paso(&movida, 10.0, false).unwrap()).last().unwrap()
+    };
+    for por_grado in [0.5, 1.0, 1.5, 2.0] {
+        let [giro, cabeceo] = con(por_grado, 10.5, -8.5).mano;
+        assert!((giro / GRADO - 10.0 * por_grado).abs() < 0.2, "{por_grado}: {}", giro / GRADO);
+        assert!((cabeceo / GRADO + 8.0 * por_grado).abs() < 0.2, "{por_grado}: {}", cabeceo / GRADO);
+        assert_eq!(con(por_grado, 0.3, -0.3).mano, [0.0; 2], "el temblor no se agranda");
+        // Llega al límite y gira la vista entera antes de que la mano cuente como descansando.
+        let s = con(por_grado, 74.0, 0.0);
+        assert!(cerca(s.mano[0], LIMITE[0]) && cerca(s.camara[0], CAMARA[0][1]));
+        let s = con(por_grado, 0.0, 49.0);
+        assert!(cerca(s.mano[1], LIMITE[1]) && cerca(s.camara[1], CAMARA[1][1]));
+    }
+    assert_eq!(con(0.5, 30.0, 0.0).camara, [0.0; 2]);
+    assert!(con(2.0, 11.0, 0.0).camara[0] > 0.0);
+}
+
+#[test]
+fn soltar_la_mano_no_olvida_la_sensibilidad() {
+    let mut m = Mano::default();
+    m.poner_sensibilidad(2.0);
+    m.soltar();
+    assert_eq!(m.por_grado(), 2.0);
+}

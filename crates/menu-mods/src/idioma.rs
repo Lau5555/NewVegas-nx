@@ -21,6 +21,8 @@ const MODO_SETTINGS: u32 = 4;
 const MODO_IDIOMA: u32 = 0x4000;
 /// Lo que las opciones de «Gameplay» dejan entre las flechas.
 const SEPARACION: u32 = 0x55;
+/// El tipo de los renglones con barra.
+pub(super) const BARRA: u32 = 2;
 pub(super) const VALOR: u32 = 0x14;
 pub(super) const VALOR_DE_FABRICA: u32 = 0x18;
 /// Banderas del menú: en partida, y si un cambio se guarda (si no, se está cargando).
@@ -180,13 +182,37 @@ impl Estado {
         modo: u32,
         valores: &[u32],
     ) {
+        self.opcion_del_juego(e, texto, funcion, [modo, 0, valores.len() as u32, SEPARACION], valores);
+    }
+
+    /// Un renglón con barra de `pasos` posiciones, como «Mouse Sensitivity».
+    pub(super) fn opcion_con_barra(
+        &mut self,
+        e: &mut Engine,
+        texto: &'static str,
+        funcion: u32,
+        modo: u32,
+        pasos: u32,
+    ) {
+        self.opcion_del_juego(e, texto, funcion, [modo, BARRA, pasos, 0], &[]);
+    }
+
+    /// `datos`: páginas, tipo, cuántos valores y separación de las flechas.
+    fn opcion_del_juego(
+        &mut self,
+        e: &mut Engine,
+        texto: &'static str,
+        funcion: u32,
+        datos: [u32; 4],
+        valores: &[u32],
+    ) {
         let bloque = e.call(OPERATOR_NEW, &args![0x30u32]).u32();
         if bloque == 0 {
             return;
         }
         let texto = self.texto(e, texto);
-        let cuantos = valores.len() as u32;
-        let mut todo = args![bloque, texto, funcion, modo, 0u32, cuantos, SEPARACION];
+        let [modo, tipo, cuantos, separacion] = datos;
+        let mut todo = args![bloque, texto, funcion, modo, tipo, cuantos, separacion];
         todo.extend_from_slice(valores);
         e.call(OPCION_CON_VALOR_NUEVA, &todo);
         agregar_al_arreglo(e, OPCIONES_CON_VALOR, bloque);

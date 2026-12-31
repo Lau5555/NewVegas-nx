@@ -161,6 +161,9 @@ impl Sensor {
         let ms = self.ultima.replace(ahora).map_or(0.0, |antes| {
             ahora.duration_since(antes).as_secs_f32() * 1000.0
         });
+        let por_grado = mando_mano::opciones::por_grado();
+        self.derecha.poner_sensibilidad(por_grado);
+        self.izquierda.poner_sensibilidad(por_grado);
         let Some(pasada) = self.derecha.paso(&muestra_derecha, ms, pedido, arma) else {
             return Entrada { agarrar, ..self.soltar() };
         };

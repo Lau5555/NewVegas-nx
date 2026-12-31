@@ -83,6 +83,8 @@ fn install(e: &mut Engine) {
         e.register(menu_mods::CAMBIAR_VIBRACION, f);
         let (_, f) = engine::entry!(0x7ff0_0db0, change_motion_aiming(Ptr));
         e.register(menu_mods::CAMBIAR_MANO, f);
+        let (_, f) = engine::entry!(0x7ff0_0e00, change_motion_sensitivity(Ptr));
+        e.register(menu_mods::CAMBIAR_SENSIBILIDAD, f);
         let (_, f) = engine::entry!(0x7ff0_0dd0, change_field_of_view(Ptr));
         e.register(menu_mods::CAMBIAR_CAMPO, f);
         let (_, f) = engine::entry!(0x7ff0_0de0, change_reticle(Ptr));
@@ -120,7 +122,7 @@ fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
 fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     start_menu_do_idle(e, this);
     menu_mods::cuadro(e);
-    menu_mods::cuadro_controles(e);
+    menu_mods::cuadro_controles(e, &PAD);
     menu_mods::cuadro_inmersivo(e);
     menu_mods::cuadro_personajes(e, &SAVES);
 }
@@ -185,17 +187,21 @@ fn change_rumble(e: &mut Engine, option: Ptr) {
 }
 
 fn change_motion_aiming(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_mano(e, option.addr(), &PAD);
+    menu_mods::cambiar_mano(e, option.addr());
+}
+
+fn change_motion_sensitivity(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_sensibilidad(e, option.addr());
 }
 
 fn change_field_of_view(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_campo(e, option.addr(), &PAD);
+    menu_mods::cambiar_campo(e, option.addr());
 }
 
 fn change_reticle(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_reticula(e, option.addr(), &PAD);
+    menu_mods::cambiar_reticula(e, option.addr());
 }
 
 fn change_aiming_reticle(e: &mut Engine, option: Ptr) {
-    menu_mods::cambiar_al_apuntar(e, option.addr(), &PAD);
+    menu_mods::cambiar_al_apuntar(e, option.addr());
 }

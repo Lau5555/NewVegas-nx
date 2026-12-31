@@ -1,10 +1,17 @@
-//! Lo que se elige en «Controls»: apuntar con el Joy-Con, el campo de visión y la retícula. Vale en
+//! Lo que se elige en «Controls»: apuntar con el Joy-Con y cuánto lo sigue, el campo de visión y la retícula. Vale en
 //! el momento. Acá está el estado y su texto; el archivo lo escribe `d3d9-wgpu`.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
 /// Campos de visión para elegir, en grados como los del juego (75 de fábrica); el 0 es "el del juego".
 pub const CAMPOS: [u8; 10] = [0, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+
+/// La sensibilidad en por ciento: las posiciones de la barra y la de fábrica, que sigue a la mano tal cual.
+/// Con menos de 50, el límite del arma quedaría más allá de donde la mano ya está descansando.
+pub const SENSIBILIDADES: u8 = 16;
+pub const SENSIBILIDAD_DE_FABRICA: u8 = 5;
+const MENOR: u8 = 50;
+const PASO: u8 = 10;
 
 /// Qué hace la retícula mientras se apunta con el Joy-Con.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +24,7 @@ pub enum AlApuntar {
 
 static APUNTAR: AtomicBool = AtomicBool::new(false);
 static CAMPO: AtomicU8 = AtomicU8::new(0);
+static SENSIBILIDAD: AtomicU8 = AtomicU8::new(SENSIBILIDAD_DE_FABRICA);
 static ADAPTABLE: AtomicBool = AtomicBool::new(false);
 static AL_APUNTAR: AtomicU8 = AtomicU8::new(AlApuntar::Sigue as u8);
 
@@ -26,6 +34,24 @@ pub fn apuntar() -> bool {
 
 pub fn poner_apuntar(si: bool) {
     APUNTAR.store(si, Relaxed);
+}
+
+/// La posición en la barra, de 0 a [`SENSIBILIDADES`] - 1.
+pub fn sensibilidad() -> u8 {
+    SENSIBILIDAD.load(Relaxed)
+}
+
+pub fn poner_sensibilidad(n: u8) {
+    SENSIBILIDAD.store(n.min(SENSIBILIDADES - 1), Relaxed);
+}
+
+fn por_ciento() -> u8 {
+    MENOR + PASO * sensibilidad()
+}
+
+/// Cuánto gira el arma por cada grado de la mano, de 0,5 a 2.
+pub fn por_grado() -> f32 {
+    f32::from(por_ciento()) / 100.0
 }
 
 /// El lugar en [`CAMPOS`].
@@ -69,8 +95,9 @@ pub fn poner_al_apuntar(n: u8) {
 /// El texto que se guarda.
 pub fn escribir() -> String {
     format!(
-        "apuntar={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n",
+        "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n",
         u8::from(apuntar()),
+        por_ciento(),
         CAMPOS[usize::from(campo())],
         u8::from(adaptable()),
         al_apuntar() as u8
@@ -88,6 +115,7 @@ pub fn leer(texto: &str) {
         };
         match clave.trim() {
             "apuntar" => poner_apuntar(n == 1),
+            "sensibilidad" if n >= MENOR => poner_sensibilidad((n - MENOR) / PASO),
             "campo" => {
                 if let Some(i) = CAMPOS.iter().position(|&c| c == n) {
                     poner_campo(i as u8);
@@ -107,17 +135,27 @@ mod pruebas {
     /// Una sola prueba: el estado es de todo el proceso.
     #[test]
     fn se_guarda_y_se_lee_igual() {
-        leer("apuntar=1\ncampo=90\nreticula=1\nreticula_al_apuntar=2\n");
+        assert_eq!(por_grado(), 1.0, "de fábrica, como la mano");
+        leer("apuntar=1\nsensibilidad=170\ncampo=90\nreticula=1\nreticula_al_apuntar=2\n");
         assert!(apuntar() && adaptable() && al_apuntar() == AlApuntar::Estandar);
-        assert_eq!(grados(), Some(90.0));
+        assert_eq!((grados(), por_grado()), (Some(90.0), 1.7));
         let texto = escribir();
-        leer("apuntar=0\ncampo=0\nreticula=0\nreticula_al_apuntar=0\n");
+        leer("apuntar=0\nsensibilidad=100\ncampo=0\nreticula=0\nreticula_al_apuntar=0\n");
         assert_eq!((apuntar(), grados(), al_apuntar()), (false, None, AlApuntar::Sigue));
         leer(&texto);
         assert_eq!(escribir(), texto);
         // Un archivo roto o de otra versión no cambia lo que no entiende.
-        leer("campo=77\nreticula=x\notra=1\nbasura\n");
+        leer("campo=77\nsensibilidad=0\nsensibilidad=300\nreticula=x\notra=1\nbasura\n");
         assert_eq!(escribir(), texto);
-        leer("apuntar=0\ncampo=0\nreticula=0\nreticula_al_apuntar=0\n");
+        for n in 0..=SENSIBILIDADES {
+            poner_sensibilidad(n);
+            let (puesta, texto) = (sensibilidad(), escribir());
+            assert_eq!(puesta, n.min(SENSIBILIDADES - 1));
+            poner_sensibilidad(0);
+            leer(&texto);
+            assert_eq!(sensibilidad(), puesta);
+        }
+        assert_eq!(por_grado(), 2.0);
+        leer("apuntar=0\nsensibilidad=100\ncampo=0\nreticula=0\nreticula_al_apuntar=0\n");
     }
 }

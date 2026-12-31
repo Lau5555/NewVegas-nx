@@ -2247,6 +2247,10 @@ fn main() {
             bloques::apagar();
             log("[nvhost] bloque 236: NVSW_BLOQUES=0, sin bloques guardados por hilo");
         }
+        if std::env::var("NVSW_BLOQUES_GRANDES").is_ok_and(|v| v.trim() == "0") {
+            bloques::sin_grandes();
+            log("[nvhost] b285: NVSW_BLOQUES_GRANDES=0, sin guardar los bloques de 2 a 4 KiB");
+        }
         if let Some(n) = std::env::var("NVSW_BLOQUES_LOTES").ok().and_then(|v| v.trim().parse().ok()) {
             log(&format!("[nvhost] b280: NVSW_BLOQUES_LOTES, {} lotes por tamaño en el depósito", bloques::lotes(n)));
         }
@@ -2652,8 +2656,10 @@ fn main() {
             // b233: el pase del turno entre el juego y este bucle, promedio por cuadro.
             #[cfg(target_os = "horizon")]
             if tirones.is_some() {
-                let (pedidos, sueltos, lotes) = bloques::cuentas();
+                let (pedidos, sueltos, lotes) = bloques::cuentas(false);
                 log(&format!("[nvhost] bloque 236: de los bloques chicos, desde la línea anterior: {pedidos} a malloc, {sueltos} a free, {lotes} lotes de otro hilo (frame {})", FRAMES_SEEN.load(std::sync::atomic::Ordering::Relaxed)));
+                let (pedidos, sueltos, lotes) = bloques::cuentas(true);
+                log(&format!("[nvhost] b285: de los bloques de 2 a 4 KiB, desde la línea anterior: {pedidos} a malloc, {sueltos} a free, {lotes} lotes de otro hilo, {} KiB en el depósito", bloques::grandes_guardados()));
                 log(&format!("[nvhost] b280: malloc y free del sistema, desde la línea anterior: {}", bloques::tiempos()));
                 log(&format!("[nvhost] b280: esperas por candados, desde la línea anterior: {}", compat::esperas_texto()));
             }

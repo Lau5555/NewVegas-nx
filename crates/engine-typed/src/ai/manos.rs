@@ -24,6 +24,7 @@ const HACIA_EL_OJO: f32 = 0.2;
 const TYPE_COLLISION_BASE: u32 = super::playercharacter_p3::TYPE_COLLISION_BASE;
 const TYPE_BLEND_COLLISION: u32 = super::playercharacter_p3::TYPE_BLEND_COLLISION;
 const UNA_MANO: i32 = 1;
+const DOS_MANOS: i32 = 2;
 const PISTOLAS: std::ops::RangeInclusive<i32> = 3..=4;
 /// Lo que se tira o se deja en el suelo: granadas, minas y arrojadizas.
 const DE_TIRAR: std::ops::RangeInclusive<i32> = 10..=13;
@@ -94,7 +95,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
 }
 
-/// Los golpes de cada mano, con los puños o un arma de una mano: el golpe del juego (daño, sonido y lo
+/// Los golpes de cada mano, con los puños o un arma: el golpe del juego (daño, sonido y lo
 /// que haya adelante) sin su animación, porque el brazo ya lo movió el jugador.
 fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
     let golpes = gestos::tomar_golpes();
@@ -175,10 +176,11 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         en_la_mira: mira_visible || en_tercera,
         de_golpe,
         una_mano,
+        dos_manos: de_golpe && clase == DOS_MANOS,
         otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
         // Con «Lanzar con movimiento» apagado se tira como siempre.
         arrojadiza: DE_TIRAR.contains(&clase) && mando_mano::opciones::ajustes().lanzar,
-        suelta: de_golpe && clase <= UNA_MANO && !en_tercera,
+        suelta: de_golpe && clase <= DOS_MANOS && !en_tercera,
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,
     }

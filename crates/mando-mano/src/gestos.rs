@@ -50,6 +50,8 @@ const FUERTE: f32 = 2.0;
 const MIDIENDO_MS: f32 = 50.0;
 /// Lo que hay que esperar después de uno suave y de uno fuerte.
 const ESPERAS_MS: [f32; 2] = [300.0, 600.0];
+/// Cuánto más con un arma de dos manos, que pesa y pega más.
+const PESADA: f32 = 1.6;
 /// Moviendo el arma así de rápido se está pegando: la vista no gira con la mano.
 const PEGANDO: f32 = 2.0;
 
@@ -72,10 +74,12 @@ pub struct Arma {
     pub de_golpe: bool,
     /// De golpe y de una sola mano (espada, cuchillo): la izquierda no pega.
     pub una_mano: bool,
+    /// De golpe y de dos manos (superalmádena): la lleva la derecha y pega una sola vez.
+    pub dos_manos: bool,
     /// Se lleva con una sola mano (también pistolas y arrojadizas): la izquierda puede agarrar.
     pub otra_libre: bool,
     pub arrojadiza: bool,
-    /// Puños o un arma de golpe de una mano, en primera persona: pega el movimiento, sin animación.
+    /// Puños o un arma de golpe, en primera persona: pega el movimiento, sin animación.
     pub suelta: bool,
     pub guardada: bool,
     /// «Invert Y» del juego.
@@ -95,7 +99,7 @@ static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 pub fn publicar_arma(a: Arma) {
     let todas = [
         a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano, a.otra_libre,
-        a.suelta,
+        a.suelta, a.dos_manos,
     ];
     ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u16::from(si)), Relaxed);
 }
@@ -113,6 +117,7 @@ pub fn arma() -> Arma {
         una_mano: si(6),
         otra_libre: si(7),
         suelta: si(8),
+        dos_manos: si(9),
     }
 }
 
@@ -330,8 +335,8 @@ struct Pegada {
 }
 
 impl Pegada {
-    /// `envion`: 1 es lo mínimo para pegar.
-    fn paso(&mut self, envion: f32, permitido: bool, ms: f32) -> Option<Fuerza> {
+    /// `envion`: 1 es lo mínimo para pegar. `peso`: cuántas veces más hay que esperar al siguiente.
+    fn paso(&mut self, envion: f32, permitido: bool, peso: f32, ms: f32) -> Option<Fuerza> {
         self.espera -= ms;
         if !permitido {
             self.midiendo = 0.0;
@@ -349,7 +354,7 @@ impl Pegada {
             return None;
         }
         let fuerza = if self.pico >= FUERTE { Fuerza::Fuerte } else { Fuerza::Suave };
-        self.espera = ESPERAS_MS[fuerza as usize - 1];
+        self.espera = ESPERAS_MS[fuerza as usize - 1] * peso;
         Some(fuerza)
     }
 }
@@ -470,10 +475,11 @@ impl Derecha {
         let antes = std::mem::replace(&mut self.cruda, s.cruda);
         let rapidez = if s.centrada { 0.0 } else { rapidez(antes, s.cruda, ms) };
         // Con los puños cuenta el empujón; con un arma, también la punta.
-        let corte = if arma.una_mano { rapidez / CORTE } else { 0.0 };
+        let corte = if arma.una_mano || arma.dos_manos { rapidez / CORTE } else { 0.0 };
         let golpe = self.pegada.paso(
             (s.sacudida / GOLPE).max(corte) / dureza,
             self.ajustes.golpes && arma.suelta && !arma.guardada && !self.gatillo,
+            if arma.dos_manos { PESADA } else { 1.0 },
             ms,
         );
         let tiro = self.soltada(s.sacudida, rapidez, arma.arrojadiza && !arma.guardada, ms).map(|fuerza| {
@@ -514,7 +520,7 @@ impl Derecha {
     }
 }
 
-/// La mano izquierda: pega con los puños y los guantes, acompaña un arma de golpe de dos manos y, si
+/// La mano izquierda: pega con los puños y los guantes, va con la derecha en un arma de dos manos y, si
 /// está libre, se mueve sola y agarra.
 #[derive(Default)]
 pub struct Izquierda {
@@ -576,7 +582,9 @@ impl Izquierda {
             self.soltar();
         }
         let libre = arma.una_mano && arma.suelta;
-        if !agarra && (arma.guardada || !arma.de_golpe || arma.una_mano && !libre) {
+        // Con un arma de dos manos pega la derecha: las dos se mueven juntas y contaría doble.
+        let acompana = arma.una_mano && !libre || arma.dos_manos && arma.suelta;
+        if !agarra && (arma.guardada || !arma.de_golpe || acompana) {
             self.soltar();
             return None;
         }
@@ -593,7 +601,7 @@ impl Izquierda {
                 0.0
             },
             golpear: self.golpe.paso(envion, golpes && !agarra && !arma.suelta, ms),
-            golpe: self.pegada.paso(envion, golpes && arma.suelta && !libre && !agarra, ms),
+            golpe: self.pegada.paso(envion, golpes && arma.suelta && !libre && !agarra, 1.0, ms),
             ..Pasada::default()
         })
     }
@@ -722,6 +730,29 @@ mod pruebas {
     }
 
     #[test]
+    fn un_arma_de_dos_manos_pega_con_la_derecha_y_tarda_mas() {
+        let una = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
+        let dos = Arma { de_golpe: true, dos_manos: true, suelta: true, ..Arma::default() };
+        // Sacudiendo sin parar.
+        let golpes = |arma| {
+            let mut d = Derecha::default();
+            (0..300).filter_map(|_| d.paso(&empujada(2.5), 10.0, false, arma).unwrap().golpe).count()
+        };
+        assert!(golpes(dos) > 1 && golpes(dos) < golpes(una), "{} {}", golpes(dos), golpes(una));
+        let mut d = Derecha::default();
+        assert!((0..30).all(|_| !d.paso(&empujada(2.5), 10.0, false, dos).unwrap().golpear), "sin gatillo");
+        // Un corte sin empujón también cuenta.
+        let mut d = Derecha::default();
+        d.paso(&girada(0.0), 16.0, false, dos);
+        assert!((1..20).any(|i| d.paso(&girada(i as f32 * 0.25), 16.0, false, dos).unwrap().golpe.is_some()));
+        let mut i = Izquierda::default();
+        assert!((0..30).all(|_| i.paso(&empujada(2.5), 10.0, false, dos).is_none()), "no cuenta doble");
+        // En tercera persona, como antes: aprieta el gatillo.
+        let lejos = Arma { suelta: false, ..dos };
+        assert!((0..30).any(|_| i.paso(&empujada(2.5), 10.0, false, lejos).is_some_and(|p| p.golpear)));
+    }
+
+    #[test]
     fn un_golpe_es_un_solo_toque_y_solo_con_armas_de_golpe() {
         let punos = Arma { de_golpe: true, ..Arma::default() };
         let mut d = Derecha::default();
@@ -802,7 +833,7 @@ mod pruebas {
         cerrar_izquierda(false);
         assert!(!tocar_agarre(false), "si se cayó solo, abrirla no agarra otra cosa");
 
-        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, suelta: true, ..Arma::default() };
+        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, suelta: true, dos_manos: true, ..Arma::default() };
         publicar_arma(a);
         assert_eq!(arma(), a);
         publicar_arma(Arma::default());
@@ -827,7 +858,8 @@ mod pruebas {
     }
 
     const PUNOS: Arma = Arma {
-        con_mira: false, en_la_mira: false, de_golpe: true, una_mano: false, otra_libre: false,
+        con_mira: false, en_la_mira: false, de_golpe: true, una_mano: false, dos_manos: false,
+        otra_libre: false,
         arrojadiza: false, suelta: true, guardada: false, invertida: false,
     };
 

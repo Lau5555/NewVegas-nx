@@ -1080,12 +1080,27 @@ pub mod panel {
         vibration_level().load(Ordering::Relaxed)
     }
 
+    /// Cambia el nivel; `true` si quedó escrito. La usan el menú rápido y «Controls».
+    pub fn set_vibration(level: u8) -> bool {
+        let level = level.min(2);
+        vibration_level().store(level, Ordering::Relaxed);
+        write(&vibration_path(), &format!("{}\n", VIBRATION_NAMES[usize::from(level)])).is_ok()
+    }
+
+    /// Una opción de «Pruebas», para «Controls»: `None` si esta versión no la trae o está fija.
+    pub fn experiment(key: &str) -> Option<bool> {
+        experimentos::get(key)
+    }
+
+    /// Vale desde el próximo arranque; `true` si quedó escrita.
+    pub fn set_experiment(key: &str, on: bool) -> bool {
+        experimentos::set(key, on)
+    }
+
     fn change_vibration(level: usize) {
-        vibration_level().store(level as u8, Ordering::Relaxed);
-        let result = write(&vibration_path(), &format!("{}\n", VIBRATION_NAMES[level]));
-        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match result {
-            Ok(()) => tr("Vibracion guardada", "Vibration saved").into(),
-            Err(_) => tr(
+        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(match set_vibration(level as u8) {
+            true => tr("Vibracion guardada", "Vibration saved").into(),
+            false => tr(
                 "Vibracion solo para esta sesion",
                 "Vibration changed for this session only",
             )
@@ -1321,8 +1336,9 @@ pub mod panel {
     /// Los mismos límites en número, para el pacer del backend.
     const LIMIT_VALUES: [u32; 4] = [30, 40, 60, 0];
     const ONOFF: [&str; 2] = ["OFF", "ON"];
-    const TEXTURES: [&str; 2] = ["Alta", "Baja"];
-    const MIP_SKIP: [u32; 2] = [0, 2];
+    /// Las mismas tres del menú «Display» del juego (Large, Medium y Small).
+    const TEXTURES: [&str; 3] = ["Alta", "Media", "Baja"];
+    const MIP_SKIP: [u32; 3] = [0, 1, 2];
     const MULTISAMPLE: [&str; 3] = ["OFF", "2x", "4x"];
     const ANISO: [&str; 4] = ["OFF", "2x", "4x", "8x"];
     const AMBIENT: [&str; 4] = ["OFF", "0.5", "0.7", "1.0"];
@@ -1449,8 +1465,8 @@ pub mod panel {
                 "Shows FPS in the top right corner",
             ),
             Row::Textures => tr(
-                "Baja: texturas borrosas y menos memoria",
-                "Low: blurry textures and less memory",
+                "Media y baja: menos nitidas, menos memoria",
+                "Medium and low: less sharp, less memory",
             ),
             Row::Multisample => tr(
                 "Suaviza los bordes de los objetos",

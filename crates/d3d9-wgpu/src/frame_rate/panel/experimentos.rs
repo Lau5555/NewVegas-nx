@@ -175,6 +175,26 @@ impl Panel {
     }
 
     /// Enciende `keys` sin tocar las demás ni las fijadas en entorno.txt.
+    fn index(&self, key: &str) -> Option<usize> {
+        let i = OPTIONS.iter().position(|o| o.0 == key)?;
+        (!self.locked[i] && !self.unreadable && !self.route).then_some(i)
+    }
+
+    fn get(&self, key: &str) -> Option<bool> {
+        self.index(key).map(|i| self.saved[i] != on_by_default(i))
+    }
+
+    fn set(&mut self, key: &str, on: bool, save: impl FnOnce(&str) -> bool) -> bool {
+        let Some(i) = self.index(key) else { return false };
+        let mut next = self.saved;
+        next[i] = on != on_by_default(i);
+        let saved = save(&encode(&next));
+        if saved {
+            self.saved = next;
+        }
+        saved
+    }
+
     fn enable(&mut self, keys: &[&str], save: impl FnOnce(&str) -> bool) -> bool {
         let mut next = self.saved;
         for (i, opt) in OPTIONS.iter().enumerate() {
@@ -203,6 +223,14 @@ pub(super) fn enable(keys: &[&str]) -> Result<(), String> {
     } else {
         Err(FILE.to_string())
     }
+}
+
+pub(super) fn get(key: &str) -> Option<bool> {
+    state().get(key)
+}
+
+pub(super) fn set(key: &str, on: bool) -> bool {
+    state().set(key, on, |s| write(&root().join(FILE), s).is_ok())
 }
 
 pub(super) fn startup() -> Vec<(&'static str, &'static str)> {
@@ -326,6 +354,18 @@ mod tests {
         assert!(p.enable(&keys, |s| s == "NVSW_ETAPAS_RAM\n"));
         let mut p = Panel { unreadable: true, ..Panel::default() };
         assert!(!p.enable(&keys, |_| panic!()));
+    }
+
+    #[test]
+    fn one_option_is_read_and_written_by_its_key() {
+        let mut p = Panel::default();
+        assert_eq!((p.get("NVSW_RETORNO"), p.get("NVSW_TROZOS"), p.get("NO")), (Some(false), Some(true), None));
+        assert!(p.set("NVSW_RETORNO", true, |s| s == "NVSW_RETORNO\n"));
+        assert!(!p.set("NVSW_RETORNO", false, |_| false));
+        assert_eq!(p.get("NVSW_RETORNO"), Some(true), "lo que no se escribió no cambia");
+        p.locked = [true; N];
+        assert_eq!(p.get("NVSW_RETORNO"), None);
+        assert!(!p.set("NVSW_RETORNO", false, |_| true));
     }
 
     #[test]

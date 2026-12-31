@@ -12,18 +12,24 @@
 //! Cada cambio se guarda en el momento, con un aviso corto, y vale desde el próximo arranque.
 //!
 //! La página «Update» ([`actualizar`]) usa la misma lista y el mismo botón. «Language», dentro de
-//! «Settings», es de [`idioma`].
+//! «Settings», es de [`idioma`], y los renglones nuevos de «Controls», de [`controles`].
 
 mod actualizar;
+mod controles;
 mod idioma;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
+pub use controles::{
+    agregar_controles, cambiar_mano, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_MANO,
+    CAMBIAR_VIBRACION,
+};
 pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
 };
 pub use idiomas::Cual;
 
 use engine_core::{args, Engine};
+use idioma::{GUARDANDO, VALOR, VALOR_DE_FABRICA};
 use mods_carpeta::Lista;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -137,6 +143,7 @@ struct Estado {
     abierta: Option<Pagina>,
     actualizar: Option<actualizar::Pagina>,
     idioma: idioma::Idioma,
+    controles: controles::Controles,
     opciones: Vec<u32>,
     textos: Vec<(&'static str, u32)>,
 }
@@ -160,6 +167,7 @@ impl Estado {
             abierta: None,
             actualizar: None,
             idioma: idioma::Idioma::nuevo(),
+            controles: controles::Controles::nuevo(),
             opciones: Vec::new(),
             textos: Vec::new(),
         }

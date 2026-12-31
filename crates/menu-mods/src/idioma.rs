@@ -12,7 +12,7 @@ pub const ABRIR_IDIOMA: u32 = 0x7ff0_0d70;
 pub const CAMBIAR_TEXTOS: u32 = 0x7ff0_0d80;
 pub const CAMBIAR_VOCES: u32 = 0x7ff0_0d90;
 
-const OPCIONES_CON_VALOR: u32 = 0x011d_ab50;
+pub(super) const OPCIONES_CON_VALOR: u32 = 0x011d_ab50;
 const OPCION_CON_VALOR_NUEVA: u32 = 0x007d_6350;
 const TILE_DEL_MENU: u32 = 4;
 const LISTA_SETTINGS: u32 = 0xb4;
@@ -21,11 +21,11 @@ const MODO_SETTINGS: u32 = 4;
 const MODO_IDIOMA: u32 = 0x4000;
 /// Lo que las opciones de «Gameplay» dejan entre las flechas.
 const SEPARACION: u32 = 0x55;
-const VALOR: u32 = 0x14;
-const VALOR_DE_FABRICA: u32 = 0x18;
+pub(super) const VALOR: u32 = 0x14;
+pub(super) const VALOR_DE_FABRICA: u32 = 0x18;
 /// Banderas del menú: en partida, y si un cambio se guarda (si no, se está cargando).
 const EN_PARTIDA: u32 = 1;
-const GUARDANDO: u32 = 0x20;
+pub(super) const GUARDANDO: u32 = 0x20;
 /// Sin tocar las flechas por este rato, lo elegido se guarda.
 const ESPERA: Duration = Duration::from_millis(1500);
 
@@ -166,19 +166,30 @@ impl Estado {
             if nombres.len() < 2 {
                 continue;
             }
-            let bloque = e.call(OPERATOR_NEW, &args![0x30u32]).u32();
-            if bloque == 0 {
-                return;
-            }
-            let texto = self.texto(e, texto);
-            let cuantos = nombres.len() as u32;
-            let mut todo = args![bloque, texto, funcion, MODO_IDIOMA, 0u32, cuantos, SEPARACION];
-            for nombre in nombres {
-                todo.push(self.texto(e, nombre));
-            }
-            e.call(OPCION_CON_VALOR_NUEVA, &todo);
-            agregar_al_arreglo(e, OPCIONES_CON_VALOR, bloque);
+            let nombres: Vec<u32> = nombres.into_iter().map(|n| self.texto(e, n)).collect();
+            self.opcion_con_valor(e, texto, funcion, MODO_IDIOMA, &nombres);
         }
+    }
+
+    /// Un renglón con flechas, como los del juego, en las páginas de `modo`.
+    pub(super) fn opcion_con_valor(
+        &mut self,
+        e: &mut Engine,
+        texto: &'static str,
+        funcion: u32,
+        modo: u32,
+        valores: &[u32],
+    ) {
+        let bloque = e.call(OPERATOR_NEW, &args![0x30u32]).u32();
+        if bloque == 0 {
+            return;
+        }
+        let texto = self.texto(e, texto);
+        let cuantos = valores.len() as u32;
+        let mut todo = args![bloque, texto, funcion, modo, 0u32, cuantos, SEPARACION];
+        todo.extend_from_slice(valores);
+        e.call(OPCION_CON_VALOR_NUEVA, &todo);
+        agregar_al_arreglo(e, OPCIONES_CON_VALOR, bloque);
     }
 
     fn antes_de_crear(
@@ -316,3 +327,5 @@ impl Estado {
 #[cfg(test)]
 #[path = "pruebas_idioma.rs"]
 mod pruebas;
+#[cfg(test)]
+pub(super) use pruebas::con_valores;

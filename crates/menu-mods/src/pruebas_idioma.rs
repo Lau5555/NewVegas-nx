@@ -11,14 +11,14 @@ const LENGUAS: [Option<Lengua>; 5] = [
     Some(Lengua::Aleman),
 ];
 
-fn puesta(nombre: &str, voces: Vec<&'static str>) -> Prueba {
-    let mut p = mundo(nombre);
+/// Los dos arreglos de opciones, vacíos, y el constructor de las que tienen valor.
+pub(crate) fn con_valores(e: &mut Engine) {
     for arreglo in [OPCIONES, OPCIONES_CON_VALOR] {
-        let datos = p.e.mem.alloc(0x40);
-        p.e.mem.set_u32(arreglo + 4, datos);
-        p.e.mem.set_u32(arreglo + 8, 0);
+        let datos = e.mem.alloc(0x40);
+        e.mem.set_u32(arreglo + 4, datos);
+        e.mem.set_u32(arreglo + 8, 0);
     }
-    p.e.register_double(OPCION_CON_VALOR_NUEVA, |e, a| {
+    e.register_double(OPCION_CON_VALOR_NUEVA, |e, a| {
         let valores = e.mem.alloc(4 * a[5]);
         assert_eq!(a.len(), 7 + a[5] as usize);
         for (i, &v) in (0u32..).zip(&a[7..]) {
@@ -29,6 +29,11 @@ fn puesta(nombre: &str, voces: Vec<&'static str>) -> Prueba {
         }
         engine_core::abi::RetVal::into_ret(a[0])
     });
+}
+
+fn puesta(nombre: &str, voces: Vec<&'static str>) -> Prueba {
+    let mut p = mundo(nombre);
+    con_valores(&mut p.e);
     p.s.poner_idioma(&mut p.e, frases(Some(Lengua::Espanol)), [vec!["English", "Español"], voces]);
     p
 }

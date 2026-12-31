@@ -12,6 +12,7 @@
 //! `mods_carpeta::instalar` (only the Switch host calls it) the menu stays as it was.
 
 use crate::fixes::Fix;
+use d3d9_wgpu::frame_rate::panel;
 use engine::prelude::*;
 use engine::units::fallout_interface::startmenu::{
     start_menu_choose_settings, start_menu_create_inner, start_menu_create_menu_elements,
@@ -33,8 +34,9 @@ pub const FIX: Fix = Fix {
         0x007d_0700,
     ],
     summary: "the main menu gets a Mods page, below Settings, where the mods and plugins are \
-              turned on and off and put in order, and Settings gets a Language page for the \
-              texts and the voices, from the next start on",
+              turned on and off and put in order, Settings gets a Language page for the texts \
+              and the voices, from the next start on, and Controls gets the rumble's strength \
+              and, where the build has it, motion aiming",
     install,
 };
 
@@ -65,6 +67,12 @@ fn install(e: &mut Engine) {
         let (_, f) = engine::entry!(0x7ff0_0d90, change_voices(Ptr));
         e.register(menu_mods::CAMBIAR_VOCES, f);
     }
+    if !e.is_registered(menu_mods::CAMBIAR_VIBRACION) {
+        let (_, f) = engine::entry!(0x7ff0_0da0, change_rumble(Ptr));
+        e.register(menu_mods::CAMBIAR_VIBRACION, f);
+        let (_, f) = engine::entry!(0x7ff0_0db0, change_motion_aiming(Ptr));
+        e.register(menu_mods::CAMBIAR_MANO, f);
+    }
 }
 
 fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
@@ -75,6 +83,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
 fn create_menu_elements(e: &mut Engine) {
     start_menu_create_menu_elements(e);
     menu_mods::agregar_opcion(e);
+    menu_mods::agregar_controles(e, &PAD);
 }
 
 fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
@@ -86,6 +95,7 @@ fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
 fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     start_menu_do_idle(e, this);
     menu_mods::cuadro(e);
+    menu_mods::cuadro_controles(e, &PAD);
 }
 
 fn choose_settings(e: &mut Engine) {
@@ -112,4 +122,21 @@ fn change_texts(e: &mut Engine, option: Ptr) {
 
 fn change_voices(e: &mut Engine, option: Ptr) {
     menu_mods::cambiar_idioma(e, option.addr(), menu_mods::Cual::Voces);
+}
+
+/// The quick menu's own values, so both menus always show the same.
+const PAD: menu_mods::Mando = menu_mods::Mando {
+    vibracion: panel::vibration,
+    poner_vibracion: panel::set_vibration,
+    mano: || panel::experiment(MOTION_AIMING),
+    poner_mano: |on| panel::set_experiment(MOTION_AIMING, on),
+};
+const MOTION_AIMING: &str = "NVSW_MANO_APUNTA";
+
+fn change_rumble(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_vibracion(e, option.addr(), &PAD);
+}
+
+fn change_motion_aiming(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_mano(e, option.addr(), &PAD);
 }

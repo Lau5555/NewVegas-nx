@@ -179,7 +179,7 @@ Freebuff (`nv-rs-directo`, bloque 49) son **sólo de lectura**: se copia lo que 
 - `stderr` deja de llegar a la SD a los pocos segundos: todo diagnóstico va a archivos propios.
 - El NRO **sólo escribe en `sdmc:/switch/nv-rs-switch/`**. Caché de shaders propia en
   `sdmc:/switch/nv-rs-switch/shader_cache/`.
-- **Nunca `iTexMipMapSkip=1`** en los `.ini`.
+- **Nunca `iTexMipMapSkip=1`** en los `.ini` que entregamos. El menú rápido sí lo ofrece («Media»): lo elige el jugador.
 - La versión del NRO es `0.<bloque>` (`const PARCHE` en `nvhost.rs`): se ve en el hbmenu.
 - El 20/12 el usuario habilitó Gemini y Freebuff como apoyo para tareas simples.
   En la PC, usar `~/fnv/tools/nv-apoyo/metricas` para medianas de números agregados

@@ -41,6 +41,8 @@ pub struct Arma {
     pub en_la_mira: bool,
     /// Puños o cuerpo a cuerpo.
     pub de_golpe: bool,
+    /// De golpe y de una sola mano (espada, cuchillo): la izquierda no hace nada.
+    pub una_mano: bool,
     pub arrojadiza: bool,
     pub guardada: bool,
     /// «Invert Y» del juego.
@@ -54,7 +56,7 @@ static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 
 /// El juego, en cada cuadro.
 pub fn publicar_arma(a: Arma) {
-    let todas = [a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida];
+    let todas = [a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano];
     ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u8::from(si)), Relaxed);
 }
 
@@ -68,6 +70,7 @@ pub fn arma() -> Arma {
         arrojadiza: si(3),
         guardada: si(4),
         invertida: si(5),
+        una_mano: si(6),
     }
 }
 
@@ -252,7 +255,7 @@ impl Derecha {
     }
 }
 
-/// La mano izquierda: sólo cuenta con los puños o un arma de golpe.
+/// La mano izquierda: sólo cuenta con los puños, los guantes o un arma de golpe de dos manos.
 #[derive(Default)]
 pub struct Izquierda {
     mano: Mano,
@@ -267,7 +270,7 @@ impl Izquierda {
 
     /// Hacia dónde apunta, cuánto se ladea y si golpea.
     pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<(Angulos, f32, bool)> {
-        if arma.guardada || !arma.de_golpe {
+        if arma.guardada || !arma.de_golpe || arma.una_mano {
             self.soltar();
             return None;
         }
@@ -370,10 +373,17 @@ mod pruebas {
         assert!(i.paso(&empujada(2.5), 10.0, false, Arma { arrojadiza: true, ..Arma::default() }).is_none());
     }
 
+    #[test]
+    fn con_una_espada_solo_pega_la_derecha() {
+        let espada = Arma { de_golpe: true, una_mano: true, ..Arma::default() };
+        assert!(Derecha::default().paso(&empujada(2.5), 10.0, false, espada).unwrap().golpear);
+        assert!(Izquierda::default().paso(&empujada(2.5), 10.0, false, espada).is_none());
+    }
+
     /// La única que toca el estado compartido.
     #[test]
     fn lo_compartido_llega_entero() {
-        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, ..Arma::default() };
+        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, ..Arma::default() };
         publicar_arma(a);
         assert_eq!(arma(), a);
         publicar_arma(Arma::default());

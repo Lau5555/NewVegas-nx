@@ -10,12 +10,14 @@ use opciones::Ajustes;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod acople;
+pub mod atajos;
 pub mod botones;
 pub mod cambio;
 pub mod gestos;
 pub mod opciones;
 pub mod posturas;
 pub mod reticula;
+pub mod rueda;
 
 pub type Vec3 = [f32; 3];
 pub type Mat3 = [Vec3; 3];
@@ -290,7 +292,8 @@ impl Mano {
         let por_grado = self.por_grado();
         let alcance = 1.0 + self.alcance_de_mas;
         // El arma va a donde apuntan las dos; `giro` y `cabeceo` son de ésta.
-        let [apunta_giro, apunta_cabeceo] = [giro + self.de_la_otra[0], cabeceo + self.de_la_otra[1]];
+        let [apunta_giro, apunta_cabeceo] =
+            [giro + self.de_la_otra[0], (cabeceo + self.de_la_otra[1]) * self.ajustes.vertical()];
         let objetivo = if descansa {
             [0.0; 2]
         } else {
@@ -309,6 +312,7 @@ impl Mano {
                 camara(apunta_giro * por_grado / alcance, 0),
                 camara(apunta_cabeceo * por_grado / alcance, 1),
             ]
+            .map(|v| v * self.ajustes.vista())
         };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
         let marca = aplicar_a(al_mundo, muestra.aceleracion);

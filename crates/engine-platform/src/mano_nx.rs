@@ -130,11 +130,11 @@ impl Sensor {
         let antes = std::mem::replace(&mut self.clic, clic);
         let pedido = clic && !antes;
         let arma = gestos::arma();
-        let ajustes = mando_mano::opciones::ajustes();
+        let ajustes = mando_mano::opciones::vigentes();
         self.derecha.poner_ajustes(ajustes);
         self.izquierda.poner_ajustes(ajustes);
         // Antes que la mano: al abrirla el juego la suelta sin llegar a verla en otro lado.
-        let agarrar = self.izquierda.agarra(jugando && botones & ZL != 0, arma);
+        let agarrar = self.izquierda.agarra(jugando && !ajustes.simple && botones & ZL != 0, arma);
         gestos::cerrar_izquierda(agarrar);
         // El toque que suelta, alternando, tampoco es del juego.
         let agarrar = self.izquierda.usa_zl();
@@ -151,8 +151,10 @@ impl Sensor {
         // SL y SR, después de saber que son los dos Joy-Con sueltos.
         let pulsado = self.botones.paso(botones, ms, ajustes);
         let pedido = pedido || pulsado.centrar;
-        let sostiene = (botones & ZL != 0 || pulsado.acoplar) && !agarrar;
-        if pulsado.acoplar {
+        // Con «Gyro Aim simple» no hay nada que unir.
+        let acoplar = pulsado.acoplar && !ajustes.simple;
+        let sostiene = (botones & ZL != 0 || acoplar) && !agarrar;
+        if acoplar {
             // El botón elegido para unir las manos alcanza, aunque ZL no lo haga.
             self.derecha.poner_ajustes(Ajustes { dos_manos: true, ..ajustes });
         }

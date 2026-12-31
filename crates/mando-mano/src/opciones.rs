@@ -58,7 +58,69 @@ pub struct Ajustes {
     /// SL y SR hacen lo de `botones`.
     pub sl_sr: bool,
     pub botones: Tabla,
+    /// «Gyro Aim simple»: el mando derecho sólo apunta. Los que siguen valen con él.
+    pub simple: bool,
+    /// Lo que sube y baja por lo que mueve a los lados, un lugar de [`VERTICALES`].
+    pub vertical: u8,
+    pub invertir: bool,
+    pub cuando: Cuando,
+    /// Con el arma en la mira se mueve la vista, y no el arma.
+    pub mira_vista: bool,
+    /// Lo rápido que gira la vista en el borde: 0 lenta, 1 normal, 2 rápida.
+    pub giro: u8,
+    /// Mantener V.A.T.S. tira un arrojable y vuelve al arma.
+    pub granada: bool,
+    /// La ficha del arrojable elegido; 0, el que más tenga.
+    pub arrojable: u32,
+    /// Mantener la cruceta muestra objetos del inventario.
+    pub rueda: bool,
+    /// Lo de cada lado de la cruceta: izquierda, derecha y abajo.
+    pub rueda_lados: [Lado; 3],
+    /// Con la rueda abierta el tiempo va más lento.
+    pub rueda_lenta: bool,
+    /// Mantener el botón de correr va más rápido.
+    pub correr: bool,
+    /// Un lugar de [`VELOCIDADES`].
+    pub correr_velocidad: u8,
+    /// Los puntos de acción que gasta: 0 ninguno, 1 pocos, 2 normal, 3 muchos.
+    pub correr_gasto: u8,
+    /// En diagonal se camina en diagonal, y no por el lado que más se empuja.
+    pub diagonal: bool,
 }
+
+/// Cuándo mueve el arma «Gyro Aim simple».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Cuando {
+    Siempre,
+    ConLaMira,
+    SinLaMira,
+}
+
+/// Lo que muestra un lado de la cruceta en la rueda.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Lado {
+    /// Los accesos directos, como en el juego.
+    Accesos,
+    Armas,
+    Ayudas,
+    Ropa,
+}
+
+impl Cuando {
+    pub const TODOS: [Cuando; 3] = [Cuando::Siempre, Cuando::ConLaMira, Cuando::SinLaMira];
+}
+
+impl Lado {
+    pub const TODOS: [Lado; 4] = [Lado::Accesos, Lado::Armas, Lado::Ayudas, Lado::Ropa];
+}
+
+/// En por ciento.
+pub const VERTICALES: [u8; 5] = [50, 75, 100, 125, 150];
+pub const VELOCIDADES: [u8; 5] = [125, 140, 160, 180, 200];
+/// Puntos de acción por segundo.
+const GASTOS: [f32; 4] = [0.0, 4.0, 8.0, 14.0];
 
 impl Ajustes {
     pub const DE_FABRICA: Ajustes = Ajustes {
@@ -79,6 +141,21 @@ impl Ajustes {
         suavizado: 0,
         sl_sr: false,
         botones: RECOMENDADA,
+        simple: false,
+        vertical: 2,
+        invertir: false,
+        cuando: Cuando::SinLaMira,
+        mira_vista: false,
+        giro: 1,
+        granada: false,
+        arrojable: 0,
+        rueda: false,
+        rueda_lados: [Lado::Armas, Lado::Ayudas, Lado::Ropa],
+        rueda_lenta: false,
+        correr: false,
+        correr_velocidad: 1,
+        correr_gasto: 2,
+        diagonal: false,
     };
 
     /// Por cuánto se multiplica el envión que hace falta para pegar.
@@ -89,6 +166,56 @@ impl Ajustes {
     /// Cuántas veces más tarda el filtro del pulso.
     pub(crate) fn calma(self) -> f32 {
         [1.0, 2.5, 5.0][usize::from(self.suavizado.min(2))]
+    }
+
+    /// Por cuánto se multiplica lo que sube y baja; negativo, al revés.
+    pub(crate) fn vertical(self) -> f32 {
+        let cuanto = f32::from(VERTICALES[usize::from(self.vertical).min(VERTICALES.len() - 1)]) / 100.0;
+        if self.invertir { -cuanto } else { cuanto }
+    }
+
+    pub(crate) fn vista(self) -> f32 {
+        [0.6, 1.0, 1.5][usize::from(self.giro.min(2))]
+    }
+
+    /// Por cuánto se multiplica la velocidad al correr.
+    pub fn rapidez(self) -> f32 {
+        f32::from(VELOCIDADES[usize::from(self.correr_velocidad).min(VELOCIDADES.len() - 1)]) / 100.0
+    }
+
+    /// Los puntos de acción que se gastan por segundo al correr.
+    pub fn gasto(self) -> f32 {
+        GASTOS[usize::from(self.correr_gasto.min(3))]
+    }
+
+    /// Lo que vale en el juego: con «Gyro Aim simple» no hay gestos, y sin él lo suyo no cuenta.
+    fn en_juego(self) -> Ajustes {
+        let fabrica = Ajustes::DE_FABRICA;
+        if self.simple {
+            return Ajustes {
+                ladeo: false,
+                avance: false,
+                dos_manos: false,
+                dos_manos_precisa: false,
+                golpes: false,
+                lanzar: false,
+                atravesar: false,
+                derribar: false,
+                equipar: false,
+                alternar: false,
+                pipboy: false,
+                estimulante: false,
+                ..self
+            };
+        }
+        Ajustes {
+            vertical: fabrica.vertical,
+            invertir: false,
+            cuando: Cuando::Siempre,
+            mira_vista: false,
+            giro: fabrica.giro,
+            ..self
+        }
     }
 }
 
@@ -102,6 +229,11 @@ static AJUSTES: Mutex<Ajustes> = Mutex::new(Ajustes::DE_FABRICA);
 
 pub fn ajustes() -> Ajustes {
     *AJUSTES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Los que usa el juego ([`Ajustes::en_juego`]). El menú y el archivo usan [`ajustes`].
+pub fn vigentes() -> Ajustes {
+    ajustes().en_juego()
 }
 
 pub fn cambiar_ajustes(cambio: impl FnOnce(&mut Ajustes)) {
@@ -198,6 +330,13 @@ pub fn poner_al_apuntar(n: u8) {
     AL_APUNTAR.store(n.min(2), Relaxed);
 }
 
+/// Lo que muestra un lado de la cruceta (izquierda, derecha y abajo). Lo que no existe no lo cambia.
+pub fn poner_lado(cual: usize, n: u8) {
+    if let Some(&lado) = Lado::TODOS.get(usize::from(n)) {
+        cambiar_ajustes(|a| a.rueda_lados[cual] = lado);
+    }
+}
+
 /// SL y SR en el archivo: con un toque, y con `_mantener` manteniéndolos.
 const BOTONES: [&str; 4] = ["sl_izquierdo", "sr_izquierdo", "sl_derecho", "sr_derecho"];
 const MANTENER: &str = "_mantener";
@@ -241,6 +380,26 @@ pub fn escribir() -> String {
     for (nombre, [toque, mantener]) in BOTONES.iter().zip(a.botones) {
         texto += &format!("{nombre}={}\n{nombre}{MANTENER}={}\n", toque as u8, mantener as u8);
     }
+    let [izquierda, derecha, abajo] = a.rueda_lados.map(|l| l as u8);
+    texto += &format!(
+        "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
+         rueda={}\nrueda_izquierda={izquierda}\nrueda_derecha={derecha}\nrueda_abajo={abajo}\nrueda_lenta={}\n\
+         correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\ndiagonal={}\n",
+        u8::from(a.simple),
+        a.vertical,
+        u8::from(a.invertir),
+        a.cuando as u8,
+        u8::from(a.mira_vista),
+        a.giro,
+        u8::from(a.granada),
+        a.arrojable,
+        u8::from(a.rueda),
+        u8::from(a.rueda_lenta),
+        u8::from(a.correr),
+        a.correr_velocidad,
+        a.correr_gasto,
+        u8::from(a.diagonal)
+    );
     texto
 }
 
@@ -260,6 +419,13 @@ pub fn leer(texto: &str) {
         let Some((clave, valor)) = linea.split_once('=') else {
             continue;
         };
+        // El único que no entra en un byte.
+        if clave.trim() == "arrojable" {
+            if let Ok(ficha) = valor.trim().parse() {
+                cambiar_ajustes(|a| a.arrojable = ficha);
+            }
+            continue;
+        }
         let Ok(n) = valor.trim().parse::<u8>() else {
             continue;
         };
@@ -289,6 +455,28 @@ pub fn leer(texto: &str) {
             "dos_manos_precisa" => cambiar_ajustes(|a| a.dos_manos_precisa = n != 0),
             "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
             "sl_sr" => cambiar_ajustes(|a| a.sl_sr = n != 0),
+            "simple" => cambiar_ajustes(|a| a.simple = n != 0),
+            "vertical" if usize::from(n) < VERTICALES.len() => cambiar_ajustes(|a| a.vertical = n),
+            "invertir" => cambiar_ajustes(|a| a.invertir = n != 0),
+            "cuando" => {
+                if let Some(&cuando) = Cuando::TODOS.get(usize::from(n)) {
+                    cambiar_ajustes(|a| a.cuando = cuando);
+                }
+            }
+            "mira_vista" => cambiar_ajustes(|a| a.mira_vista = n != 0),
+            "giro" => cambiar_ajustes(|a| a.giro = n.min(2)),
+            "granada" => cambiar_ajustes(|a| a.granada = n != 0),
+            "rueda" => cambiar_ajustes(|a| a.rueda = n != 0),
+            "rueda_izquierda" => poner_lado(0, n),
+            "rueda_derecha" => poner_lado(1, n),
+            "rueda_abajo" => poner_lado(2, n),
+            "rueda_lenta" => cambiar_ajustes(|a| a.rueda_lenta = n != 0),
+            "correr" => cambiar_ajustes(|a| a.correr = n != 0),
+            "correr_velocidad" if usize::from(n) < VELOCIDADES.len() => {
+                cambiar_ajustes(|a| a.correr_velocidad = n);
+            }
+            "correr_gasto" => cambiar_ajustes(|a| a.correr_gasto = n.min(3)),
+            "diagonal" => cambiar_ajustes(|a| a.diagonal = n != 0),
             clave => {
                 if let Some((cual, forma)) = boton(clave) {
                     if let Some(&accion) = Accion::elegibles(forma).get(usize::from(n)) {
@@ -341,7 +529,28 @@ mod pruebas {
                 [Accion::Linterna, Accion::Nada],
                 [Accion::Guardar, Accion::Municion],
             ],
+            simple: true,
+            vertical: 4,
+            invertir: true,
+            cuando: Cuando::ConLaMira,
+            mira_vista: true,
+            giro: 2,
+            granada: true,
+            arrojable: 0x0100_4330,
+            rueda: true,
+            rueda_lados: [Lado::Ropa, Lado::Accesos, Lado::Armas],
+            rueda_lenta: true,
+            correr: true,
+            correr_velocidad: 4,
+            correr_gasto: 0,
+            diagonal: true,
         };
+        assert_eq!((otros.vertical(), otros.rapidez(), otros.gasto()), (-1.5, 2.0, 0.0));
+        // Cada modo de apuntar deja afuera lo del otro.
+        let simple = otros.en_juego();
+        assert!(!simple.pipboy && !simple.dos_manos && simple.invertir && simple.granada);
+        let completo = Ajustes { simple: false, ..otros }.en_juego();
+        assert!(completo.pipboy && completo.dos_manos && !completo.mira_vista && completo.vertical() == 1.0);
         cambiar_ajustes(|a| *a = otros);
         let texto = escribir();
         de_fabrica();
@@ -360,7 +569,7 @@ mod pruebas {
         // Un archivo roto o de otra versión no cambia lo que no entiende.
         leer("campo=77\nsensibilidad=0\nsensibilidad=300\nreticula=x\notra=1\nbasura\n");
         // Acoplar no vale para un toque, y no hay acción 8.
-        leer("sl_derecho=7\nsr_derecho_mantener=8\nzl=1\n");
+        leer("sl_derecho=7\nsr_derecho_mantener=8\nzl=1\ncuando=3\nrueda_abajo=4\nvertical=5\narrojable=-1\n");
         assert_eq!(escribir(), texto);
         for n in 0..=SENSIBILIDADES {
             poner_sensibilidad(n);

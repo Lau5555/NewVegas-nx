@@ -8,6 +8,7 @@ use engine_core::abi::RetVal;
 use engine_core::ptr::Ptr;
 use engine_core::{args, typed_call, Engine};
 use mando_mano::gestos::{self, Arma, Fuerza};
+use mando_mano::opciones::Cuando;
 use mando_mano::{Angulos, Mat3, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -179,7 +180,7 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
 /// A quién más alcanza el golpe después del primero, con un arma de mano en buena condición. Sólo
 /// enemigos: a un compañero o a quien no pelea no le llega de rebote.
 fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 2] {
-    if !mando_mano::opciones::ajustes().atravesar
+    if !mando_mano::opciones::vigentes().atravesar
         || !(arma.una_mano || arma.dos_manos)
         || condicion(e, this) < ATRAVIESA
     {
@@ -357,7 +358,7 @@ fn cambiar_municion_o_guardar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
 /// jugador; ya caída, la mano la agarra como a un cuerpo.
 fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     if !gestos::tomar_tiron()
-        || !mando_mano::opciones::ajustes().derribar
+        || !mando_mano::opciones::vigentes().derribar
         || e.mem.u32(VATS_MODE) != 0
         || typed_call!(
             crate::game_update::FAMILY,
@@ -410,7 +411,7 @@ pub struct DeLaMano {
 pub fn soltar_para_equipar(e: &mut Engine, jugador: u32, pieza: u32) -> Option<DeLaMano> {
     if pieza == 0
         || !mando_mano::activa()
-        || !mando_mano::opciones::ajustes().equipar
+        || !mando_mano::opciones::vigentes().equipar
         || !gestos::agarrando()
         || e.mem.u32(jugador + 0x63c) != 1
         || e.mem.u32(jugador + 0x638) != pieza
@@ -551,6 +552,25 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         crate::interface::interface_cpp_p3::fn_00709cc0(e)
     );
     let en_tercera = e.get(this, PlayerCharacter::b3rdPerson) != 0;
+    let ajustes = mando_mano::opciones::vigentes();
+    if ajustes.simple {
+        // Sólo apunta: ni golpes, ni manos libres, ni nada que lanzar.
+        let en_la_mira = mira_visible
+            || typed_call!(FAMILY, 0x008b_bc10, super::actor_p6::iron_sights(e, crate::word_as(this))) != 0;
+        let toca = match ajustes.cuando {
+            Cuando::Siempre => true,
+            Cuando::ConLaMira => en_la_mira,
+            Cuando::SinLaMira => !en_la_mira,
+        };
+        return Arma {
+            con_mira: !de_golpe && tiene_mira(e, proceso, arma),
+            en_la_mira: en_tercera || mira_visible || en_la_mira && ajustes.mira_vista,
+            quieta: de_golpe || !toca,
+            guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
+            invertida: e.mem.u8(INVERTIR_Y) != 0,
+            ..Arma::default()
+        };
+    }
     Arma {
         con_mira: !de_golpe && tiene_mira(e, proceso, arma),
         // En tercera persona tampoco se ve el arma de la mano: también se mueve la vista.
@@ -560,10 +580,11 @@ fn lleva(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Arma {
         dos_manos: de_golpe && clase == DOS_MANOS,
         otra_libre: una_mano || PISTOLAS.contains(&clase) || DE_TIRAR.contains(&clase),
         // Con «Lanzar con movimiento» apagado se tira como siempre.
-        arrojadiza: DE_TIRAR.contains(&clase) && mando_mano::opciones::ajustes().lanzar,
+        arrojadiza: DE_TIRAR.contains(&clase) && ajustes.lanzar,
         suelta: de_golpe && clase <= DOS_MANOS && !en_tercera,
         guardada: proceso == 0 || !e.vcall(proceso, 0x454, &args![]).bool(),
         invertida: e.mem.u8(INVERTIR_Y) != 0,
+        quieta: false,
     }
 }
 

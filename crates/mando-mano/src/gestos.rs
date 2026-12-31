@@ -89,6 +89,8 @@ pub struct Arma {
     pub guardada: bool,
     /// «Invert Y» del juego.
     pub invertida: bool,
+    /// La mano no apunta con lo que lleva, o ahora no: el arma va al medio y sigue a la palanca.
+    pub quieta: bool,
 }
 
 impl Arma {
@@ -110,7 +112,7 @@ pub fn publicar_acopladas(si: bool) {
 
 /// Por cuánto se multiplica la dispersión del arma del jugador: 1 salvo con las dos manos y su opción.
 pub fn dispersion() -> f32 {
-    let menos = ACOPLADAS.load(Relaxed) && super::activa() && super::opciones::ajustes().dos_manos_precisa;
+    let menos = ACOPLADAS.load(Relaxed) && super::activa() && super::opciones::vigentes().dos_manos_precisa;
     if menos { DISPERSION_ACOPLADAS } else { 1.0 }
 }
 static AVANCE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
@@ -128,7 +130,7 @@ static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 pub fn publicar_arma(a: Arma) {
     let todas = [
         a.con_mira, a.en_la_mira, a.de_golpe, a.arrojadiza, a.guardada, a.invertida, a.una_mano, a.otra_libre,
-        a.suelta, a.dos_manos,
+        a.suelta, a.dos_manos, a.quieta,
     ];
     ARMA.store(todas.iter().rev().fold(0, |n, &si| n << 1 | u16::from(si)), Relaxed);
 }
@@ -147,6 +149,7 @@ pub fn arma() -> Arma {
         otra_libre: si(7),
         suelta: si(8),
         dos_manos: si(9),
+        quieta: si(10),
     }
 }
 
@@ -516,9 +519,11 @@ impl Derecha {
         if recentrar || ms > HUECO_MS {
             self.soltar();
         }
-        let cambio = arma.en_la_mira != self.en_la_mira;
+        // Quieta es como en la mira, pero la mano tampoco mueve la vista.
+        let en_la_mira = arma.en_la_mira || arma.quieta;
+        let cambio = en_la_mira != self.en_la_mira;
         if cambio {
-            self.en_la_mira = arma.en_la_mira;
+            self.en_la_mira = en_la_mira;
             // La vista toma el lugar del arma, y al salir el arma vuelve al medio: en los dos casos
             // se sigue apuntando a lo mismo.
             if self.en_la_mira {
@@ -569,11 +574,12 @@ impl Derecha {
             vista: [0.0; 2],
         };
         if self.en_la_mira {
-            if !cambio {
-                for i in 0..2 {
+            if !cambio && !arma.quieta {
+                let vertical = self.ajustes.vertical();
+                for (i, por) in [1.0, vertical].into_iter().enumerate() {
                     let d = s.cruda[i] - antes[i];
                     if d.abs() < SALTO {
-                        self.por_girar[i] += (d + corrio[i]) * EN_LA_MIRA * self.mano.por_grado();
+                        self.por_girar[i] += (d + corrio[i]) * por * EN_LA_MIRA * self.mano.por_grado();
                     }
                 }
             }
@@ -1052,7 +1058,7 @@ mod pruebas {
         cerrar_izquierda(false);
         assert!(!tocar_agarre(false), "si se cayó solo, abrirla no agarra otra cosa");
 
-        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, suelta: true, dos_manos: true, ..Arma::default() };
+        let a = Arma { en_la_mira: true, arrojadiza: true, invertida: true, una_mano: true, otra_libre: true, suelta: true, dos_manos: true, quieta: true, ..Arma::default() };
         publicar_arma(a);
         assert_eq!(arma(), a);
         publicar_arma(Arma::default());
@@ -1079,8 +1085,20 @@ mod pruebas {
     const PUNOS: Arma = Arma {
         con_mira: false, en_la_mira: false, de_golpe: true, una_mano: false, dos_manos: false,
         otra_libre: false,
-        arrojadiza: false, suelta: true, guardada: false, invertida: false,
+        arrojadiza: false, suelta: true, guardada: false, invertida: false, quieta: false,
     };
+
+    #[test]
+    fn quieta_no_mueve_ni_el_arma_ni_la_vista() {
+        let _turno = de_a_una();
+        let quieta = Arma { quieta: true, ..Arma::default() };
+        let mut d = Derecha::default();
+        for _ in 0..100 {
+            let p = quietas(&mut d, apuntada(6.0, 3.0), None, quieta, 1);
+            assert_eq!(p.vista, [0.0; 2]);
+            assert!(p.mano.is_none_or(|m| m[0].abs() < 1e-4 && m[1].abs() < 1e-4));
+        }
+    }
 
     #[test]
     fn cada_puno_pega_por_su_lado_y_segun_la_fuerza() {

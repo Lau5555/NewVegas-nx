@@ -38,7 +38,10 @@ recommended test build.
 
 **Already installed?** Newest test build: [![Newest test build](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&filter=switch-b*&label=&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases)
 It is the first one on the [releases page](https://github.com/Lau5555/NewVegas-nx/releases). Its notes say which files to replace, what changed
-and the recommended settings.
+and the recommended settings. From b284 on, **Update** in the main menu downloads and installs it without a PC.
+
+**b286 is new and not yet tested on a console.** Back up your `nvswitch.nro` and saves first, or stay on
+[b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), the recommended update.
 
 Save in a new slot, wait a few seconds before closing the game, and keep a copy of your `Saves` folder.
 
@@ -52,11 +55,14 @@ Save in a new slot, wait a few seconds before closing the game, and keep a copy 
 | ✅ | **Native code** | 47,513 of the game's 47,770 functions (99%) run as native Rust, nearly all from phase-1ne's work. |
 | ✅ | **Native graphics** | Draws directly with deko3d, the Switch's own low-level graphics library. |
 | ✅ | **Quick menu** | Change image and performance options inside the game, in English or Spanish. |
+| ✅ | **Update from the game** | Finds, downloads and installs new builds from the main menu. |
 | 🔨 | **Optimization** | Now: fewer hitches, faster combat and faster drawing, on the way to a stable 30 FPS. |
 | 🔨 | **Fixes** | Now: occasional crashes, memory use on long sessions and image glitches. |
+| 🔨 | **Motion controls** | In b286, optional: aim, swing, throw and grab with the Joy-Con, from the new Tweaks page. |
+| 🔨 | **Per-hand vibration** | In b286, optional: each Joy-Con reacts to what happens in the game. |
+| 🔨 | **Safe Mode** | In b286, optional: no blood or gore, and modest clothing. It doesn't cover everything yet. |
 | ⬜ | **Mod support** | Planned. |
 | ⬜ | **Tale of Two Wastelands (TTW)** | Planned. |
-| ⬜ | **Immersive mode** | Planned. |
 | ⬜ | **Co-op** | Planned. |
 
 ✅ means working, not free of bugs. 🔨 is in progress. ⬜ is for the future.
@@ -77,7 +83,7 @@ The b269 run used two optional performance settings.
 ## Known problems
 
 - Combat is the slowest part, and large fights drop well below 30 FPS.
-- Hitches when entering new areas, and occasional crashes.
+- Hitches when entering new areas, saving or opening loot, and occasional crashes.
 - The sky is too bright when HDR is off.
 
 ## Debug menu
@@ -114,11 +120,17 @@ Like nv-rs, this port is built largely with AI coding agents. Changes are measur
 
 Es Fallout: New Vegas en la Switch, para consolas con Atmosphère. **Se puede jugar, pero todavía va lento.**
 Ahora estamos en la etapa de optimización y arreglos; la meta es 30 FPS estables sin overclock. A futuro:
-soporte de mods, modo inmersivo y cooperativo.
+soporte de mods, Tale of Two Wastelands y cooperativo.
 
 Para instalarlo por primera vez, bajá la [b257](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
 Si ya lo tenés, la prueba más nueva es [![Prueba más nueva](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&filter=switch-b*&label=&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases): es la primera de la
 [página de versiones](https://github.com/Lau5555/NewVegas-nx/releases). Sus notas dicen qué archivos reemplazar, qué cambió y qué ajustes conviene usar.
+Desde la b284, **Update** en el menú principal la baja e instala sin la PC.
+
+La b286 suma control por movimiento, vibración en cada mano y Modo Seguro, todo opcional. **Todavía no se probó en
+consola:** guardá antes una copia de tu `nvswitch.nro` y de tus partidas, o quedate en la
+[b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), la recomendada para actualizar.
+
 No incluye archivos del juego: hace falta tu propia copia. Guardá siempre en una ranura nueva. Si encontrás una
 falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues) o en el [Discord](https://discord.gg/fn6cyHMm4S). Ko-fi: próximamente.
 

@@ -121,16 +121,16 @@ fn la_barra_arranca_en_la_de_fabrica_y_moverla_escribe_una_vez() {
     p.m.borrow_mut().banderas = 0;
     let puesta = Cell::new(de_fabrica);
     p.s.cambiar(&mut p.e, barra, puesta.get(), de_fabrica, |n| puesta.set(n));
-    assert_eq!((p.e.mem.u32(barra + VALOR), p.e.mem.u32(barra + VALOR_DE_FABRICA)), (5, 5));
+    assert_eq!((p.e.mem.u32(barra + VALOR), p.e.mem.u32(barra + VALOR_DE_FABRICA)), (15, 15));
     p.m.borrow_mut().banderas = GUARDANDO;
     let lista = p.menu + LISTA_OPCIONES;
     p.m.borrow_mut().habilitadas.insert(lista);
-    for n in 6..=15 {
+    for n in 6..=9 {
         p.e.mem.set_u32(barra + VALOR, n);
         p.s.cambiar(&mut p.e, barra, puesta.get(), de_fabrica, |n| puesta.set(n));
         p.s.cuadro_controles(&mut p.e, &MANDO, Instant::now(), frases(None));
     }
-    assert_eq!((puesta.get(), ESCRITURAS.get()), (15, 0), "moviéndose no escribe");
+    assert_eq!((puesta.get(), ESCRITURAS.get()), (9, 0), "moviéndose no escribe");
     p.s.cuadro_controles(&mut p.e, &MANDO, Instant::now() + QUIETA, frases(None));
     assert_eq!(ESCRITURAS.get(), 1);
 }

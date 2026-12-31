@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 /// Campos de visión para elegir, en grados como los del juego (75 de fábrica); el 0 es "el del juego".
 pub const CAMPOS: [u8; 10] = [0, 60, 65, 70, 75, 80, 85, 90, 95, 100];
 
-/// La sensibilidad en por ciento: las posiciones de la barra y la de fábrica, que sigue a la mano tal cual.
+/// La sensibilidad en por ciento: las posiciones de la barra y la de fábrica, el doble de lo que gira la mano.
 /// Con menos de 50, el límite del arma quedaría más allá de donde la mano ya está descansando.
 pub const SENSIBILIDADES: u8 = 16;
-pub const SENSIBILIDAD_DE_FABRICA: u8 = 5;
+pub const SENSIBILIDAD_DE_FABRICA: u8 = 15;
 const MENOR: u8 = 50;
 const PASO: u8 = 10;
 
@@ -145,7 +145,7 @@ mod pruebas {
     /// Una sola prueba: el estado es de todo el proceso.
     #[test]
     fn se_guarda_y_se_lee_igual() {
-        assert_eq!(por_grado(), 1.0, "de fábrica, como la mano");
+        assert_eq!(por_grado(), 2.0, "de fábrica, el doble que la mano");
         leer("apuntar=1\nsensibilidad=170\ncampo=90\nreticula=1\nreticula_al_apuntar=2\n");
         assert!(apuntar() && adaptable() && al_apuntar() == AlApuntar::Estandar);
         assert_eq!((grados(), por_grado()), (Some(90.0), 1.7));

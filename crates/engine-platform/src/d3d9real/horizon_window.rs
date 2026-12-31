@@ -815,6 +815,7 @@ fn pad_loop(mut pad: PadState) {
     let vibracion = crate::vibracion_nx::iniciar();
     let mut recorrido = Recorrido::desde_entorno();
     let mut teclado = crate::teclado_nx::Filtro::default();
+    let mut mano = crate::mano_nx::Sensor::iniciar(mark);
     let mut last = std::time::Instant::now();
     loop {
         std::thread::sleep(PAD_EVERY);
@@ -869,6 +870,13 @@ fn pad_loop(mut pad: PadState) {
                     crate::teclado_nx::pedir();
                 }
             }
+        }
+        if let Some(mano) = mano.as_mut() {
+            let jugando = in_play() && foco && !d3d9_wgpu::frame_rate::panel::open();
+            let camara = mano.leer(jugando, pad.style_set, botones, mark);
+            // Con la mano en el borde la vista sigue girando, como si se empujara la palanca.
+            let x = sticks[1][0] + (camara * 32767.0) as i32;
+            sticks[1][0] = x.clamp(-32767, 32767);
         }
         feed.step(botones, sticks, ms);
     }

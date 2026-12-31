@@ -1,0 +1,294 @@
+//! Apuntar con la mano derecha (`NVSW_MANO_APUNTA=1`, sólo en la consola): la cuenta que lleva la
+//! orientación del Joy-Con derecho a dos ángulos, y el estado que comparten el hilo del mando (los
+//! publica) y el juego (los aplica al arma y a la bala). Sin dependencias, para probarla en la PC.
+//!
+//! Ángulos en radianes, con los signos del juego: giro positivo a la derecha, cabeceo positivo
+//! hacia abajo. Ejes: x a la derecha, y adelante, z arriba; las matrices van por filas y se
+//! aplican a vectores columna, como las `NiMatrix3`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+
+pub type Vec3 = [f32; 3];
+pub type Mat3 = [Vec3; 3];
+/// `[giro, cabeceo]`.
+pub type Angulos = [f32; 2];
+
+const GRADO: f32 = std::f32::consts::PI / 180.0;
+/// Hasta dónde se mueve el arma respecto de la vista.
+pub const LIMITE: Angulos = [35.0 * GRADO, 25.0 * GRADO];
+/// Más allá de esto la mano está descansando, no apuntando: el arma vuelve al centro.
+const DESCANSO: Angulos = [75.0 * GRADO, 60.0 * GRADO];
+/// Desde esta parte del límite el giro empieza a mover la cámara.
+const BORDE: f32 = 0.8;
+/// La palanca que equivale a ese giro de cámara: al empezar y como máximo.
+const CAMARA: [f32; 2] = [0.25, 0.6];
+const ZONA_MUERTA: f32 = 0.5 * GRADO;
+/// Con un cambio de este tamaño el filtro sigue a la mano sin demora.
+const CAMBIO_RAPIDO: f32 = 2.0 * GRADO;
+const FILTRO_MINIMO: f32 = 0.15;
+/// El paso para el que está pensado [`FILTRO_MINIMO`], en milisegundos.
+const PASO_MS: f32 = 10.0;
+/// Un hueco mayor entre lecturas (suspensión, pausa) vuelve a centrar.
+const HUECO_MS: f32 = 1000.0;
+
+/// Una lectura del sensor.
+#[derive(Clone, Copy, Debug)]
+pub struct Muestra {
+    /// Los tres ejes del mando, uno por fila, en el mundo.
+    pub direccion: Mat3,
+    /// En unidades de gravedad; quieto marca hacia abajo.
+    pub aceleracion: Vec3,
+}
+
+/// Lo que sale de cada lectura.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Salida {
+    pub mano: Angulos,
+    /// Para sumar a la palanca derecha (-1 a 1).
+    pub camara: f32,
+    /// Si esta lectura fijó el centro.
+    pub centrada: bool,
+}
+
+/// El centro elegido y el filtro.
+#[derive(Default)]
+pub struct Mano {
+    centro: Option<Centro>,
+    filtrada: Angulos,
+    traspuesta: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Centro {
+    /// Hacia dónde apuntaba la mano, en los ejes del mando: sirve con cualquier agarre.
+    adelante: Vec3,
+    /// Lo mismo en el mundo, horizontal.
+    frente: [f32; 2],
+}
+
+fn punto(a: Vec3, b: Vec3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn traspuesta(m: Mat3) -> Mat3 {
+    std::array::from_fn(|f| std::array::from_fn(|c| m[c][f]))
+}
+
+fn por(a: Mat3, b: Mat3) -> Mat3 {
+    let b = traspuesta(b);
+    std::array::from_fn(|f| std::array::from_fn(|c| punto(a[f], b[c])))
+}
+
+fn aplicar_a(m: Mat3, v: Vec3) -> Vec3 {
+    std::array::from_fn(|f| punto(m[f], v))
+}
+
+fn finita(m: &Mat3) -> bool {
+    m.iter().flatten().all(|v| v.is_finite())
+}
+
+/// La rotación que lleva "adelante" a donde apunta la mano, en los ejes de la vista.
+fn rotacion(mano: Angulos) -> Mat3 {
+    let (sg, cg) = mano[0].sin_cos();
+    let (sc, cc) = mano[1].sin_cos();
+    por(
+        [[cg, sg, 0.0], [-sg, cg, 0.0], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.0], [0.0, cc, sc], [0.0, -sc, cc]],
+    )
+}
+
+impl Mano {
+    /// Olvida el centro: la próxima lectura lo fija de nuevo.
+    pub fn soltar(&mut self) {
+        self.centro = None;
+        self.filtrada = [0.0; 2];
+    }
+
+    pub fn traspuesta(&self) -> bool {
+        self.traspuesta
+    }
+
+    /// Una lectura, `ms` después de la anterior. `None` si no se puede usar.
+    pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool) -> Option<Salida> {
+        if !finita(&muestra.direccion) {
+            return None;
+        }
+        if recentrar || ms > HUECO_MS {
+            self.soltar();
+        }
+        let centrada = self.centro.is_none();
+        if centrada {
+            self.elegir_convencion(muestra);
+        }
+        // Las columnas son los ejes del mando: lleva del mando al mundo.
+        let al_mundo = if self.traspuesta {
+            muestra.direccion
+        } else {
+            traspuesta(muestra.direccion)
+        };
+        let centro = match self.centro {
+            Some(centro) => centro,
+            None => *self.centro.insert(centrar(al_mundo)?),
+        };
+        let v = aplicar_a(al_mundo, centro.adelante);
+        let [fx, fy] = centro.frente;
+        let giro = (v[0] * fy - v[1] * fx).atan2(v[0] * fx + v[1] * fy);
+        let cabeceo = -v[2].clamp(-1.0, 1.0).asin();
+        let descansa = giro.abs() > DESCANSO[0] || cabeceo.abs() > DESCANSO[1];
+        let objetivo = if descansa {
+            [0.0; 2]
+        } else {
+            [
+                sin_temblor(giro, LIMITE[0]),
+                sin_temblor(cabeceo, LIMITE[1]),
+            ]
+        };
+        for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
+            let falta = meta - *actual;
+            let cerca = (falta.abs() / CAMBIO_RAPIDO).clamp(FILTRO_MINIMO, 1.0);
+            // La misma respuesta aunque el hilo del mando se atrase.
+            let parte = 1.0 - (1.0 - cerca).powf((ms / PASO_MS).max(0.0));
+            *actual += falta * parte;
+        }
+        let camara = if descansa { 0.0 } else { camara(giro) };
+        Some(Salida {
+            mano: self.filtrada,
+            camara,
+            centrada,
+        })
+    }
+
+    /// Las filas de `direccion` son los ejes del mando; si la gravedad dice con claridad que son
+    /// las columnas, se lee al revés.
+    fn elegir_convencion(&mut self, muestra: &Muestra) {
+        let a = muestra.aceleracion;
+        let fuerza = punto(a, a).sqrt();
+        if !(0.8..=1.2).contains(&fuerza) {
+            return;
+        }
+        let d = muestra.direccion;
+        let por_filas = punto(a, [d[0][2], d[1][2], d[2][2]]).abs();
+        let por_columnas = punto(a, d[2]).abs();
+        if (por_filas - por_columnas).abs() > 0.1 * fuerza {
+            self.traspuesta = por_columnas > por_filas;
+        }
+    }
+}
+
+/// Toma como "adelante" la punta del mando (su eje y) o, si está parado, su dorso (-z).
+fn centrar(al_mundo: Mat3) -> Option<Centro> {
+    let eje = |v: Vec3| {
+        let v = aplicar_a(al_mundo, v);
+        (v[0].hypot(v[1]), v)
+    };
+    let punta = eje([0.0, 1.0, 0.0]);
+    let (largo, v) = if punta.0 >= 0.5 {
+        punta
+    } else {
+        eje([0.0, 0.0, -1.0])
+    };
+    if largo < 0.1 {
+        return None;
+    }
+    let frente = [v[0] / largo, v[1] / largo];
+    let adelante = aplicar_a(traspuesta(al_mundo), [frente[0], frente[1], 0.0]);
+    Some(Centro { adelante, frente })
+}
+
+fn sin_temblor(angulo: f32, limite: f32) -> f32 {
+    let fuera = (angulo.abs() - ZONA_MUERTA).max(0.0);
+    fuera.min(limite).copysign(angulo)
+}
+
+fn camara(giro: f32) -> f32 {
+    let borde = BORDE * LIMITE[0];
+    let fuera = giro.abs() - borde;
+    if fuera <= 0.0 {
+        return 0.0;
+    }
+    let parte = (fuera / (LIMITE[0] - borde)).min(1.0);
+    (CAMARA[0] + (CAMARA[1] - CAMARA[0]) * parte).copysign(giro)
+}
+
+/// La rotación que hay que agregar, en los ejes propios de un hueso, para que gire con la mano
+/// alrededor de los ejes de la vista: `vista` y `padre` son rotaciones del mundo, `local` la del
+/// hueso respecto de su padre.
+pub fn rotacion_del_hueso(vista: Mat3, padre: Mat3, local: Mat3, mano: Angulos) -> Option<Mat3> {
+    let hueso = por(traspuesta(vista), por(padre, local));
+    let m = por(traspuesta(hueso), por(rotacion(mano), hueso));
+    // Una matriz de ceros (un esqueleto sin actualizar) borraría los brazos.
+    let entera = m.iter().all(|f| (punto(*f, *f) - 1.0).abs() < 0.02);
+    (finita(&m) && entera).then_some(m)
+}
+
+/// `a` por `b`, por filas.
+pub fn producto(a: Mat3, b: Mat3) -> Mat3 {
+    por(a, b)
+}
+
+/// Los ángulos de tiro del juego para la mano: lo que se suma al giro del cuerpo y el cabeceo
+/// final, con la vista cabeceada `mirada`.
+pub fn angulos_de_tiro(mirada: f32, mano: Angulos) -> Angulos {
+    let d = aplicar_a(rotacion(mano), [0.0, 1.0, 0.0]);
+    let d = aplicar_a(rotacion([0.0, mirada]), d);
+    [d[0].atan2(d[1]), -d[2].clamp(-1.0, 1.0).asin()]
+}
+
+/// Dos ángulos en una palabra; "nada" es un NaN.
+struct Celda(AtomicU64);
+
+impl Celda {
+    const fn nueva() -> Self {
+        Self(AtomicU64::new(u64::MAX))
+    }
+
+    fn poner(&self, v: Option<Angulos>) {
+        let bits = v.map_or(u64::MAX, |[g, c]| {
+            (u64::from(g.to_bits()) << 32) | u64::from(c.to_bits())
+        });
+        self.0.store(bits, Ordering::Relaxed);
+    }
+
+    fn leer(&self) -> Option<Angulos> {
+        let bits = self.0.load(Ordering::Relaxed);
+        let v = [
+            f32::from_bits((bits >> 32) as u32),
+            f32::from_bits(bits as u32),
+        ];
+        v.iter().all(|a| a.is_finite()).then_some(v)
+    }
+}
+
+static MANO: Celda = Celda::nueva();
+static APLICADA: Celda = Celda::nueva();
+
+/// `NVSW_MANO_APUNTA=1`, sólo en la consola. Se lee una vez.
+pub fn activa() -> bool {
+    static ACTIVA: OnceLock<bool> = OnceLock::new();
+    cfg!(target_os = "horizon")
+        && *ACTIVA.get_or_init(|| std::env::var("NVSW_MANO_APUNTA").as_deref() == Ok("1"))
+}
+
+/// El hilo del mando: hacia dónde apunta la mano, o `None` si no manda.
+pub fn publicar(mano: Option<Angulos>) {
+    MANO.poner(mano);
+}
+
+/// El juego: lo último publicado.
+pub fn mano() -> Option<Angulos> {
+    MANO.leer()
+}
+
+/// El juego: lo que el arma lleva puesto en este cuadro. La bala usa esto y no [`mano`], así sale
+/// siempre hacia donde se ve el arma.
+pub fn aplicar(mano: Option<Angulos>) {
+    APLICADA.poner(mano);
+}
+
+pub fn aplicada() -> Option<Angulos> {
+    APLICADA.leer()
+}
+
+#[cfg(test)]
+mod pruebas;

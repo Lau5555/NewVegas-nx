@@ -144,6 +144,8 @@ pub mod winsock;
 mod mando_nx;
 #[cfg(any(test, target_os = "horizon"))]
 mod gatillo_nx;
+#[cfg(target_os = "horizon")]
+pub mod mano_nx;
 #[cfg(any(test, target_os = "horizon"))]
 pub mod teclado_nx;
 #[cfg(target_os = "horizon")]

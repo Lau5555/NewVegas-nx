@@ -1343,10 +1343,12 @@ pub mod panel {
         Fxaa,
         Sharpness,
         ColorStyle,
+        /// La oclusión ambiental con la mitad de las muestras.
+        AmbientEconomy,
     }
 
     /// Cuántas filas tiene la pestaña de gráficos.
-    const ROW_COUNT: usize = 42;
+    const ROW_COUNT: usize = 43;
     /// Cuántas líneas de la lista (filas y títulos de sección) se ven: se corre con el cursor.
     const VISIBLE_ROWS: usize = 15;
 
@@ -1393,6 +1395,7 @@ pub mod panel {
         Row::Fxaa,
         Row::Sharpness,
         Row::ColorStyle,
+        Row::AmbientEconomy,
     ];
 
     /// Las filas como se ven: por secciones. El índice de cada una sigue siendo el de [`ROWS`].
@@ -1405,7 +1408,7 @@ pub mod panel {
         ("IMAGEN", "IMAGE", &[
             Row::Resolution, Row::Textures, Row::Multisample, Row::TransparencyMultisample,
             Row::Fxaa, Row::Sharpness, Row::ColorStyle, Row::Anisotropy, Row::Ambient,
-            Row::ScreenEffects, Row::DepthOfField, Row::RadialBlur, Row::Decals,
+            Row::AmbientEconomy, Row::ScreenEffects, Row::DepthOfField, Row::RadialBlur, Row::Decals,
         ]),
         ("SOMBRAS Y LUCES", "SHADOWS AND LIGHTS", &[
             Row::SunShadows, Row::ActorShadows, Row::ShadowResolution, Row::ShadowFilter,
@@ -1563,7 +1566,7 @@ pub mod panel {
         match row {
             Row::Language => &["Espanol", "English"],
             Row::Vibration => &["Suave", "Media", "Fuerte"],
-            Row::Fxaa => &ONOFF,
+            Row::Fxaa | Row::AmbientEconomy => &ONOFF,
             Row::Sharpness => &["OFF", "Baja", "Media", "Alta"],
             Row::ColorStyle => &["OFF", "Vivo", "Natural", "Contraste"],
             Row::Profile => &PROFILE,
@@ -1599,6 +1602,7 @@ pub mod panel {
             Row::Fxaa => tr("Suavizado rapido (FXAA)", "Fast smoothing (FXAA)"),
             Row::Sharpness => tr("Nitidez", "Sharpness"),
             Row::ColorStyle => tr("Color", "Color"),
+            Row::AmbientEconomy => tr("Oclusion economica", "Cheaper occlusion"),
             Row::Profile => tr("Calidad grafica", "Graphics quality"),
             Row::Preset => tr("Modo de motor", "Engine mode"),
             Row::Resolution => tr("Resolucion", "Resolution"),
@@ -1753,6 +1757,10 @@ pub mod panel {
                 "Natural afloja el tono anaranjado",
                 "Natural eases the orange tint",
             ),
+            Row::AmbientEconomy => tr(
+                "La mitad de las muestras; necesita la oclusion",
+                "Half the samples; needs ambient occlusion on",
+            ),
             Row::ActorShadows => tr(
                 "Cuantos dan sombra: afuera / adentro",
                 "How many cast shadows: outdoors / indoors",
@@ -1859,7 +1867,7 @@ pub mod panel {
                 "Al guardar, pasto al reiniciar",
                 "On save, grass on restart",
             ),
-            Row::Ambient | Row::Fxaa | Row::Sharpness | Row::ColorStyle => {
+            Row::Ambient | Row::AmbientEconomy | Row::Fxaa | Row::Sharpness | Row::ColorStyle => {
                 tr("En el proximo cuadro", "Next frame")
             }
             Row::SunShadows => tr(
@@ -3260,7 +3268,8 @@ pub mod panel {
             assert_eq!(MIP_SKIP[c.values[row(Row::Textures)]], 0);
             assert!(c.custom[row(Row::Resolution)].is_none());
             for r in [Row::FpsCounter, Row::GameThreads, Row::DrawingThread, Row::AnimationTasks,
-                Row::Language, Row::Vibration, Row::Fxaa, Row::Sharpness, Row::ColorStyle] {
+                Row::Language, Row::Vibration, Row::Fxaa, Row::Sharpness, Row::ColorStyle,
+                Row::AmbientEconomy] {
                 assert!(!c.dirty[row(r)] && c.values[row(r)] == 1, "{r:?}");
             }
             // De largo hacia otro: la resolución y el límite vuelven a lo guardado.
@@ -3361,6 +3370,7 @@ pub mod panel {
             sharpness: level(Row::Sharpness),
             color: level(Row::ColorStyle),
         });
+        crate::scene_light::set_economy(level(Row::AmbientEconomy) == 1);
     }
 
     fn apply(chosen: &Chosen, row: Row) {
@@ -3368,7 +3378,7 @@ pub mod panel {
         if changed(Row::FpsCounter) {
             crate::frame_rate::show(chosen.values[4] == 1);
         }
-        if changed(Row::Fxaa) || changed(Row::Sharpness) || changed(Row::ColorStyle) {
+        if [Row::Fxaa, Row::Sharpness, Row::ColorStyle, Row::AmbientEconomy].into_iter().any(changed) {
             put_finish(&chosen.values);
         }
         if changed(Row::Ambient) || changed(Row::SunShadows) {
@@ -3458,6 +3468,7 @@ pub mod panel {
             (Row::Fxaa, "nv-rs Display", "bFxaa", v[Row::Fxaa as usize].to_string()),
             (Row::Sharpness, "nv-rs Display", "iSharpness", v[Row::Sharpness as usize].to_string()),
             (Row::ColorStyle, "nv-rs Display", "iColorStyle", v[Row::ColorStyle as usize].to_string()),
+            (Row::AmbientEconomy, "nv-rs Display", "bAmbientEconomy", v[Row::AmbientEconomy as usize].to_string()),
             (Row::Ambient, "nv-rs Display", "bAmbientOcclusion", u8::from(v[8] > 0).to_string()),
             (Row::Ambient, "nv-rs Display",
                 "fAmbientOcclusionStrength",
@@ -3696,7 +3707,8 @@ pub mod panel {
         }
         values[Row::Language as usize] = usize::from(english());
         values[Row::Vibration as usize] = usize::from(vibration());
-        for (row, key) in [(Row::Fxaa, "bFxaa"), (Row::Sharpness, "iSharpness"), (Row::ColorStyle, "iColorStyle")] {
+        for (row, key) in [(Row::Fxaa, "bFxaa"), (Row::Sharpness, "iSharpness"), (Row::ColorStyle, "iColorStyle"),
+            (Row::AmbientEconomy, "bAmbientEconomy")] {
             let levels = &[0, 1, 2, 3][..self::values(row).len()];
             values[row as usize] = num("nv-rs Display", key, levels, from("nv-rs Display", key));
         }

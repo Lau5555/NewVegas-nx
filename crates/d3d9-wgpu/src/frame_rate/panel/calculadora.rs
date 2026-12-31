@@ -93,6 +93,8 @@ fn cost(row: Row, value: usize) -> Cost {
         Row::Sharpness => pixels(&[0.0, 0.6, 0.6, 0.6]),
         Row::ColorStyle => pixels(&[0.0, 0.2, 0.2, 0.2]),
         Row::Ambient => pixels(&[0.0, 3.0, 3.0, 3.0]),
+        // Sin medir: la mitad de las muestras de uno de los tres pasos.
+        Row::AmbientEconomy => pixels(&[0.0, -1.0]),
         Row::SunShadows => Cost {
             game: of(&[0.0, 3.0, 5.0]),
             scene: of(&[0.0, 3.0, 4.0]),
@@ -161,6 +163,7 @@ fn estimate(values: &[usize; ROW_COUNT], custom: &[bool; ROW_COUNT], clocks: [f3
         let idle = match row {
             Row::ShadowResolution | Row::ShadowFilter | Row::ShadowDistance => off(Row::ActorShadows),
             Row::TransparencyMultisample => off(Row::Multisample),
+            Row::AmbientEconomy => off(Row::Ambient),
             _ => false,
         };
         if let (false, Some(v)) = (idle, value(row)) {
@@ -305,7 +308,7 @@ mod tests {
     fn idle_rows_and_own_values_weigh_nothing() {
         let mut values = profile(0);
         let base = estimate(&values, &OWN, STOCK);
-        for row in [Row::ShadowResolution, Row::ShadowFilter, Row::TransparencyMultisample] {
+        for row in [Row::ShadowResolution, Row::ShadowFilter, Row::TransparencyMultisample, Row::AmbientEconomy] {
             values[row as usize] = 1;
         }
         assert_eq!(estimate(&values, &OWN, STOCK), base);

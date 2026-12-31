@@ -137,6 +137,14 @@ pub fn strength() -> f32 {
     f32::from_bits(ACTIVE_STRENGTH.load(Ordering::Relaxed))
 }
 
+static ECONOMY: AtomicBool = AtomicBool::new(false);
+
+/// One slice a pixel in place of [`SLICES`] (the panel): half the depth reads of the occlusion step.
+/// The blur over the 4x4 pattern still sees 16 directions. No other pipeline.
+pub fn set_economy(on: bool) {
+    ECONOMY.store(on, Ordering::Relaxed);
+}
+
 static ON: AtomicBool = AtomicBool::new(false);
 
 /// Turns the step on or off for devices made from now on (the host, from the run's choice), and
@@ -510,7 +518,7 @@ impl Params {
 
     /// The uniform block the shaders read: frustum (left, right, bottom, top), depth (near, far,
     /// width, height of the full-resolution target), sun (toward it, then the shadow's strength),
-    /// tune (the occlusion's strength, then three unused).
+    /// tune (the occlusion's strength, 1 for one slice only ([`set_economy`]), then two unused).
     fn uniform_bytes(&self, width: u32, height: u32) -> Vec<u8> {
         let f = [
             self.left,
@@ -526,7 +534,7 @@ impl Params {
             self.sun[2],
             self.shadow,
             self.strength,
-            0.0,
+            f32::from(u8::from(ECONOMY.load(Ordering::Relaxed))),
             0.0,
             0.0,
         ];
@@ -694,8 +702,9 @@ const HALF_PI: f32 = 1.57079633;
         let falloff_range = 0.6 * RADIUS;
         let falloff_mul = -1.0 / falloff_range;
         let falloff_add = (RADIUS - falloff_range) / falloff_range + 1.0;
-        for (var s = 0; s < SLICES; s++) {
-            let phi = (f32(s) + noise_slice) * PI / f32(SLICES);
+        let slices = select(SLICES, 1, p.tune.y > 0.5);
+        for (var s = 0; s < slices; s++) {
+            let phi = (f32(s) + noise_slice) * PI / f32(slices);
             let dir = vec3<f32>(cos(phi), sin(phi), 0.0);
             let omega = vec2<f32>(cos(phi), -sin(phi));
             let ortho = dir - dot(dir, v) * v;
@@ -738,7 +747,7 @@ const HALF_PI: f32 = 1.57079633;
             let a_minus = (cos_n + 2.0 * h_minus * sin_n - cos(2.0 * h_minus - ang)) * 0.25;
             visibility += pn_len * (a_plus + a_minus);
         }
-        visibility = pow(saturate(visibility / f32(SLICES)), POWER);
+        visibility = pow(saturate(visibility / f32(slices)), POWER);
     }
     let ao = mix(1.0, visibility, fade * p.tune.x);
     return vec4<f32>(ao, 1.0, pc.z, 1.0);
@@ -1587,6 +1596,7 @@ mod tests {
         let bytes = p.uniform_bytes(64, 32);
         assert_eq!(bytes.len(), 64);
         assert_eq!(bytes[48..52], 0.85f32.to_le_bytes());
+        assert_eq!(bytes[52..56], 0f32.to_le_bytes(), "two slices unless asked");
         assert!(shader(Stage::Occlusion, false).contains("fade * p.tune.x"));
     }
 

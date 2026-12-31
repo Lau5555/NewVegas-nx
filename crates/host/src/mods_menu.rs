@@ -149,17 +149,18 @@ fn do_gamepad(e: &mut Engine, this: Ptr<StartMenu>, button: i32, unused: u32) ->
     menu_mods::mando_personajes(e, this.addr(), button) || start_menu_do_gamepad(e, this, button, unused)
 }
 
+// `startmenu_p2` declares its own `StartMenu`, the same object: the calls below pass its address.
 /// With the character's row highlighted, the picture and the data are those of its newest save.
 fn show_highlighted_save(e: &mut Engine, this: Ptr<StartMenu>) {
-    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_update_highlighted_save_game_info(e, this));
+    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_update_highlighted_save_game_info(e, Ptr::new(this.addr())));
 }
 
 /// The menu asks for the picture half a second later, by what is highlighted (`entry` 0).
 fn show_screenshot(e: &mut Engine, this: Ptr<StartMenu>, entry: u32) -> bool {
     if entry != 0 {
-        return start_menu_set_save_game_screenshot(e, this, entry);
+        return start_menu_set_save_game_screenshot(e, Ptr::new(this.addr()), entry);
     }
-    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_set_save_game_screenshot(e, this, 0))
+    menu_mods::con_la_ultima(e, this.addr(), |e| start_menu_set_save_game_screenshot(e, Ptr::new(this.addr()), 0))
 }
 
 fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {

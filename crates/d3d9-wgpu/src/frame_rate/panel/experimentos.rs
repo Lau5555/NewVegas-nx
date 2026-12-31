@@ -75,7 +75,7 @@ pub(super) const N: usize = OPTIONS.len();
 const FILE: &str = "experimentos.txt";
 /// Las que vienen encendidas. En el archivo sólo figuran apagadas (`CLAVE=0`): sin archivo, con uno
 /// anterior o con uno ilegible siguen encendidas.
-const ON_BY_DEFAULT: &[&str] = &["NVSW_TROZOS"];
+const ON_BY_DEFAULT: &[&str] = &["NVSW_TROZOS", "NVSW_ETAPAS_RAM"];
 
 fn on_by_default(i: usize) -> bool {
     ON_BY_DEFAULT.contains(&OPTIONS[i].0)
@@ -104,6 +104,10 @@ fn parse(text: &str) -> Option<[bool; N]> {
         // La vibracion (b275) y apuntar con la mano (b285) se eligen en «Controls»; la linea de un
         // archivo viejo no molesta.
         if matches!(key, "NVSW_VIBRACION" | "NVSW_MANO_APUNTA") {
+            continue;
+        }
+        // Hasta la b285 se encendia a mano o con «Recomendada»: un archivo de entonces la nombra sin `=0`.
+        if line == "NVSW_ETAPAS_RAM" {
             continue;
         }
         let i = OPTIONS.iter().position(|o| o.0 == key)?;
@@ -329,6 +333,24 @@ mod tests {
     }
 
     #[test]
+    fn shaders_in_ram_come_on_and_an_older_file_still_counts() {
+        let i = OPTIONS.iter().position(|o| o.0 == "NVSW_ETAPAS_RAM").unwrap();
+        let viejo = parse("NVSW_CANALES_VISTA\nNVSW_ETAPAS_RAM\n").unwrap();
+        assert_eq!(Some(viejo), parse("NVSW_CANALES_VISTA\n"));
+        let mut p = Panel { row: i, saved: viejo, ..Panel::default() };
+        assert_eq!(p.changed(), vec![("NVSW_CANALES_VISTA", "1")]);
+        let mut keys = [false; 11];
+        keys[4] = true;
+        p.pad(&keys, |s| s == "NVSW_CANALES_VISTA\nNVSW_ETAPAS_RAM=0\n");
+        assert!(!p.failed);
+        assert_eq!(p.changed(), vec![("NVSW_CANALES_VISTA", "1"), ("NVSW_ETAPAS_RAM", "0")]);
+        assert_eq!(parse(&encode(&p.saved)), Some(p.saved));
+        // «Recomendada» la vuelve a encender.
+        assert!(p.enable(&super::super::SWITCH_OPTIONS, |s| s == "NVSW_CANALES_VISTA\n"));
+        assert_eq!(p.saved, viejo);
+    }
+
+    #[test]
     fn a_profile_turns_options_on_without_touching_the_rest() {
         let keys = super::super::SWITCH_OPTIONS;
         let at = |k: &str| OPTIONS.iter().position(|o| o.0 == k).unwrap();
@@ -336,13 +358,14 @@ mod tests {
         p.saved[at("NVSW_RETORNO")] = true;
         assert!(!p.enable(&keys, |_| false) && p.failed && !p.saved[at(keys[0])]);
         assert!(p.enable(&keys, |s| parse(s).is_some()) && !p.failed);
-        assert!(keys.iter().all(|k| p.saved[at(k)]) && p.saved[at("NVSW_RETORNO")]);
-        assert_eq!(p.changed().len(), 3);
+        assert!(keys.iter().all(|k| p.saved[at(k)] != on_by_default(at(k))) && p.saved[at("NVSW_RETORNO")]);
+        assert_eq!(p.changed().len(), 2);
         // Ya encendidas: no se vuelve a escribir la tarjeta.
         assert!(p.enable(&keys, |_| panic!()));
         let mut p = Panel::default();
         p.locked[at(keys[0])] = true;
-        assert!(p.enable(&keys, |s| s == "NVSW_ETAPAS_RAM\n"));
+        p.saved[at("NVSW_ETAPAS_RAM")] = true;
+        assert!(p.enable(&keys, |s| s.is_empty()) && !p.saved[at("NVSW_ETAPAS_RAM")]);
         let mut p = Panel { unreadable: true, ..Panel::default() };
         assert!(!p.enable(&keys, |_| panic!()));
     }

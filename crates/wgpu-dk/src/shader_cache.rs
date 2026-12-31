@@ -398,9 +398,10 @@ static TRADUCTOR: LazyLock<u128> = LazyLock::new(|| {
 
 static PREVIA: LazyLock<bool> = LazyLock::new(|| std::env::var("NVSW_SHADER_PREVIA").map_or(true, |v| v.trim() != "0"));
 
-// b270: reutilizar la etapa en RAM aun con NVSW_SHADER_PREVIA=0. Sólo evita los
-// registros pre- de la SD. Los programas uam- siguen usando la caché habitual.
-static SOLO_RAM: LazyLock<bool> = LazyLock::new(|| std::env::var("NVSW_ETAPAS_RAM").is_ok_and(|v| v.trim() == "1"));
+// b270: reutilizar la etapa en RAM, sin los registros pre- de la SD (diga lo que diga
+// NVSW_SHADER_PREVIA). Los programas uam- siguen usando la caché habitual. Prendida de fábrica desde la
+// b286: menos trabajo al arrancar y menos tirones. NVSW_ETAPAS_RAM=0 la apaga y manda NVSW_SHADER_PREVIA.
+static SOLO_RAM: LazyLock<bool> = LazyLock::new(|| std::env::var("NVSW_ETAPAS_RAM").map_or(true, |v| v.trim() != "0"));
 const MAX_ETAPAS_RAM: usize = 1024;
 
 /// Si la caché previa está prendida (por omisión sí).

@@ -121,6 +121,7 @@ pub(super) fn nvrs(key: &str) -> &'static str {
 enum State {
     Factory,
     Better,
+    #[allow(dead_code)]
     Startup,
     NoGain,
     Unclear,
@@ -180,7 +181,7 @@ const TESTS: &[(&str, State, &str, &str)] = &[
     ("NVSW_OFFSETS_LOCAL", Unclear, "Guarda datos chicos de cada dibujo sin pedir memoria.", "Stores small data for each draw without asking for memory."),
     ("NVSW_LOTE_COMPARTIDO", NoGain, "Evita copiar los datos grandes de cada lote de dibujos.", "Avoids copying the large data of each batch of draws."),
     ("NVSW_MIPS_COMPACTOS", NoGain, "Evita una copia al subir texturas a la placa.", "Avoids one copy when sending textures to the GPU."),
-    ("NVSW_ETAPAS_RAM", Startup, "Reusa desde la RAM los shaders ya preparados.", "Reuses shaders already prepared from RAM."),
+    ("NVSW_ETAPAS_RAM", Factory, "Reusa desde la RAM los shaders ya preparados.", "Reuses shaders already prepared from RAM."),
     ("NVSW_PRECARGA_PAQUETE", Unclear, "Lee por adelantado hasta 2 MB de shaders guardados en la SD.", "Reads up to 2 MB of shaders saved on the SD card ahead of time."),
     ("NVSW_ALFA_MASCARA", Worse, "Otra forma de recortar hojas, rejas y pelo en los shaders.", "Another way for shaders to cut out leaves, fences and hair."),
     ("NVSW_TEXKILL_VECTOR", Unclear, "Decide de una vez si un punto se descarta, en lugar de por partes.", "Decides at once whether a pixel is dropped, instead of in parts."),

@@ -243,12 +243,85 @@ fn reloj() -> u64 {
     0
 }
 
+/// Qué se le pidió al sistema.
+#[derive(Clone, Copy)]
+enum Que {
+    Pedir,
+    Agrandar,
+    Soltar,
+}
+
+/// b286: los tamaños justos que pasan de [`MAYOR`], para saber quién los pide: el tamaño de una lista que crece
+/// delata lo que guarda. Lo que no encuentra lugar va a `SIN_LUGAR`.
+struct Tamano {
+    /// El tamaño por cuatro más [`Que`]; 0, libre.
+    clave: AtomicUsize,
+    veces: AtomicU64,
+    ticks: AtomicU64,
+}
+const TAMANOS: usize = 256;
+static POR_TAMANO: [Tamano; TAMANOS] = [const {
+    Tamano {
+        clave: AtomicUsize::new(0),
+        veces: AtomicU64::new(0),
+        ticks: AtomicU64::new(0),
+    }
+}; TAMANOS];
+static SIN_LUGAR: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn por_tamano(n: usize, que: Que, t: u64) {
+    let clave = n * 4 + que as usize;
+    let desde = clave.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56;
+    for i in 0..8 {
+        let l = &POR_TAMANO[(desde + i) % TAMANOS];
+        let k = l.clave.load(Ordering::Relaxed);
+        if k == clave
+            || (k == 0
+                && match l.clave.compare_exchange(0, clave, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => true,
+                    Err(otra) => otra == clave,
+                })
+        {
+            l.veces.fetch_add(1, Ordering::Relaxed);
+            l.ticks.fetch_add(t, Ordering::Relaxed);
+            return;
+        }
+    }
+    SIN_LUGAR[0].fetch_add(1, Ordering::Relaxed);
+    SIN_LUGAR[1].fetch_add(t, Ordering::Relaxed);
+}
+
+/// Los ocho tamaños que más tardaron desde la última vez, para una línea del registro. Vacía la tabla: lo que otro
+/// hilo anote justo en ese momento puede quedar en el tamaño de al lado.
+#[allow(dead_code)]
+pub fn tamanos() -> String {
+    use std::fmt::Write as _;
+    let us = |t: u64| t * 10 / 192;
+    let mut filas = [(0u64, 0u64, 0usize); TAMANOS];
+    for (f, l) in filas.iter_mut().zip(&POR_TAMANO) {
+        let clave = l.clave.swap(0, Ordering::Relaxed);
+        *f = (l.ticks.swap(0, Ordering::Relaxed), l.veces.swap(0, Ordering::Relaxed), clave);
+    }
+    filas.sort_unstable_by(|a, b| b.cmp(a));
+    let mut s = String::new();
+    for (t, veces, clave) in filas.iter().take(8).filter(|f| f.1 != 0) {
+        let que = ["pedir", "agrandar", "soltar"].get(clave % 4).unwrap_or(&"?");
+        let _ = write!(s, "{que} {} B: {veces} en {} us; ", clave / 4, us(*t));
+    }
+    let [n, t] = [0, 1].map(|i: usize| SIN_LUGAR[i].swap(0, Ordering::Relaxed));
+    let _ = write!(s, "sin lugar en la tabla: {n} en {} us", us(t));
+    s
+}
+
 /// Una ida al sistema (`malloc`, `free` o `realloc`) de `n` bytes, medida.
 #[inline(always)]
-fn medido<R>(n: usize, f: impl FnOnce() -> R) -> R {
+fn medido<R>(n: usize, que: Que, f: impl FnOnce() -> R) -> R {
     let antes = reloj();
     let r = f();
     let t = reloj().wrapping_sub(antes);
+    if n > MAYOR {
+        por_tamano(n, que, t);
+    }
     let i = HASTA.iter().position(|&h| n <= h).unwrap_or(HASTA.len());
     VECES[i].fetch_add(1, Ordering::Relaxed);
     TICKS[i].fetch_add(t, Ordering::Relaxed);
@@ -302,7 +375,9 @@ pub struct Bloques;
 fn a_malloc(clase: usize) -> *mut u8 {
     sumar(&A_MALLOC, clase);
     // SAFETY: una disposición válida y no vacía.
-    medido(bytes(clase), || unsafe { System.alloc(disposicion(clase)) })
+    medido(bytes(clase), Que::Pedir, || unsafe {
+        System.alloc(disposicion(clase))
+    })
 }
 
 #[cold]
@@ -310,7 +385,7 @@ fn a_malloc(clase: usize) -> *mut u8 {
 unsafe fn a_free(p: *mut u8, clase: usize) {
     sumar(&A_FREE, clase);
     // SAFETY: `p` lo dio `a_malloc` con esta misma clase.
-    medido(bytes(clase), || unsafe {
+    medido(bytes(clase), Que::Soltar, || unsafe {
         System.dealloc(p, disposicion(clase))
     });
 }
@@ -381,7 +456,7 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let Some(clase) = clase(layout) else {
             // SAFETY: el contrato de `alloc`.
-            return medido(layout.size(), || unsafe { System.alloc(layout) });
+            return medido(layout.size(), Que::Pedir, || unsafe { System.alloc(layout) });
         };
         if clase >= HASTA_CLASE.load(Ordering::Relaxed) {
             return a_malloc(clase);
@@ -402,7 +477,9 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if clase(layout).is_none() {
             // SAFETY: el contrato de `alloc_zeroed`.
-            return medido(layout.size(), || unsafe { System.alloc_zeroed(layout) });
+            return medido(layout.size(), Que::Pedir, || unsafe {
+                System.alloc_zeroed(layout)
+            });
         }
         // SAFETY: el contrato de `alloc`; el bloque tiene al menos `size` bytes.
         unsafe {
@@ -418,7 +495,9 @@ unsafe impl GlobalAlloc for Bloques {
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         let Some(clase) = clase(layout) else {
             // SAFETY: el contrato de `dealloc`: lo dio `System` con esta disposición.
-            return medido(layout.size(), || unsafe { System.dealloc(p, layout) });
+            return medido(layout.size(), Que::Soltar, || unsafe {
+                System.dealloc(p, layout)
+            });
         };
         HILO.with(|h| {
             // SAFETY: como en `alloc`.
@@ -444,7 +523,9 @@ unsafe impl GlobalAlloc for Bloques {
         let otra = unsafe { Layout::from_size_align_unchecked(nuevo, layout.align()) };
         match (clase(layout), clase(otra)) {
             // SAFETY: el contrato de `realloc`.
-            (None, None) => medido(nuevo, || unsafe { System.realloc(p, layout, nuevo) }),
+            (None, None) => medido(nuevo, Que::Agrandar, || unsafe {
+                System.realloc(p, layout, nuevo)
+            }),
             (Some(a), Some(b)) if a == b => p,
             // SAFETY: el bloque nuevo es otro; se copia lo que entra en los dos.
             _ => unsafe {
@@ -645,6 +726,25 @@ mod tests {
         let despues = A_MALLOC[1].load(Ordering::Relaxed);
         HASTA_CLASE.store(CLASES, Ordering::Relaxed);
         assert!(despues - antes >= 10_000);
+    }
+
+    #[test]
+    fn dice_que_tamanos_van_al_sistema() {
+        // Tamaños que ninguna otra prueba pide.
+        let (a, b) = (77_712, 155_424);
+        for _ in 0..3 {
+            por_tamano(a, Que::Pedir, 19_200_000);
+        }
+        por_tamano(b, Que::Agrandar, 192_000_000);
+        por_tamano(a, Que::Soltar, 1_920_000);
+        let s = tamanos();
+        assert!(s.starts_with("agrandar 155424 B: 1 en 10000000 us; pedir 77712 B: 3 en 3000000 us; soltar 77712 B: 1 en 100000 us; "), "{s}");
+        assert!(!tamanos().contains("77712"));
+        // Con la tabla llena se cuenta aparte, sin perderlo.
+        for n in 0..4 * TAMANOS {
+            por_tamano(200_000 + n, Que::Pedir, 0);
+        }
+        assert!(!tamanos().contains("tabla: 0 en"));
     }
 
     #[test]

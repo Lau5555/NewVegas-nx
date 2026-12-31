@@ -1280,10 +1280,7 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
         }
         let overflow = st.cache.len() > MAX_CACHED_TEMPLATES;
         if overflow {
-            st.cache.clear();
-            st.monitor.clear();
-            st.cola.vaciar();
-            st.by_object.clear();
+            borrar_todas(&mut st, "over the maximum");
         }
         st.active = true;
         st.clip_state = 1;
@@ -1305,6 +1302,19 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
     }
 }
 
+/// Forgets every cached draw at once, and says it on the Switch (b286): the ones still in use are made again.
+fn borrar_todas(st: &mut ExtractState, motivo: &str) {
+    let (cuantas, empezo) = (st.cache.len(), std::time::Instant::now());
+    st.cache.clear();
+    st.monitor.clear();
+    st.cola.vaciar();
+    st.by_object.clear();
+    if cfg!(target_os = "horizon") && cuantas != 0 {
+        let ms = empezo.elapsed().as_millis();
+        println!("templates: {cuantas} dropped at once in {ms} ms, {motivo}");
+    }
+}
+
 /// Forgets the cached draws that name a Direct3D 9 object gone since the last call, and has the
 /// render thread retire their templates.
 fn forget_destroyed(e: &mut Engine) {
@@ -1315,11 +1325,7 @@ fn forget_destroyed(e: &mut Engine) {
     let gone = native_renderer::take_destroyed();
     if gone.first() == Some(&native_renderer::ALL) {
         STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            st.cache.clear();
-            st.monitor.clear();
-            st.cola.vaciar();
-            st.by_object.clear();
+            borrar_todas(&mut s.borrow_mut(), "every object gone");
         });
         submit_op(e, &SceneOp::InvalidateTemplates);
         return;

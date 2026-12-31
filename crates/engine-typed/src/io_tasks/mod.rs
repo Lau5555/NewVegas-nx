@@ -5,6 +5,9 @@
 use engine_core::prelude::*;
 use engine_core::typed::{Family, FamilyId, Threads};
 use engine_core::typed_call;
+
+mod medida;
+
 pub const FAMILY: FamilyId = FamilyId::new(60);
 pub static IO_TASKS: Family = Family {
     name: "io_tasks",
@@ -644,23 +647,37 @@ pub fn fn_00c3e750(e: &mut Engine, this: Ptr) -> bool {
     {
         return false;
     }
+    let started = std::time::Instant::now();
+    let since = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     while word(e, this, 0x44) != 0 {
         e.call(SLEEP, &args![1u32]);
     }
+    let earlier = since();
+    // What each thread was doing while main waited for it (b286).
+    let mut waits = [medida::Espera::default(); medida::HILOS];
     let mut index = 0;
     while index < word(e, this, 0x4c) {
         let threads = word(e, this, 0x50);
         let thread = e.mem.u32(threads.wrapping_add(index.wrapping_mul(4)));
-        engine_core::typed_call!(
-            crate::cell_refs::FAMILY,
-            0x0044_6f70,
-            crate::cell_refs::lifecycle::modelloader_invoke_clone_thread_call_first(
-                e,
-                crate::word_as(thread)
-            )
-        );
+        let wait = medida::esperando(thread, || {
+            engine_core::typed_call!(
+                crate::cell_refs::FAMILY,
+                0x0044_6f70,
+                crate::cell_refs::lifecycle::modelloader_invoke_clone_thread_call_first(
+                    e,
+                    crate::word_as(thread)
+                )
+            );
+        });
+        if let Some(slot) = waits.get_mut(index as usize) {
+            *slot = wait;
+        }
         e.call(INTERLOCKED_INCREMENT, &args![this.addr() + 0x44]);
         index = index.wrapping_add(1);
+    }
+    let threads = waits.len().min(index as usize);
+    if let Some(line) = medida::linea(since(), earlier, &waits[..threads]) {
+        println!("{line}");
     }
     true
 }
@@ -1716,12 +1733,15 @@ pub fn bs_task_manager_thread_update(e: &mut Engine, this: Ptr) {
                         == 1
                 {
                     accepted_task = true;
+                    let class = e.mem.u32(task);
+                    let started = std::time::Instant::now();
                     let manager = word(e, this, 0x30);
                     let current_task = word(e, task_slot, 0);
                     e.vcall(manager, 0x4c, &args![current_task]);
                     let manager = word(e, this, 0x30);
                     let current_task = word(e, task_slot, 0);
                     e.vcall(manager, 0x50, &args![current_task]);
+                    medida::termino(this.addr(), class, started.elapsed());
                 }
                 let task = word(e, task_slot, 0);
                 if task != 0 {

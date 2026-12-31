@@ -2675,6 +2675,7 @@ fn main() {
                 let (pedidos, sueltos, lotes) = bloques::cuentas(true);
                 log(&format!("[nvhost] b285: de los bloques de 2 a 4 KiB, desde la línea anterior: {pedidos} a malloc, {sueltos} a free, {lotes} lotes de otro hilo, {} KiB en el depósito", bloques::grandes_guardados()));
                 log(&format!("[nvhost] b280: malloc y free del sistema, desde la línea anterior: {}", bloques::tiempos()));
+                log(&format!("[nvhost] b286: los tamaños de más de 4 KiB que más tardaron, desde la línea anterior: {}", bloques::tamanos()));
                 log(&format!("[nvhost] b280: esperas por candados, desde la línea anterior: {}", compat::esperas_texto()));
             }
             if let Some(pase) = tirones.as_mut().and_then(|t| t.take_gap_average()) {

@@ -32,6 +32,10 @@ pub struct Ajustes {
     pub ladeo: bool,
     /// El arma se acerca y se aleja, y con mira telescópica acercarla apunta.
     pub avance: bool,
+    /// Con ZL y las dos manos juntas, un arma larga va a donde apuntan las dos y tiembla menos.
+    pub dos_manos: bool,
+    /// Así sostenida, además dispersa menos. Cambia el equilibrio del juego.
+    pub dos_manos_precisa: bool,
     pub golpes: bool,
     /// Cuánto hay que mover la mano para pegar: 0 poco, 1 normal, 2 mucho.
     pub esfuerzo: u8,
@@ -57,6 +61,8 @@ impl Ajustes {
         girar: true,
         ladeo: true,
         avance: true,
+        dos_manos: false,
+        dos_manos_precisa: false,
         golpes: true,
         esfuerzo: 1,
         lanzar: true,
@@ -193,7 +199,7 @@ pub fn escribir() -> String {
         "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
          girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\n\
          atravesar={}\nderribar={}\nequipar={}\nalternar={}\n\
-         pipboy={}\nestimulante={}\nsuavizado={}\n",
+         pipboy={}\nestimulante={}\ndos_manos={}\ndos_manos_precisa={}\nsuavizado={}\n",
         u8::from(apuntar()),
         por_ciento(),
         CAMPOS[usize::from(campo())],
@@ -211,6 +217,8 @@ pub fn escribir() -> String {
         u8::from(a.alternar),
         u8::from(a.pipboy),
         u8::from(a.estimulante),
+        u8::from(a.dos_manos),
+        u8::from(a.dos_manos_precisa),
         a.suavizado
     )
 }
@@ -256,6 +264,8 @@ pub fn leer(texto: &str) {
             "alternar" => cambiar_ajustes(|a| a.alternar = n != 0),
             "pipboy" => cambiar_ajustes(|a| a.pipboy = n != 0),
             "estimulante" => cambiar_ajustes(|a| a.estimulante = n != 0),
+            "dos_manos" => cambiar_ajustes(|a| a.dos_manos = n != 0),
+            "dos_manos_precisa" => cambiar_ajustes(|a| a.dos_manos_precisa = n != 0),
             "suavizado" => cambiar_ajustes(|a| a.suavizado = n.min(2)),
             _ => {}
         }
@@ -284,6 +294,8 @@ mod pruebas {
             girar: false,
             ladeo: false,
             avance: false,
+            dos_manos: true,
+            dos_manos_precisa: true,
             golpes: false,
             esfuerzo: 2,
             lanzar: false,

@@ -13,21 +13,23 @@ const SENSIBILIDAD: usize = 1;
 const GIRAR: usize = 2;
 const LADEO: usize = 3;
 const AVANCE: usize = 4;
-const PIPBOY: usize = 5;
-const ESTIMULANTE: usize = 6;
-const GOLPES: usize = 7;
-const ESFUERZO: usize = 8;
-const LANZAR: usize = 9;
-const ATRAVESAR: usize = 10;
-const DERRIBAR: usize = 11;
-const EQUIPAR: usize = 12;
-const ALTERNAR: usize = 13;
-const SUAVIZADO: usize = 14;
-const CAMPO: usize = 15;
-const RETICULA: usize = 16;
-const AL_APUNTAR: usize = 17;
+const DOS_MANOS: usize = 5;
+const PIPBOY: usize = 6;
+const ESTIMULANTE: usize = 7;
+const GOLPES: usize = 8;
+const ESFUERZO: usize = 9;
+const LANZAR: usize = 10;
+const ATRAVESAR: usize = 11;
+const DOS_MANOS_PRECISA: usize = 12;
+const DERRIBAR: usize = 13;
+const EQUIPAR: usize = 14;
+const ALTERNAR: usize = 15;
+const SUAVIZADO: usize = 16;
+const CAMPO: usize = 17;
+const RETICULA: usize = 18;
+const AL_APUNTAR: usize = 19;
 /// Cuántas filas hay.
-const FILAS: usize = 18;
+const FILAS: usize = 20;
 
 /// Las que no usan el sensor.
 const SIN_SENSOR: [usize; 2] = [CAMPO, RETICULA];
@@ -63,12 +65,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Girar el cuerpo con la mano",
                 "Girar la muñeca",
                 "Acercar y alejar el arma",
+                "Arma con las dos manos",
                 "Pip-Boy con la muñeca",
                 "Estimulante al pecho",
                 "Golpear con movimiento",
                 "Fuerza para golpear",
                 "Lanzar con movimiento",
                 "Atravesar enemigos",
+                "Más precisión a dos manos",
                 "Derribar con un tirón",
                 "Equipar lo agarrado con A",
                 "Agarrar con ZL",
@@ -92,12 +96,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Tourner avec la main",
                 "Rotation du poignet",
                 "Avancer et reculer l'arme",
+                "Arme à deux mains",
                 "Pip-Boy au poignet",
                 "Stimpak sur la poitrine",
                 "Frapper par mouvements",
                 "Force pour frapper",
                 "Lancer par mouvements",
                 "Transpercer l'ennemi",
+                "Précision à deux mains",
                 "Renverser en tirant",
                 "Équiper objet tenu avec A",
                 "Saisir avec ZL",
@@ -121,12 +127,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Girarsi con la mano",
                 "Rotazione del polso",
                 "Avvicina e allontana arma",
+                "Arma con due mani",
                 "Pip-Boy con il polso",
                 "Stimpak al petto",
                 "Colpire col movimento",
                 "Forza per colpire",
                 "Lanciare col movimento",
                 "Trapassare i nemici",
+                "Precisione a due mani",
                 "Atterrare con uno strattone",
                 "Equipaggia oggetto con A",
                 "Afferrare con ZL",
@@ -150,12 +158,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Drehen mit der Hand",
                 "Handgelenk drehen",
                 "Waffe vor und zurück",
+                "Waffe mit beiden Händen",
                 "Pip-Boy am Handgelenk",
                 "Stimpak an die Brust",
                 "Schlagen per Bewegung",
                 "Kraft zum Schlagen",
                 "Werfen per Bewegung",
                 "Gegner durchbohren",
+                "Beidhändig genauer",
                 "Umreißen per Ruck",
                 "Gehaltenes mit A anlegen",
                 "Greifen mit ZL",
@@ -179,12 +189,14 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Turn Body with Hand",
                 "Wrist Rotation",
                 "Move Weapon In and Out",
+                "Two-Handed Aiming",
                 "Wrist Pip-Boy",
                 "Stimpak to Chest",
                 "Motion Melee",
                 "Melee Swing Force",
                 "Motion Throwing",
                 "Pierce Through Enemies",
+                "Two-Handed Accuracy",
                 "Pull Enemies Down",
                 "Equip Held Item with A",
                 "Grab with ZL",
@@ -242,12 +254,14 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GIRAR => a.girar.into(),
         LADEO => a.ladeo.into(),
         AVANCE => a.avance.into(),
+        DOS_MANOS => a.dos_manos.into(),
         PIPBOY => a.pipboy.into(),
         ESTIMULANTE => a.estimulante.into(),
         GOLPES => a.golpes.into(),
         ESFUERZO => a.esfuerzo.into(),
         LANZAR => a.lanzar.into(),
         ATRAVESAR => a.atravesar.into(),
+        DOS_MANOS_PRECISA => a.dos_manos_precisa.into(),
         DERRIBAR => a.derribar.into(),
         EQUIPAR => a.equipar.into(),
         ALTERNAR => a.alternar.into(),
@@ -268,12 +282,14 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         GIRAR => ajuste(|a, n| a.girar = n != 0),
         LADEO => ajuste(|a, n| a.ladeo = n != 0),
         AVANCE => ajuste(|a, n| a.avance = n != 0),
+        DOS_MANOS => ajuste(|a, n| a.dos_manos = n != 0),
         PIPBOY => ajuste(|a, n| a.pipboy = n != 0),
         ESTIMULANTE => ajuste(|a, n| a.estimulante = n != 0),
         GOLPES => ajuste(|a, n| a.golpes = n != 0),
         ESFUERZO => ajuste(|a, n| a.esfuerzo = n.min(2)),
         LANZAR => ajuste(|a, n| a.lanzar = n != 0),
         ATRAVESAR => ajuste(|a, n| a.atravesar = n != 0),
+        DOS_MANOS_PRECISA => ajuste(|a, n| a.dos_manos_precisa = n != 0),
         DERRIBAR => ajuste(|a, n| a.derribar = n != 0),
         EQUIPAR => ajuste(|a, n| a.equipar = n != 0),
         ALTERNAR => ajuste(|a, n| a.alternar = n != 0),
@@ -318,6 +334,8 @@ mod pruebas {
     /// Una sola prueba: el estado es de todo el proceso.
     #[test]
     fn cada_fila_cambia_lo_suyo_y_se_deshace() {
+        // También las mira la prueba del modo inmersivo.
+        let _solo = crate::pruebas::un_solo_modo();
         let de_fabrica = opciones::escribir();
         recordar_jugabilidad();
         for fila in filas(true, frases(None)) {

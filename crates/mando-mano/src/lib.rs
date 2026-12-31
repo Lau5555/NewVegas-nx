@@ -9,6 +9,7 @@
 use opciones::Ajustes;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod acople;
 pub mod cambio;
 pub mod gestos;
 pub mod opciones;
@@ -42,6 +43,8 @@ const ZONA_MUERTA: f32 = 0.5 * GRADO;
 /// Con un cambio de este tamaño el filtro sigue a la mano sin demora.
 const CAMBIO_RAPIDO: f32 = 2.0 * GRADO;
 const FILTRO_MINIMO: f32 = 0.15;
+/// Cuántas veces más filtra el pulso con las dos manos en el arma.
+const FIRMEZA: f32 = 2.0;
 /// El paso para el que está pensado [`FILTRO_MINIMO`], en milisegundos.
 const PASO_MS: f32 = 10.0;
 /// Un hueco mayor entre lecturas (suspensión, pausa) vuelve a centrar.
@@ -57,6 +60,10 @@ pub struct Muestra {
 }
 
 impl Muestra {
+    fn sirve(&self) -> bool {
+        finita(&self.direccion)
+    }
+
     /// Cuánto se sacude la mano, sin la gravedad: 0 quieta.
     pub(crate) fn sacudida(&self) -> f32 {
         let [x, y, z] = aplicar_a(self.direccion, self.aceleracion);
@@ -98,6 +105,9 @@ pub struct Mano {
     de_mas: f32,
     /// Lo que se agranda [`LIMITE`]: un golpe es más amplio que apuntar.
     alcance_de_mas: f32,
+    /// Lo que la otra mano corre el apuntado, y si las dos sostienen el arma.
+    de_la_otra: Angulos,
+    acopladas: bool,
     ajustes: Ajustes,
 }
 
@@ -107,6 +117,18 @@ struct Centro {
     adelante: Vec3,
     /// Lo mismo en el mundo, horizontal.
     frente: [f32; 2],
+}
+
+impl Centro {
+    /// Cuánto se apartó la mano, a la derecha y hacia abajo.
+    fn angulos(&self, al_mundo: Mat3) -> Angulos {
+        let v = aplicar_a(al_mundo, self.adelante);
+        let [fx, fy] = self.frente;
+        [
+            (v[0] * fy - v[1] * fx).atan2(v[0] * fx + v[1] * fy),
+            -v[2].clamp(-1.0, 1.0).asin(),
+        ]
+    }
 }
 
 fn punto(a: Vec3, b: Vec3) -> f32 {
@@ -197,6 +219,22 @@ impl Mano {
         self.alcance_de_mas = if amplio { AMPLIO } else { 0.0 };
     }
 
+    /// Lo que pone la otra mano en un arma larga. Dura hasta que se cambie.
+    fn poner_otra(&mut self, suma: Angulos, acopladas: bool) {
+        self.de_la_otra = suma;
+        self.acopladas = acopladas;
+    }
+
+    /// Cuántas veces más tarda el filtro del pulso. Con las dos manos el arma pesa más.
+    fn calma(&self) -> f32 {
+        self.ajustes.calma() * if self.acopladas { FIRMEZA } else { 1.0 }
+    }
+
+    /// Del mando al mundo.
+    fn al_mundo(&self, muestra: &Muestra) -> Mat3 {
+        if self.traspuesta { muestra.direccion } else { traspuesta(muestra.direccion) }
+    }
+
     fn por_grado(&self) -> f32 {
         1.0 + self.de_mas
     }
@@ -222,19 +260,14 @@ impl Mano {
             }
         }
         // Las columnas son los ejes del mando: lleva del mando al mundo.
-        let al_mundo = if self.traspuesta {
-            muestra.direccion
-        } else {
-            traspuesta(muestra.direccion)
-        };
+        let al_mundo = self.al_mundo(muestra);
         let centro = match self.centro {
             Some(centro) => centro,
             None => *self.centro.insert(centrar(al_mundo)?),
         };
         let v = aplicar_a(al_mundo, centro.adelante);
         let [fx, fy] = centro.frente;
-        let giro = (v[0] * fy - v[1] * fx).atan2(v[0] * fx + v[1] * fy);
-        let cabeceo = -v[2].clamp(-1.0, 1.0).asin();
+        let [giro, cabeceo] = centro.angulos(al_mundo);
         let descansa = giro.abs() > DESCANSO_GIRO || !(-DESCANSO_ARRIBA..=DESCANSO_ABAJO).contains(&cabeceo);
         let derecha = *self
             .derecha
@@ -245,7 +278,7 @@ impl Mano {
         } else {
             (sin_temblor(ladeo, ZONA_LADEO, PI).abs() * 1.5).min(ladeo.abs()).copysign(ladeo)
         };
-        let calma = self.ajustes.calma();
+        let calma = self.calma();
         // Por el lado más corto: dando la vuelta entera pasa de 180 a -180 sin desandar el camino.
         let meta = self.ladeo + media_vuelta(ladeo - self.ladeo);
         self.ladeo = media_vuelta(filtrar(self.ladeo, meta, ms, calma));
@@ -255,12 +288,14 @@ impl Mano {
         // El pulso se filtra sobre la mano, antes de la sensibilidad: así se siente igual con cualquiera.
         let por_grado = self.por_grado();
         let alcance = 1.0 + self.alcance_de_mas;
+        // El arma va a donde apuntan las dos; `giro` y `cabeceo` son de ésta.
+        let [apunta_giro, apunta_cabeceo] = [giro + self.de_la_otra[0], cabeceo + self.de_la_otra[1]];
         let objetivo = if descansa {
             [0.0; 2]
         } else {
             [
-                sin_temblor(giro, ZONA_MUERTA, LIMITE[0] * alcance / por_grado),
-                sin_temblor(cabeceo, ZONA_MUERTA, LIMITE[1] * alcance / por_grado),
+                sin_temblor(apunta_giro, ZONA_MUERTA, LIMITE[0] * alcance / por_grado),
+                sin_temblor(apunta_cabeceo, ZONA_MUERTA, LIMITE[1] * alcance / por_grado),
             ]
         };
         for (actual, meta) in self.filtrada.iter_mut().zip(objetivo) {
@@ -269,7 +304,10 @@ impl Mano {
         let camara = if descansa || !self.ajustes.girar {
             [0.0; 2]
         } else {
-            [camara(giro * por_grado / alcance, 0), camara(cabeceo * por_grado / alcance, 1)]
+            [
+                camara(apunta_giro * por_grado / alcance, 0),
+                camara(apunta_cabeceo * por_grado / alcance, 1),
+            ]
         };
         // Quieto, el sensor marca (0, 0, -1) en el mundo.
         let marca = aplicar_a(al_mundo, muestra.aceleracion);

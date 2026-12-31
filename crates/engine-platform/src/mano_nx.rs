@@ -63,6 +63,7 @@ pub struct Sensor {
     clic: bool,
     anotadas: u32,
     posturas_anotadas: u32,
+    acoples_anotados: u32,
 }
 
 impl Sensor {
@@ -99,6 +100,7 @@ impl Sensor {
             clic: false,
             anotadas: 0,
             posturas_anotadas: 0,
+            acoples_anotados: 0,
         })
     }
 
@@ -132,6 +134,7 @@ impl Sensor {
         gestos::cerrar_izquierda(agarrar);
         // El toque que suelta, alternando, tampoco es del juego.
         let agarrar = self.izquierda.usa_zl();
+        let sostiene = botones & ZL != 0 && !agarrar;
         let muestra = (jugando && estilos & JOY_DUAL != 0)
             .then(|| medir(self.derecho))
             .flatten();
@@ -152,6 +155,8 @@ impl Sensor {
             gestos::publicar_tiro(None);
         }
         self.derecha.poner_gatillo(gatillo);
+        let muestra_izquierda = self.izquierdo.and_then(medir);
+        self.derecha.poner_otra(muestra_izquierda.filter(|_| sostiene));
         let Some(pasada) = self.derecha.paso(&muestra_derecha, ms, pedido, arma) else {
             return Entrada { agarrar, ..self.soltar() };
         };
@@ -164,7 +169,10 @@ impl Sensor {
                 self.derecha.traspuesta()
             ));
         }
-        let muestra_izquierda = self.izquierdo.and_then(medir);
+        if pasada.acopladas && self.acoples_anotados < ANOTACIONES {
+            self.acoples_anotados += 1;
+            anotar("[horizon] mano: las dos en el arma");
+        }
         if let Some(m) = &muestra_izquierda {
             // Con los puños o guantes en alto la izquierda pega: ahí no cuentan las posturas.
             let pega = arma.de_golpe && !arma.guardada && !arma.una_mano && !arma.dos_manos;
@@ -185,6 +193,7 @@ impl Sensor {
         mando_mano::publicar(pasada.mano);
         mando_mano::publicar_izquierda(otra.and_then(|p| p.mano));
         let otra = otra.unwrap_or_default();
+        gestos::publicar_acopladas(pasada.acopladas);
         gestos::publicar_ladeo([pasada.ladeo, otra.ladeo]);
         gestos::publicar_avance([pasada.avance, otra.avance]);
         gestos::girar_vista(pasada.vista);
@@ -207,6 +216,7 @@ impl Sensor {
         self.ultima = None;
         mando_mano::publicar(None);
         mando_mano::publicar_izquierda(None);
+        gestos::publicar_acopladas(false);
         gestos::publicar_ladeo([0.0; 2]);
         gestos::publicar_avance([0.0; 2]);
         Entrada::default()

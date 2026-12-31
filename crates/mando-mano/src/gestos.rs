@@ -2,6 +2,7 @@
 //! telescópica al acercarla, golpear y agarrar. Lo corre el hilo del mando en cada lectura; el juego
 //! dice qué lleva el jugador con [`publicar_arma`].
 
+use super::acople::Acople;
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
 use crate::opciones::Ajustes;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
@@ -90,7 +91,28 @@ pub struct Arma {
     pub invertida: bool,
 }
 
+impl Arma {
+    /// De fuego y de las que se sostienen con las dos manos.
+    fn larga(&self) -> bool {
+        !(self.guardada || self.de_golpe || self.otra_libre || self.arrojadiza)
+    }
+}
+
 static ARMA: AtomicU16 = AtomicU16::new(0);
+static ACOPLADAS: AtomicBool = AtomicBool::new(false);
+/// Lo que queda de la dispersión con las dos manos en el arma.
+const DISPERSION_ACOPLADAS: f32 = 0.6;
+
+/// El hilo del mando, en cada lectura.
+pub fn publicar_acopladas(si: bool) {
+    ACOPLADAS.store(si, Relaxed);
+}
+
+/// Por cuánto se multiplica la dispersión del arma del jugador: 1 salvo con las dos manos y su opción.
+pub fn dispersion() -> f32 {
+    let menos = ACOPLADAS.load(Relaxed) && super::activa() && super::opciones::ajustes().dos_manos_precisa;
+    if menos { DISPERSION_ACOPLADAS } else { 1.0 }
+}
 static AVANCE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 /// Hay delante algo que la mano izquierda puede agarrar; el mando la quiere cerrada; el juego la cerró.
 static AGARRABLE: AtomicBool = AtomicBool::new(false);
@@ -406,6 +428,8 @@ pub struct Pasada {
     pub golpe: Option<Fuerza>,
     pub tiro: Option<Tiro>,
     pub centrada: bool,
+    /// Las dos manos sostienen el arma. Para [`publicar_acopladas`].
+    pub acopladas: bool,
 }
 
 /// La mano derecha entera.
@@ -423,6 +447,9 @@ pub struct Derecha {
     puesta: Angulos,
     cruda: Angulos,
     por_girar: Angulos,
+    /// La izquierda, si pide sostener el arma, y cómo van juntas.
+    otra: Option<Muestra>,
+    acople: Acople,
     ajustes: Ajustes,
 }
 
@@ -456,6 +483,23 @@ impl Derecha {
         self.gatillo = apretado;
     }
 
+    /// La mano izquierda mientras se mantiene ZL para el juego, antes de cada [`paso`](Self::paso).
+    pub fn poner_otra(&mut self, otra: Option<Muestra>) {
+        self.otra = otra;
+    }
+
+    /// Lo que la izquierda corrió el apuntado en esta lectura.
+    fn acoplar(&mut self, muestra: &Muestra, ms: f32, arma: Arma) -> Angulos {
+        // Sin centro todavía no se sabe cómo vienen los ejes.
+        let otra = self
+            .otra
+            .filter(|o| self.ajustes.dos_manos && arma.larga() && self.mano.centro.is_some() && o.sirve());
+        let manos = otra.map(|o| [self.mano.al_mundo(muestra), self.mano.al_mundo(&o)]);
+        let corrio = self.acople.paso(manos, ms);
+        self.mano.poner_otra(self.acople.suma(), self.acople.acopladas());
+        corrio
+    }
+
     /// El envión con que se suelta una arrojadiza, de 0 a 1.
     fn soltada(&mut self, sacudida: f32, rapidez: f32, permitido: bool, ms: f32) -> Option<f32> {
         let antes = std::mem::replace(&mut self.apretado, self.gatillo && permitido);
@@ -481,8 +525,10 @@ impl Derecha {
                 self.por_girar = self.puesta;
             }
             self.mano.soltar_apuntado();
+            self.acople.recentrar();
         }
         self.mano.poner_amplio(arma.suelta || arma.arrojadiza);
+        let corrio = self.acoplar(muestra, ms, arma);
         let s = self.mano.paso(muestra, ms, false)?;
         let avance = self.avance.paso(s.empuje, s.vuelta, ms);
         let avance = if self.ajustes.avance { avance } else { 0.0 };
@@ -519,6 +565,7 @@ impl Derecha {
             golpe,
             tiro: tiro.map(|t| if self.en_la_mira { Tiro { hacia: [0.0; 2], ..t } } else { t }),
             centrada: s.centrada,
+            acopladas: self.acople.acopladas(),
             vista: [0.0; 2],
         };
         if self.en_la_mira {
@@ -526,12 +573,13 @@ impl Derecha {
                 for i in 0..2 {
                     let d = s.cruda[i] - antes[i];
                     if d.abs() < SALTO {
-                        self.por_girar[i] += d * EN_LA_MIRA * self.mano.por_grado();
+                        self.por_girar[i] += (d + corrio[i]) * EN_LA_MIRA * self.mano.por_grado();
                     }
                 }
             }
             // De a poco: es el filtro del pulso.
-            let parte = 1.0 - 0.8f32.powf((ms / super::PASO_MS).max(0.0));
+            let calma = if self.acople.acopladas() { super::FIRMEZA } else { 1.0 };
+            let parte = 1.0 - 0.8f32.powf((ms / (super::PASO_MS * calma)).max(0.0));
             pasada.vista = self.por_girar.map(|v| v * parte);
             self.por_girar = self.por_girar.map(|v| v * (1.0 - parte));
             pasada.mano = None;
@@ -679,6 +727,127 @@ mod pruebas {
             p = d.paso(&empujada(0.0), 10.0, false, arma).unwrap();
         }
         p
+    }
+
+    /// Los dos Joy-Con, cada uno con su giro y su cabeceo en grados.
+    fn apuntada(giro: f32, abajo: f32) -> Muestra {
+        let al_mundo = super::super::rotacion([giro * GRADO, abajo * GRADO]);
+        let direccion = super::super::traspuesta(al_mundo);
+        Muestra { direccion, aceleracion: super::super::aplicar_a(direccion, [0.0, 0.0, -1.0]) }
+    }
+
+    fn con_dos_manos() -> Derecha {
+        let mut d = Derecha::default();
+        d.poner_ajustes(Ajustes { dos_manos: true, girar: false, ..Ajustes::DE_FABRICA });
+        d
+    }
+
+    /// `n` lecturas iguales; da la última.
+    fn quietas(d: &mut Derecha, derecha: Muestra, otra: Option<Muestra>, arma: Arma, n: usize) -> Pasada {
+        let mut p = Pasada::default();
+        for _ in 0..n {
+            d.poner_otra(otra);
+            p = d.paso(&derecha, 10.0, false, arma).unwrap();
+        }
+        p
+    }
+
+    #[test]
+    fn las_dos_manos_se_acoplan_sin_salto_y_el_arma_va_al_medio() {
+        let larga = Arma::default();
+        let mut d = con_dos_manos();
+        quietas(&mut d, apuntada(0.0, 0.0), None, larga, 5);
+        let antes = quietas(&mut d, apuntada(8.0, 2.0), None, larga, 200).mano.unwrap();
+        // El frente del izquierdo no es el del derecho.
+        let p = quietas(&mut d, apuntada(8.0, 2.0), Some(apuntada(120.0, 10.0)), larga, 200);
+        let junta = p.mano.unwrap();
+        assert!(p.acopladas);
+        assert!((0..2).all(|i| (junta[i] - antes[i]).abs() < 0.01 * GRADO), "{antes:?} {junta:?}");
+        // La izquierda sola lleva el arma la mitad de lo que gira.
+        let p = quietas(&mut d, apuntada(8.0, 2.0), Some(apuntada(128.0, 10.0)), larga, 300).mano.unwrap();
+        assert!((p[0] - antes[0] - 4.0 * GRADO).abs() < 0.1 * GRADO, "{p:?}");
+        // Las dos juntas, lo mismo que una sola.
+        let p = quietas(&mut d, apuntada(12.0, 2.0), Some(apuntada(124.0, 10.0)), larga, 300).mano.unwrap();
+        assert!((p[0] - antes[0] - 4.0 * GRADO).abs() < 0.1 * GRADO, "{p:?}");
+        // Al soltar vuelve sola, de a poco.
+        quietas(&mut d, apuntada(8.0, 2.0), Some(apuntada(128.0, 10.0)), larga, 300);
+        let p = quietas(&mut d, apuntada(8.0, 2.0), None, larga, 1);
+        assert!(!p.acopladas && p.mano.unwrap()[0] - antes[0] > 3.0 * GRADO, "{p:?}");
+        let p = quietas(&mut d, apuntada(8.0, 2.0), None, larga, 300).mano.unwrap();
+        assert!((p[0] - antes[0]).abs() < 0.1 * GRADO, "{p:?}");
+    }
+
+    #[test]
+    fn separadas_se_desacoplan_hasta_volver_a_pedirlo() {
+        let larga = Arma::default();
+        let mut d = con_dos_manos();
+        let quieta = apuntada(0.0, 0.0);
+        // Con la izquierda colgando no se acoplan, y al levantarla sí.
+        assert!(!quietas(&mut d, quieta, Some(apuntada(0.0, 60.0)), larga, 20).acopladas);
+        assert!(quietas(&mut d, quieta, Some(quieta), larga, 5).acopladas);
+        assert!(quietas(&mut d, quieta, Some(apuntada(30.0, 0.0)), larga, 5).acopladas);
+        assert!(!quietas(&mut d, quieta, Some(apuntada(40.0, 0.0)), larga, 5).acopladas);
+        assert!(!quietas(&mut d, quieta, Some(quieta), larga, 50).acopladas);
+        quietas(&mut d, quieta, None, larga, 1);
+        assert!(quietas(&mut d, quieta, Some(quieta), larga, 5).acopladas);
+        // Con la mira cambia quién se mueve, y siguen juntas.
+        let mira = Arma { en_la_mira: true, ..larga };
+        assert!(quietas(&mut d, quieta, Some(quieta), mira, 5).acopladas);
+    }
+
+    #[test]
+    fn solo_un_arma_larga_y_con_la_opcion_se_sostiene_con_las_dos() {
+        let otra = Some(apuntada(6.0, 0.0));
+        for arma in [
+            Arma { guardada: true, ..Arma::default() },
+            Arma { de_golpe: true, ..Arma::default() },
+            Arma { otra_libre: true, ..Arma::default() },
+            Arma { arrojadiza: true, ..Arma::default() },
+        ] {
+            assert!(!quietas(&mut con_dos_manos(), apuntada(0.0, 0.0), otra, arma, 20).acopladas, "{arma:?}");
+        }
+        // Apagada, la izquierda no cambia nada.
+        let (mut sola, mut con_otra) = (Derecha::default(), Derecha::default());
+        for i in 0..200 {
+            let derecha = apuntada((i as f32 * 0.07).sin() * 15.0, (i as f32 * 0.05).cos() * 9.0);
+            let a = quietas(&mut sola, derecha, None, Arma::default(), 1);
+            assert_eq!(a, quietas(&mut con_otra, derecha, otra, Arma::default(), 1));
+        }
+    }
+
+    #[test]
+    fn con_la_mira_las_dos_mueven_la_vista_y_soltar_no_la_corre() {
+        let mira = Arma { en_la_mira: true, ..Arma::default() };
+        let mut d = con_dos_manos();
+        let quieta = apuntada(0.0, 0.0);
+        quietas(&mut d, quieta, Some(quieta), mira, 10);
+        let mut girada = |izquierda: Option<Muestra>| -> f32 {
+            (0..200).map(|_| quietas(&mut d, quieta, izquierda, mira, 1).vista[0]).sum()
+        };
+        let va = girada(Some(apuntada(4.0, 0.0)));
+        assert!((va - 2.0 * GRADO * EN_LA_MIRA).abs() < 0.01 * GRADO, "{va}");
+        assert!(girada(None).abs() < 0.01 * GRADO);
+    }
+
+    #[test]
+    fn con_las_dos_manos_tiembla_menos() {
+        let tiembla = |juntas: bool| {
+            let mut d = con_dos_manos();
+            let (mut hasta, mut desde) = (f32::MIN, f32::MAX);
+            for i in 0..600 {
+                let t = i as f32 * 0.01 * std::f32::consts::TAU;
+                let derecha = apuntada(6.0 + 0.6 * (t * 9.0).sin(), 0.0);
+                let otra = juntas.then(|| apuntada(0.6 * (t * 7.0).sin(), 0.0));
+                let derecha = if i == 0 { apuntada(0.0, 0.0) } else { derecha };
+                let mano = quietas(&mut d, derecha, otra, Arma::default(), 1).mano.unwrap()[0];
+                if i > 300 {
+                    (hasta, desde) = (hasta.max(mano), desde.min(mano));
+                }
+            }
+            hasta - desde
+        };
+        let (una, dos) = (tiembla(false), tiembla(true));
+        assert!(dos < una * 0.6, "{una} {dos}");
     }
 
     #[test]

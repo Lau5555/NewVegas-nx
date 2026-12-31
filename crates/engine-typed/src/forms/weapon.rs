@@ -1818,7 +1818,17 @@ fn fire_debug_cylinder(e: &mut Engine, shot: &Fire) {
 /// the weapon item has it), converted to radians, then adjusted by the
 /// ammo.
 fn fire_base_spread(e: &mut Engine, shot: &Fire) -> f32 {
-    weapon_spread(e, shot.this, shot.actor, shot.held, 1)
+    let spread = weapon_spread(e, shot.this, shot.actor, shot.held, 1);
+    if shot.is_player { a_dos_manos(e, spread) } else { spread }
+}
+
+/// La dispersión del jugador con las dos manos en el arma, si eligió que sea menor. En el VATS no.
+fn a_dos_manos(e: &mut Engine, spread: f32) -> f32 {
+    let menos = mando_mano::gestos::dispersion();
+    if menos == 1.0 || typed_call!(leaf::FAMILY, 0x0044_ddc0, leaf::word_at_8(e, VATS_OBJECT)) != 0 {
+        return spread;
+    }
+    spread * menos
 }
 
 /// El medio cono, en radianes, en el que caería ahora un disparo de `actor`: la cuenta del juego, con
@@ -1830,7 +1840,8 @@ pub(crate) fn dispersion(e: &mut Engine, actor: Ptr) -> f32 {
     if weapon == 0 || (mando_mano::activa() && mando_mano::gestos::arma().de_golpe) {
         return 0.0;
     }
-    weapon_spread(e, Ptr::new(weapon), actor, held, 0)
+    let spread = weapon_spread(e, Ptr::new(weapon), actor, held, 0);
+    a_dos_manos(e, spread)
 }
 
 /// [`fire_base_spread`] con el valor `selector` de `gun_skill` para el actor.

@@ -150,6 +150,13 @@ fn has_path(e: &mut Engine, model: Ptr) -> bool {
 
 // Typed from 00480bd0
 pub fn attach_model(e: &mut Engine, model: Ptr, biped: u32, sex: u32, slot: u32) {
+    let form = typed_call!(
+        crt::FAMILY,
+        0x00ec_43fb,
+        crt::rtti::rt_dyn_cast(e, model.addr(), 0u32, 0x0118_3978u32, 0x0118_3028u32, 0u32)
+    );
+    // Modo Seguro: se ve otra prenda, y la ficha sigue siendo la que lleva puesta.
+    let model = super::modo_seguro::modelo(e, model, crate::word_as(form));
     let variant = if sex == 1 && !has_path(e, model.byte_add(0x2c)) {
         0
     } else {
@@ -159,11 +166,6 @@ pub fn attach_model(e: &mut Engine, model: Ptr, biped: u32, sex: u32, slot: u32)
         .addr()
         .wrapping_add(variant.wrapping_shl(5))
         .wrapping_add(12);
-    let form = typed_call!(
-        crt::FAMILY,
-        0x00ec_43fb,
-        crt::rtti::rt_dyn_cast(e, model.addr(), 0u32, 0x0118_3978u32, 0x0118_3028u32, 0u32)
-    );
     engine_core::typed_call!(
         crate::cell_refs::FAMILY,
         0x004a_bad0,

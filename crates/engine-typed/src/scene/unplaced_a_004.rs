@@ -1730,7 +1730,7 @@ pub fn spd_tag_get(e: &mut Engine) -> u32 {
 /// the splatter node and extra data, attaches and names `"ScreenSplatterRoot"`,
 /// links fade state via `00b81420`, and updates the root node.
 pub fn splatter_add(e: &mut Engine, request: u32, duration: u32) {
-    if e.global::<u8>(SPLATTER_UPDATE_ENABLED) == 0 {
+    if e.global::<u8>(SPLATTER_UPDATE_ENABLED) == 0 || crate::forms::modo_seguro::sin_sangre() {
         return;
     }
     let limit_ptr = typed_call!(

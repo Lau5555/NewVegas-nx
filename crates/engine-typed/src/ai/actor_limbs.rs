@@ -360,7 +360,10 @@ fn piece_in_frame(
             0x005f_bf20,
             crate::forms::creature::is_humanoid(e, crate::word_as(cast))
         );
-    if humanoid || e.vcall(this, 0x218, &args![]).bool() {
+    if humanoid
+        || e.vcall(this, 0x218, &args![]).bool()
+        || crate::forms::modo_seguro::cuida(e, crate::word_as(cast))
+    {
         let setting = typed_call!(
             game_update::FAMILY,
             0x0040_8d60,

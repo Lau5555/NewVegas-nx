@@ -1324,6 +1324,7 @@ pub fn melee_swing(e: &mut Engine, this: Ptr, power_attack: u8) -> bool {
                 );
                 if (creature != 0 && engine_core::typed_call!(crate::forms::FAMILY,0x005f_bf20,crate::forms::creature::is_humanoid(e,crate::word_as(creature))))
                     || e.vcall(actor, 0x218, &[]).bool()
+                    || crate::forms::modo_seguro::cuida(e, crate::word_as(creature))
                 {
                     let setting = typed_call!(
                         game_update::FAMILY,

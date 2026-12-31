@@ -206,7 +206,10 @@ pub fn may_play_random_idle(e: &mut Engine, this: Ptr) -> bool {
             0x005f_bf20,
             crate::forms::creature::is_humanoid(e, crate::word_as(creature))
         );
-    if humanoid || e.vcall(actor, 0x218, &[]).bool() {
+    if humanoid
+        || e.vcall(actor, 0x218, &[]).bool()
+        || crate::forms::modo_seguro::cuida(e, crate::word_as(creature))
+    {
         let setting = typed_call!(
             game_update::FAMILY,
             0x0040_8d60,

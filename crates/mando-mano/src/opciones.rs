@@ -84,6 +84,14 @@ pub struct Ajustes {
     pub correr_velocidad: u8,
     /// Los puntos de acción que gasta: 0 ninguno, 1 pocos, 2 normal, 3 muchos.
     pub correr_gasto: u8,
+    /// Al agarrar o acercar la mano, el brazo se estira hasta ahí.
+    pub estirar: bool,
+    /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
+    pub vibracion: bool,
+    /// Modo Seguro: ni sangre ni mutilaciones.
+    pub sin_sangre: bool,
+    /// Modo Seguro: ropa en lugar de lencería.
+    pub ropa: bool,
 }
 
 /// Cuándo mueve el arma «Gyro Aim simple».
@@ -170,6 +178,10 @@ impl Ajustes {
         correr: false,
         correr_velocidad: 1,
         correr_gasto: 2,
+        estirar: true,
+        vibracion: true,
+        sin_sangre: false,
+        ropa: false,
     };
 
     /// Por cuánto se multiplica el envión que hace falta para pegar.
@@ -219,6 +231,7 @@ impl Ajustes {
                 alternar: false,
                 pipboy: false,
                 estimulante: false,
+                estirar: false,
                 ..self
             };
         }
@@ -398,7 +411,8 @@ pub fn escribir() -> String {
     texto += &format!(
         "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
-         correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n",
+         correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
+         estirar={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
         u8::from(a.invertir),
@@ -411,7 +425,11 @@ pub fn escribir() -> String {
         u8::from(a.rueda_lenta),
         u8::from(a.correr),
         a.correr_velocidad,
-        a.correr_gasto
+        a.correr_gasto,
+        u8::from(a.estirar),
+        u8::from(a.vibracion),
+        u8::from(a.sin_sangre),
+        u8::from(a.ropa)
     );
     texto
 }
@@ -489,6 +507,10 @@ pub fn leer(texto: &str) {
                 cambiar_ajustes(|a| a.correr_velocidad = n);
             }
             "correr_gasto" => cambiar_ajustes(|a| a.correr_gasto = n.min(3)),
+            "estirar" => cambiar_ajustes(|a| a.estirar = n != 0),
+            "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
+            "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
+            "ropa" => cambiar_ajustes(|a| a.ropa = n != 0),
             clave => {
                 if let Some((cual, forma)) = boton(clave) {
                     if let Some(&accion) = Accion::elegibles(forma).get(usize::from(n)) {
@@ -555,6 +577,10 @@ mod pruebas {
             correr: true,
             correr_velocidad: 4,
             correr_gasto: 0,
+            estirar: false,
+            vibracion: false,
+            sin_sangre: true,
+            ropa: true,
         };
         assert_eq!((otros.vertical(), otros.rapidez(), otros.gasto()), (-1.5, 2.0, 0.0));
         // Cada modo de apuntar deja afuera lo del otro.

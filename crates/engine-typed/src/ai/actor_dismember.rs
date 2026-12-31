@@ -134,7 +134,10 @@ fn blocked(e: &mut Engine, actor: u32) -> bool {
             0x005f_bf20,
             crate::forms::creature::is_humanoid(e, crate::word_as(cast))
         );
-    (humanoid || e.vcall(actor, 0x218, &[]).bool()) && setting_byte(e, BLOCK_SETTING) != 0
+    let blocked = humanoid
+        || e.vcall(actor, 0x218, &[]).bool()
+        || crate::forms::modo_seguro::cuida(e, crate::word_as(cast));
+    blocked && setting_byte(e, BLOCK_SETTING) != 0
 }
 
 // Typed from 008b3d70

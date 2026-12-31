@@ -308,6 +308,7 @@ pub mod location_save;
 pub mod media;
 pub mod methods;
 pub mod models;
+pub mod modo_seguro;
 pub mod movable;
 pub mod object;
 pub mod object_activation;

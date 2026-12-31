@@ -48,15 +48,19 @@ const RUEDA_LENTA: usize = 40;
 const CORRER: usize = 41;
 const CORRER_VELOCIDAD: usize = 42;
 const CORRER_GASTO: usize = 43;
+const VIBRACION: usize = 44;
+const ESTIRAR: usize = 45;
+const SIN_SANGRE: usize = 46;
+const ROPA: usize = 47;
 /// Cuántas filas hay.
-const FILAS: usize = 44;
+const FILAS: usize = 48;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
-const GRUPOS: [&[usize]; 10] = [
+const GRUPOS: [&[usize]; 12] = [
     &[APUNTAR, SENSIBILIDAD, GIRAR],
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
-    &[LADEO, AVANCE, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR, DERRIBAR],
+    &[LADEO, AVANCE, ESTIRAR, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR, DERRIBAR],
     &[GOLPES, ESFUERZO, ATRAVESAR, LANZAR],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
@@ -64,10 +68,12 @@ const GRUPOS: [&[usize]; 10] = [
     &[CORRER, CORRER_VELOCIDAD, CORRER_GASTO],
     &[ALTERNAR, SUAVIZADO],
     &[CAMPO, RETICULA, AL_APUNTAR],
+    &[VIBRACION],
+    &[SIN_SANGRE, ROPA],
 ];
 
 /// Las que no usan el sensor.
-const SIN_SENSOR: [usize; 12] = [
+const SIN_SENSOR: [usize; 15] = [
     GRANADA,
     ARROJABLE,
     RUEDA,
@@ -80,6 +86,9 @@ const SIN_SENSOR: [usize; 12] = [
     CORRER_GASTO,
     CAMPO,
     RETICULA,
+    VIBRACION,
+    SIN_SANGRE,
+    ROPA,
 ];
 
 /// Los de `mando_mano::opciones::VERTICALES` y `VELOCIDADES`.
@@ -133,6 +142,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "MOVIMIENTOS",
                 "ACCESIBILIDAD",
                 "PANTALLA",
+                "VIBRACIÓN",
+                "MODO SEGURO",
             ],
             filas: [
                 "Control por movimiento",
@@ -179,6 +190,10 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Correr manteniendo B",
                 "Velocidad al correr",
                 "Gasto de PA al correr",
+                "Vibración en cada mano",
+                "Estirar el brazo",
+                "Sin sangre ni mutilaciones",
+                "Ropa en lugar de lencería",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -215,6 +230,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "DÉPLACEMENTS",
                 "ACCESSIBILITÉ",
                 "AFFICHAGE",
+                "VIBRATIONS",
+                "MODE FAMILIAL",
             ],
             filas: [
                 "Commandes par mouvements",
@@ -261,6 +278,10 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Courir en maintenant B",
                 "Vitesse de course",
                 "Coût en PA de la course",
+                "Vibrations par main",
+                "Tendre le bras",
+                "Sans effusion de sang",
+                "Tenues moins légères",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -297,6 +318,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "MOVIMENTI",
                 "ACCESSIBILITÀ",
                 "SCHERMO",
+                "VIBRAZIONE",
+                "MODALITÀ SICURA",
             ],
             filas: [
                 "Comandi di movimento",
@@ -343,6 +366,10 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Corri tenendo premuto B",
                 "Velocità di corsa",
                 "Costo in PA della corsa",
+                "Vibrazione per mano",
+                "Allungare il braccio",
+                "Senza sangue",
+                "Abiti al posto di lingerie",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -379,6 +406,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "FORTBEWEGUNG",
                 "BEDIENUNGSHILFEN",
                 "ANZEIGE",
+                "VIBRATION",
+                "FAMILIENMODUS",
             ],
             filas: [
                 "Bewegungssteuerung",
@@ -425,6 +454,10 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Sprinten mit B (halten)",
                 "Sprinttempo",
                 "AP-Kosten beim Sprinten",
+                "Vibration je Hand",
+                "Arm ausstrecken",
+                "Ohne Blut",
+                "Kleidung statt Dessous",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -461,6 +494,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "BETTER MOVEMENT",
                 "ACCESSIBILITY",
                 "DISPLAY",
+                "VIBRATION",
+                "SAFE MODE",
             ],
             filas: [
                 "Motion Controls",
@@ -507,6 +542,10 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Sprint by Holding B",
                 "Sprint Speed",
                 "Sprint AP Cost",
+                "Per-Hand Vibration",
+                "Stretch the Arm",
+                "No Blood or Gore",
+                "Modest Clothing",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -630,6 +669,10 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         CORRER => a.correr.into(),
         CORRER_VELOCIDAD => a.correr_velocidad.into(),
         CORRER_GASTO => a.correr_gasto.into(),
+        VIBRACION => a.vibracion.into(),
+        ESTIRAR => a.estirar.into(),
+        SIN_SANGRE => a.sin_sangre.into(),
+        ROPA => a.ropa.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -690,6 +733,10 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         CORRER => ajuste(|a, n| a.correr = n != 0),
         CORRER_VELOCIDAD => ajuste(|a, n| a.correr_velocidad = n.min(VELOCIDADES.len() as u8 - 1)),
         CORRER_GASTO => ajuste(|a, n| a.correr_gasto = n.min(3)),
+        VIBRACION => ajuste(|a, n| a.vibracion = n != 0),
+        ESTIRAR => ajuste(|a, n| a.estirar = n != 0),
+        SIN_SANGRE => ajuste(|a, n| a.sin_sangre = n != 0),
+        ROPA => ajuste(|a, n| a.ropa = n != 0),
         _ => {}
     }
 }

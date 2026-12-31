@@ -289,3 +289,38 @@ fn el_menu_de_antes_no_se_toca_mas() {
     assert_eq!(p.m.borrow().textos[&(tile, USER_0)], b"OFF");
     assert_eq!(guardadas(), 0);
 }
+
+#[test]
+fn el_rojo_se_repone_si_el_juego_lo_pisa() {
+    let mut p = abierta("gra-pisado", [0, 0, 0]);
+    let color = 0x2700 + "systemcolor".len() as u32;
+    let textos = p.s.graficos.renglones[2].textos;
+    let suyos = textos.map(|t| p.numero(t.0, color));
+    p.elige(2, 1);
+    for (hijo, _) in textos {
+        p.m.borrow_mut().numeros.insert((hijo, color), 1);
+    }
+    p.pasan(3000);
+    assert_eq!(textos.map(|t| p.numero(t.0, color)), [ROJO; 2]);
+    p.elige(2, 0);
+    assert_eq!(textos.map(|t| p.numero(t.0, color)), suyos, "vuelve el de antes");
+}
+
+#[test]
+fn si_el_menu_desaparece_se_guarda_y_se_suelta() {
+    let mut p = abierta("gra-nulo", [0, 0, 0]);
+    let opcion = p.s.graficos.renglones[2].opcion;
+    p.elige(2, 1);
+    p.e.mem.set_u32(START_MENU, 0);
+    // Un cambio que llega tarde no toca nada.
+    p.elige(2, 0);
+    assert_eq!(FALSO.with_borrow(|f| f.valores[2]), 1);
+    p.pasan(0);
+    assert_eq!((guardadas(), p.s.graficos.menu), (1, None));
+    assert!(p.s.graficos.renglones.iter().all(|r| r.tile == 0 && r.dibujado.is_none()));
+    let menu = p.menu;
+    p.e.mem.set_u32(START_MENU, menu);
+    p.s.cambiar_graficos(&mut p.e, opcion, &PANEL, Instant::now());
+    p.pasan(9000);
+    assert_eq!(guardadas(), 1, "una sola vez");
+}

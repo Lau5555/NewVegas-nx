@@ -78,10 +78,32 @@ fn forever(text: &str, en: bool) -> &'static str {
 }
 
 fn in_language<R>(en: bool, f: impl FnOnce() -> R) -> R {
-    let before = MENU_ENGLISH.replace(Some(en));
-    let r = f();
-    MENU_ENGLISH.set(before);
-    r
+    /// Repone el idioma aunque `f` no termine bien.
+    struct Before(Option<bool>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            MENU_ENGLISH.set(self.0);
+        }
+    }
+    let _before = Before(MENU_ENGLISH.replace(Some(en)));
+    f()
+}
+
+/// Si el motor lee lo mismo en los dos: los números (`i…`) también con ceros delante; de las `b`
+/// sólo entiende «0» y «1».
+fn same_value(key: &str, a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    let number = |v: &str| v.parse::<u32>().ok().filter(|_| key.starts_with('i'));
+    a == b || number(a).is_some_and(|n| number(b) == Some(n))
+}
+
+/// Dónde está el valor de una avanzada entre los suyos. `None`: es propio del INI, o la fija
+/// `entorno.txt` y lo que se elija acá no cuenta.
+fn advanced_at(entry: &NvKey) -> Option<usize> {
+    if entry.overridden {
+        return None;
+    }
+    nvrs_values(&entry.key)?.iter().position(|v| same_value(&entry.key, v, &entry.value))
 }
 
 fn nvrs_guard() -> std::sync::MutexGuard<'static, Option<NvRs>> {
@@ -135,8 +157,11 @@ pub fn menu_custom(id: usize, en: bool) -> &'static str {
     if let Some((key, ..)) = id.checked_sub(FIRST_ADVANCED).and_then(|i| ADVANCED.get(i)) {
         let guard = nvrs_guard();
         let entry = guard.as_ref().and_then(|nv| nv.list.iter().find(|k| k.key == *key));
-        let own = entry.map(|k| k.value.trim()).filter(|v| !nvrs_values(key).unwrap_or(&[]).contains(v));
-        return own.map_or("-", |v| forever(v, true));
+        return match entry.filter(|k| advanced_at(k).is_none()) {
+            Some(k) if k.overridden => "entorno.txt",
+            Some(k) => forever(k.value.trim(), true),
+            None => "-",
+        };
     }
     let guard = state_guard();
     let custom = guard.as_ref().and_then(|c| c.custom.get(id)?.as_deref());
@@ -150,9 +175,9 @@ pub fn menu_state(id: usize) -> (usize, bool) {
         let Some(entry) = guard.as_ref().and_then(|nv| nv.list.iter().find(|k| k.key == *key)) else {
             return (0, false);
         };
-        let options = nvrs_values(key).unwrap_or(&[]);
-        let at = options.iter().position(|v| *v == entry.value.trim()).unwrap_or(options.len());
-        return (at, entry.value.trim() != entry.base.trim());
+        let at = advanced_at(entry).unwrap_or(nvrs_values(key).unwrap_or(&[]).len());
+        // Lo que fija `entorno.txt` no cambia por reiniciar.
+        return (at, !entry.overridden && !same_value(key, &entry.value, &entry.base));
     }
     let guard = state_guard();
     let (Some(chosen), Some(&row)) = (guard.as_ref(), ROWS.get(id)) else {
@@ -177,7 +202,7 @@ pub fn menu_state(id: usize) -> (usize, bool) {
 pub fn menu_choose(id: usize, value: usize) {
     if let Some((key, ..)) = id.checked_sub(FIRST_ADVANCED).and_then(|i| ADVANCED.get(i)) {
         let mut guard = nvrs_guard();
-        let entry = guard.as_mut().and_then(|nv| nv.list.iter_mut().find(|k| k.key == *key));
+        let entry = guard.as_mut().and_then(|nv| nv.list.iter_mut().find(|k| k.key == *key && !k.overridden));
         if let (Some(entry), Some(new)) = (entry, nvrs_values(key).and_then(|v| v.get(value))) {
             entry.value = new.to_string();
             entry.changed = true;
@@ -368,6 +393,25 @@ pub(super) mod tests {
             assert!(kept(r.id), "no volvio: {}", r.title);
         }
         assert!(waiting > ADVANCED.len(), "alguna del panel tambien espera");
+        // Lo que fija `entorno.txt` se dice, no se elige y no espera un reinicio.
+        let id = FIRST_ADVANCED;
+        let key = ADVANCED[0].0;
+        let with = |f: &dyn Fn(&mut NvKey)| {
+            f(nvrs_guard().as_mut().unwrap().list.iter_mut().find(|k| k.key == key).unwrap())
+        };
+        let (was, unforced) = (menu_state(id), files());
+        with(&|k| k.overridden = true);
+        let n = rows.iter().find(|r| r.id == id).unwrap().values.len();
+        menu_choose(id, usize::from(was.0 == 0));
+        assert_eq!((menu_state(id), menu_custom(id, false)), ((n, false), "entorno.txt"));
+        menu_save().unwrap();
+        assert_eq!(files(), unforced);
+        with(&|k| k.overridden = false);
+        assert_eq!((menu_state(id), menu_custom(id, false)), (was, "-"));
+        // Iguales para el motor, iguales en la página.
+        assert!(same_value("iMenuFrameLimit", "060", "60 ") && same_value("bMenuCap", " 1", "1"));
+        assert!(!same_value("iMenuFrameLimit", "60.0", "60") && !same_value("bMenuCap", "01", "1"));
+
         // Un valor que no existe no cambia nada.
         let id = rows[0].id;
         let was = menu_state(id);

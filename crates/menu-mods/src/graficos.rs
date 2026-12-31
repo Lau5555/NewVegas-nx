@@ -149,6 +149,16 @@ impl Graficos {
             aviso: None,
         }
     }
+
+    /// La página se cerró: lo dibujado es del juego y puede no existir más.
+    fn soltar(&mut self) {
+        self.menu = None;
+        for r in &mut self.renglones {
+            r.tile = 0;
+            r.dibujado = None;
+            r.textos = [(0, 0); 2];
+        }
+    }
 }
 
 /// Antes de crear el menú (`StartMenu::Create`): lo que quedó sin guardar se guarda, y lo dibujado
@@ -156,7 +166,7 @@ impl Graficos {
 pub fn antes_de_graficos(p: &Panel) {
     con_estado(|s| {
         s.guardar_graficos(p);
-        s.graficos.menu = None;
+        s.graficos.soltar();
         s.graficos.aviso = s.graficos.pendiente.then(|| frases(idiomas::lengua()).fallo);
     });
 }
@@ -324,7 +334,8 @@ impl Estado {
                 e.mem.set_u32(r.opcion + VALOR, valor as u32);
                 e.call(MOSTRAR_OPCION, &args![menu, r.opcion, r.tile]);
             }
-            if r.dibujado.is_some_and(|d| d.1) != rojo {
+            // El rojo se repone en cada repaso: al resaltar la fila, el juego puede pisarlo.
+            if rojo || r.dibujado.is_some_and(|d| d.1) {
                 for (hijo, suyo) in r.textos.into_iter().filter(|t| t.0 != 0) {
                     set_int(e, hijo, color, if rojo { ROJO } else { suyo });
                 }
@@ -359,7 +370,7 @@ impl Estado {
     }
 
     fn cambiar_graficos(&mut self, e: &mut Engine, opcion: u32, p: &Panel, ahora: Instant) {
-        let Some(menu) = self.graficos.menu else {
+        let Some(menu) = self.graficos.menu.filter(|&m| m == e.global::<u32>(START_MENU)) else {
             return;
         };
         let Some(r) = self.graficos.renglones.iter_mut().find(|r| r.opcion == opcion) else {
@@ -385,6 +396,10 @@ impl Estado {
     fn cuadro_graficos(&mut self, e: &mut Engine, p: &Panel, f: &Frases, ahora: Instant) {
         let menu = e.global::<u32>(START_MENU);
         if menu == 0 {
+            if self.graficos.menu.is_some() {
+                self.guardar_graficos(p);
+                self.graficos.soltar();
+            }
             return;
         }
         if let Some(suyo) = self.graficos.menu {
@@ -393,7 +408,7 @@ impl Estado {
                 self.guardar_graficos(p);
             }
             if !sigue {
-                self.graficos.menu = None;
+                self.graficos.soltar();
                 let espera = || self.graficos.renglones.iter().any(|r| (p.estado)(r.id).1);
                 self.graficos.aviso = if self.graficos.pendiente {
                     Some(f.fallo)

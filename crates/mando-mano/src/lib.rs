@@ -19,6 +19,7 @@ pub mod opciones;
 pub mod posturas;
 pub mod reticula;
 pub mod rueda;
+pub mod vibracion;
 
 pub type Vec3 = [f32; 3];
 pub type Mat3 = [Vec3; 3];
@@ -468,11 +469,16 @@ const MANO_LIBRE: Vec3 = [-11.0, 30.0, -9.0];
 pub fn brazo_libre(vista: Mat3, brazo: Mat3, hombro: Vec3, a_la_mano: Vec3, mano: Angulos) -> Option<Mat3> {
     let lugar = aplicar_a(vista, aplicar_a(rotacion(mano), MANO_LIBRE));
     let hacia = aplicar_a(traspuesta(brazo), std::array::from_fn(|i| lugar[i] - hombro[i]));
-    let [largo_a, largo_b] = [a_la_mano, hacia].map(|v| punto(v, v).sqrt());
+    arco(a_la_mano, hacia)
+}
+
+/// El giro más corto que lleva la dirección `de` a la dirección `a`.
+fn arco(de: Vec3, a: Vec3) -> Option<Mat3> {
+    let [largo_a, largo_b] = [de, a].map(|v| punto(v, v).sqrt());
     if !(largo_a.is_finite() && largo_b.is_finite()) || largo_a < 1e-3 || largo_b < 1e-3 {
         return None;
     }
-    let (a, b) = (a_la_mano.map(|v| v / largo_a), hacia.map(|v| v / largo_b));
+    let (a, b) = (de.map(|v| v / largo_a), a.map(|v| v / largo_b));
     let c = punto(a, b);
     // Justo al revés no hay un eje para girarlo.
     if c < -0.999 {

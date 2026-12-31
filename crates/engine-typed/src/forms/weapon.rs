@@ -1,4 +1,5 @@
 use super::impact_records::{ObjWeap, TesObjectWeap};
+use crate::ai::vibracion::{sentir, Suceso};
 use crate::crt::{low_byte, low_word};
 use crate::forms::impact_records::weapon_data;
 use crate::native::to_float;
@@ -2351,6 +2352,9 @@ fn fire_aim_at_package(e: &mut Engine, shot: &mut Fire) -> Option<()> {
     Some(())
 }
 
+/// Los tipos de arma larga que se sostienen con las dos manos.
+const RIFLES: std::ops::RangeInclusive<i32> = 5..=9;
+
 /// Rumbles the controller for the player's shot (two strengths) when the
 /// shooter is the player holding a weapon item or the ammo is a Rock-It
 /// launcher's, outside menu mode.
@@ -2428,6 +2432,18 @@ fn fire_rumble(e: &mut Engine, shot: &Fire) {
         )
         .into_ret()
         .f32();
+        if by_player {
+            let arma = shot.this.addr();
+            let larga = RIFLES.contains(&crate::ai::manos::tipo(e, arma));
+            let disparo = Suceso::Disparo {
+                fuerza: first.max(second),
+                ms: duration as f32,
+                larga,
+            };
+            if sentir(e, disparo) {
+                return;
+            }
+        }
         typed_call!(
             crate::bs_core::FAMILY,
             0x00a2_55b0,

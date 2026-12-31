@@ -622,7 +622,8 @@ pub fn trigger_pain(e: &mut Engine, this: Ptr, start_dialogue: u8, show_effect: 
             crate::interface::FAMILY,
             0x0070_2360,
             crate::interface::interface_cpp::interface_is_in_menu_mode(e)
-        ) {
+        ) && !super::vibracion::sentir(e, super::vibracion::Suceso::Dolor)
+        {
             let devices = e.mem.u32(INPUT_DEVICES);
             let controls = typed_call!(
                 game_update::FAMILY,

@@ -33,6 +33,7 @@
 //! computes in `f64` and rounds to `f32` where the exe stores a float: the exe's result at the AI
 //! threads' 53-bit precision.
 
+use super::vibracion::{lado_de, sentir, Suceso};
 use super::{
     actor_alert, actor_ammo, actor_core, actor_core_packages, actor_core_values, actor_dialogue,
     actor_dismember, actor_factions, actor_life_state, actor_melee, actor_mover, actor_p2_equip,
@@ -17288,6 +17289,9 @@ const HIT_ME_FRAME_SIZE: u32 = 0x700;
 /// Offset of `EBP` in the emulated frame of `Actor::HitMe`.
 const HIT_ME_FRAME_EBP: u32 = 0x640;
 
+/// Port: the damage that shakes the hand with full strength.
+const DAMAGE_FULL_RUMBLE: f32 = 40.0;
+
 /// The locals of `Actor::HitMe` that live across its sections. The names
 /// say what the code does with them; the comments give the offsets below
 /// `EBP` the code keeps them at.
@@ -19247,8 +19251,18 @@ fn hit_me_death(e: &mut Engine, s: &mut HitMe) {
 
 /// The controller rumble of the hit (`Controls::Rumble`): the time is the
 /// setting `time_setting` (times `scale`, or times 1000.0 without one) and
-/// both pulse strengths are the setting `pulse_setting`.
-fn hit_me_rumble(e: &mut Engine, time_setting: u32, pulse_setting: u32, scale: Option<f64>) {
+/// both pulse strengths are the setting `pulse_setting`. Port: `suceso` goes to
+/// each hand instead when the player chose that.
+fn hit_me_rumble(
+    e: &mut Engine,
+    time_setting: u32,
+    pulse_setting: u32,
+    scale: Option<f64>,
+    suceso: Suceso,
+) {
+    if sentir(e, suceso) {
+        return;
+    }
     let holder = e.global::<u32>(CONTROLS_HOLDER);
     let controls = typed_call!(
         game_update::FAMILY,
@@ -19412,11 +19426,13 @@ fn hit_me_blocked_reaction(e: &mut Engine, s: &mut HitMe) {
         .into_ret()
         .bool()
         {
+            let lado = lado_de(e, aggressor);
             hit_me_rumble(
                 e,
                 SETTING_BLOCKED_RUMBLE_TIME,
                 SETTING_BLOCKED_RUMBLE_PULSE,
                 None,
+                Suceso::Parado { lado },
             );
         }
     } else if aggressor == s.player
@@ -19434,6 +19450,7 @@ fn hit_me_blocked_reaction(e: &mut Engine, s: &mut HitMe) {
             SETTING_BLOCK_RUMBLE_TIME_OUT,
             SETTING_BLOCK_RUMBLE_PULSE_OUT,
             None,
+            Suceso::Acierto { parado: true },
         );
     }
 }
@@ -19922,7 +19939,17 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
             .into_ret()
             .bool()
         {
-            hit_me_rumble(e, SETTING_HIT_RUMBLE_TIME, SETTING_HIT_RUMBLE_PULSE, None);
+            let golpe = Suceso::Golpe {
+                fuerza: s.total / DAMAGE_FULL_RUMBLE,
+                lado: lado_de(e, aggressor),
+            };
+            hit_me_rumble(
+                e,
+                SETTING_HIT_RUMBLE_TIME,
+                SETTING_HIT_RUMBLE_PULSE,
+                None,
+                golpe,
+            );
         }
     } else if aggressor == s.player
         && source == 0
@@ -19947,6 +19974,7 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 None,
+                Suceso::Acierto { parado: false },
             );
         } else if (engine_core::typed_call!(
             crate::interface::FAMILY,
@@ -19970,6 +19998,7 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 Some(scale),
+                Suceso::Acierto { parado: false },
             );
             engine_core::typed_call!(
                 crate::cell_refs::FAMILY,
@@ -19990,6 +20019,7 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 Some(scale),
+                Suceso::Acierto { parado: false },
             );
         }
     }

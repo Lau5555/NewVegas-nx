@@ -349,6 +349,7 @@ pub mod missileprojectile;
 pub mod atajos;
 pub mod controles;
 pub mod manos;
+pub(crate) mod vibracion;
 pub mod mobile_object;
 pub mod mobile_object_dialogue;
 pub mod mobile_object_updates;

@@ -1,4 +1,5 @@
 //! Un solo consumidor de HID. El juego publica las dos intensidades sin esperar al servicio.
+use mando_mano::vibracion::{self, Mano, QUIETA};
 use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering},
@@ -69,6 +70,7 @@ pub fn mando(ids: u8, integrado: bool, estilos: u32, habilitado: bool) {
     let nuevo = siguiente(previo, tipo);
     if nuevo != previo {
         MOTORES.store(0, Ordering::Release);
+        vibracion::poner_lista(tipo != 0);
         let _ = TIPO.compare_exchange(previo, nuevo, Ordering::AcqRel, Ordering::Acquire);
     }
     let muestra =
@@ -155,28 +157,41 @@ fn fallo(avisado: &mut bool, operacion: &str, estilo: u32, rc: u32) {
     }
 }
 
-const QUIETO: [f32; 4] = [0., 160., 0., 320.];
+/// Entre dos envíos: con un efecto por mano sonando, y sin él.
+const SEGUIDO: Duration = Duration::from_millis(5);
+const TRANQUILO: Duration = Duration::from_millis(20);
 
 fn ejecutar() {
     let mut muestra = 0;
     let mut avisado = false;
     let mut tipo = 0;
-    let mut anterior = QUIETO;
+    // Lo último que se mandó a cada mano, y lo que pidió el juego para las dos.
+    let mut anterior = [QUIETA; 2];
+    let mut del_juego = QUIETA;
     let mut handles = [0u32; 2];
+    let mut suena = false;
+    let mut antes = Instant::now();
+    let mut desde_el_juego = Duration::ZERO;
     loop {
-        std::thread::sleep(Duration::from_millis(20));
+        if suena {
+            std::thread::sleep(SEGUIDO);
+        } else {
+            vibracion::esperar(TRANQUILO);
+        }
+        let paso_el_tiempo = antes.elapsed();
+        antes = Instant::now();
         let actual = MUESTRA.load(Ordering::Acquire);
         let destino = TIPO.load(Ordering::Acquire);
         if tipo != destino {
-            if !quieto(anterior) {
+            if anterior.iter().any(|&v| !quieto(v)) {
                 let rc =
-                    unsafe { hidSendVibrationValues(handles.as_ptr(), [QUIETO; 2].as_ptr(), 2) };
+                    unsafe { hidSendVibrationValues(handles.as_ptr(), [QUIETA; 2].as_ptr(), 2) };
                 if rc != 0 {
                     fallo(&mut avisado, "parar", tipo & ESTILO, rc);
                 }
             }
             tipo = 0;
-            anterior = QUIETO;
+            (anterior, del_juego, suena) = ([QUIETA; 2], QUIETA, false);
             if destino == SALIR {
                 return;
             }
@@ -212,19 +227,30 @@ fn ejecutar() {
             continue;
         }
         let nivel = NIVEL.load(Ordering::Relaxed);
-        let v = paso(anterior, valor(vigente(&MOTORES, ahora_ms), nivel), nivel);
-        if v != anterior && !(quieto(v) && quieto(anterior)) && TIPO.load(Ordering::Acquire) == tipo {
-            let rc = unsafe { hidSendVibrationValues(handles.as_ptr(), [v; 2].as_ptr(), 2) };
+        // La del juego se apaga de a poco cada 20 ms, también mientras suena un efecto.
+        desde_el_juego += paso_el_tiempo;
+        if desde_el_juego >= TRANQUILO {
+            desde_el_juego = Duration::ZERO;
+            del_juego = paso(del_juego, valor(vigente(&MOTORES, ahora_ms), nivel), nivel);
+        }
+        // Un efecto que recién llega empieza por su principio.
+        let ms = if suena { paso_el_tiempo.as_secs_f32() * 1000. } else { 0. };
+        let efectos = vibracion::paso(ms, nivel);
+        suena = efectos.is_some();
+        let v: [Mano; 2] = efectos.unwrap_or([QUIETA; 2]).map(|mano| vibracion::juntar(mano, del_juego));
+        let callados = v.iter().chain(&anterior).all(|&mano| quieto(mano));
+        if v != anterior && !callados && TIPO.load(Ordering::Acquire) == tipo {
+            let rc = unsafe { hidSendVibrationValues(handles.as_ptr(), v.as_ptr(), 2) };
             if rc == 0 {
                 avisado = false;
                 anterior = v;
             } else {
                 unsafe {
-                    hidSendVibrationValues(handles.as_ptr(), [QUIETO; 2].as_ptr(), 2);
+                    hidSendVibrationValues(handles.as_ptr(), [QUIETA; 2].as_ptr(), 2);
                 }
                 fallo(&mut avisado, "enviar", tipo & ESTILO, rc);
                 tipo = 0;
-                anterior = QUIETO;
+                (anterior, del_juego, suena) = ([QUIETA; 2], QUIETA, false);
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
@@ -236,7 +262,7 @@ fn ejecutar() {
 fn intensidades() {
     assert_eq!(valor(65535, 2), [1., 160., 0., 320.]);
     assert_eq!(valor(0xffff0000, 2), [0., 160., 1., 320.]);
-    assert_eq!(valor(0, 2), QUIETO);
+    assert_eq!(valor(0, 2), QUIETA);
     for n in 0..3 {
         assert!(quieto(valor(0, n)));
     }
@@ -252,7 +278,7 @@ fn intensidades() {
 #[test]
 fn se_apaga_de_a_poco_y_llega_a_cero() {
     let fuerte = valor(u32::MAX, 1);
-    assert_eq!(paso(QUIETO, fuerte, 1), fuerte);
+    assert_eq!(paso(QUIETA, fuerte, 1), fuerte);
     let (mut v, mut pasos) = (fuerte, 0);
     while !quieto(v) {
         v = paso(v, valor(0, 1), 1);

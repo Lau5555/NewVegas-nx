@@ -13,6 +13,7 @@
 //! **Floats.** The main thread's precision: plain `f32`; the constructor's one x87 product and
 //! sum go through engine-core's helpers in the exe's order.
 
+use crate::ai::vibracion::{sentir, Suceso};
 use super::interface_cpp::in_place;
 use super::item_mod_menu::get_float;
 use super::item_mod_menu::set_float;
@@ -2923,7 +2924,8 @@ fn idle_turning(e: &mut Engine, idle: &mut Idle) {
         crate::game_update::FAMILY,
         0x004b_71d0,
         crate::game_update::readers::platform_swap(e)
-    ) {
+    ) && !sentir(e, Suceso::Cerradura)
+    {
         let strength = quiet_global(e, RUMBLE_STRENGTH);
         let device = controls_device(e);
         engine_core::typed_call!(
@@ -3273,7 +3275,8 @@ fn idle_bending(e: &mut Engine, idle: &Idle) {
             crate::game_update::FAMILY,
             0x004b_71d0,
             crate::game_update::readers::platform_swap(e)
-        ) {
+        ) && !sentir(e, Suceso::Horquilla)
+        {
             let strength = quiet_global(e, BEND_RUMBLE);
             let device = controls_device(e);
             engine_core::typed_call!(

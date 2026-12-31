@@ -97,6 +97,9 @@ pub fn shake(e: &mut Engine, mut strength: f32, source: u32) {
         ) {
             return;
         }
+        if super::vibracion::sentir(e, super::vibracion::Suceso::Explosion { fuerza: strength }) {
+            return;
+        }
         let main = e.global::<u32>(0x011d_ea0c);
         let controls = typed_call!(
             crate::game_update::FAMILY,

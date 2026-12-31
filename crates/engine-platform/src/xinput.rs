@@ -515,6 +515,7 @@ pub fn xinput_get_state(e: &mut Engine, user: u32, state: Ptr) -> u32 {
             // b275: apagar la opción con el mando vibrando lo corta ya, sin esperar al juego.
             if e.mem.u8(RUMBLE_SETTING) == 0 {
                 crate::vibracion_nx::publicar([0; 4]);
+                mando_mano::vibracion::callar();
             }
         }
     }

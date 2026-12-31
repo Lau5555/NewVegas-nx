@@ -578,12 +578,12 @@ impl PadFeed {
         if self.zr.paso(buttons & NPAD_ZR != 0, ms) {
             latched |= NPAD_ZR;
         }
-        if let Some(linea) = self.zr.aviso() {
-            engine_core::avisos::dejar(linea);
-        }
         let mut sticks = sticks;
         let botones = self.perfil.juego(latched, &mut sticks);
         publicar_mando(botones, sticks);
+        if let Some(linea) = self.zr.aviso() {
+            engine_core::avisos::dejar(linea);
+        }
     }
 }
 

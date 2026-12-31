@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Lo que se estiraba (`HOLD_KEY_MS`).
 const ESTIRADO_MS: f64 = 80.0;
-/// Cada cuánto se deja la cuenta, y sólo si hubo toques.
+/// Cada cuánto se deja la cuenta, y sólo si cambió.
 const AVISO_MS: f64 = 10_000.0;
 
 /// Los toques que vio el juego al preguntar por el mando.
@@ -22,7 +22,8 @@ pub(crate) struct Gatillo {
     /// Los toques del mando y cuántos de ellos se unen al anterior con el estirado.
     toques: u32,
     unidos: u32,
-    avisados: u32,
+    /// Los toques y los leídos de la última cuenta dejada.
+    avisados: (u32, u32),
     desde_aviso: f64,
 }
 
@@ -64,21 +65,26 @@ impl Gatillo {
         (self.saldo, self.crudo, self.largo) = (0.0, false, false);
     }
 
-    /// La cuenta desde el arranque. `leidos` puede ir un toque atrás hasta la próxima consulta.
+    /// La cuenta acumulada desde el arranque. `leidos` puede ir un toque atrás hasta la próxima
+    /// consulta: cuando se pone al día, sale otra cuenta.
     pub fn aviso(&mut self) -> Option<String> {
+        self.aviso_con(LEIDOS.load(Ordering::Relaxed))
+    }
+
+    fn aviso_con(&mut self, leidos: u32) -> Option<String> {
         if self.desde_aviso < AVISO_MS {
             return None;
         }
         self.desde_aviso = 0.0;
-        if self.toques == self.avisados {
+        if (self.toques, leidos) == self.avisados {
             return None;
         }
-        self.avisados = self.toques;
+        self.avisados = (self.toques, leidos);
         Some(format!(
-            "[zr280] estirado {}, toques {}, leidos {}, unidos con 80 ms {}",
+            "[zr280] estirado {}, acumulado: toques {}, leidos {}, unidos con 80 ms {}",
             u8::from(self.estirar),
             self.toques,
-            LEIDOS.load(Ordering::Relaxed),
+            leidos,
             self.unidos
         ))
     }
@@ -220,14 +226,29 @@ mod tests {
         let mut g = Gatillo::nuevo(true);
         assert!(g.paso(true, 10.0) && g.paso(false, 10.0));
         g.soltar();
-        assert!(!g.paso(false, 10.0) && g.aviso().is_none());
+        assert!(!g.paso(false, 10.0) && g.aviso_con(1).is_none());
         g.paso(false, AVISO_MS);
-        let linea = g.aviso().unwrap();
+        let linea = g.aviso_con(1).unwrap();
         assert!(
-            linea.starts_with("[zr280] estirado 1, toques 1,"),
+            linea.ends_with("toques 1, leidos 1, unidos con 80 ms 0"),
             "{linea}"
         );
         g.paso(false, AVISO_MS);
-        assert!(g.aviso().is_none());
+        assert!(g.aviso_con(1).is_none());
+    }
+
+    /// Un único toque justo cuando toca dejar la cuenta, y después silencio: la primera sale antes
+    /// de que el juego lo lea y la siguiente la corrige, una sola vez.
+    #[test]
+    fn un_toque_al_borde_del_aviso_se_corrige_despues() {
+        let mut g = Gatillo::nuevo(false);
+        g.paso(true, AVISO_MS);
+        assert!(g.aviso_con(0).unwrap().contains("toques 1, leidos 0,"));
+        g.paso(false, 10.0);
+        assert!(g.aviso_con(1).is_none());
+        g.paso(false, AVISO_MS);
+        assert!(g.aviso_con(1).unwrap().contains("toques 1, leidos 1,"));
+        g.paso(false, AVISO_MS);
+        assert!(g.aviso_con(1).is_none());
     }
 }

@@ -513,8 +513,12 @@ pub fn xinput_get_state(e: &mut Engine, user: u32, state: Ptr) -> u32 {
         {
             d3d9_wgpu::pad_timing::guardado();
             // b275: apagar la opción con el mando vibrando lo corta ya, sin esperar al juego.
-            if e.mem.u8(RUMBLE_SETTING) == 0 {
+            static APAGADA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let apagada = e.mem.u8(RUMBLE_SETTING) == 0;
+            if apagada {
                 crate::vibracion_nx::publicar([0; 4]);
+            }
+            if !APAGADA.swap(apagada, std::sync::atomic::Ordering::Relaxed) && apagada {
                 mando_mano::vibracion::callar();
             }
         }

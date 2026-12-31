@@ -213,12 +213,11 @@ static AVISO: Condvar = Condvar::new();
 /// Hay un mando que puede vibrar.
 static LISTA: AtomicBool = AtomicBool::new(false);
 
-/// Con `false` corta lo que esté sonando.
+/// Corta lo que esté sonando: un mando nuevo no hereda lo del anterior.
 pub fn poner_lista(si: bool) {
+    let mut mezcla = MEZCLA.lock().unwrap_or_else(PoisonError::into_inner);
     LISTA.store(si, Relaxed);
-    if !si {
-        callar();
-    }
+    *mezcla = Mezcla::VACIA;
 }
 
 pub fn callar() {
@@ -230,7 +229,13 @@ pub fn sentir(suceso: Suceso) -> bool {
     if !LISTA.load(Relaxed) || !crate::opciones::vigentes().vibracion {
         return false;
     }
-    MEZCLA.lock().unwrap_or_else(PoisonError::into_inner).sumar(suceso);
+    let mut mezcla = MEZCLA.lock().unwrap_or_else(PoisonError::into_inner);
+    // Pudo irse el mando mientras se esperaba.
+    if !LISTA.load(Relaxed) {
+        return false;
+    }
+    mezcla.sumar(suceso);
+    drop(mezcla);
     AVISO.notify_one();
     true
 }

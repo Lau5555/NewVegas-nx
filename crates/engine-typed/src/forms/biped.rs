@@ -156,7 +156,12 @@ pub fn attach_model(e: &mut Engine, model: Ptr, biped: u32, sex: u32, slot: u32)
         crt::rtti::rt_dyn_cast(e, model.addr(), 0u32, 0x0118_3978u32, 0x0118_3028u32, 0u32)
     );
     // Modo Seguro: se ve otra prenda, y la ficha sigue siendo la que lleva puesta.
-    let model = super::modo_seguro::modelo(e, model, crate::word_as(form));
+    let vestido = super::modo_seguro::modelo(e, model, crate::word_as(form));
+    // Un mod puede dejar la otra prenda sin modelo: entonces queda la de siempre.
+    let sirve = vestido.addr() == model.addr()
+        || has_path(e, vestido.byte_add(0xc))
+        || (sex == 1 && has_path(e, vestido.byte_add(0x2c)));
+    let model = if sirve { vestido } else { model };
     let variant = if sex == 1 && !has_path(e, model.byte_add(0x2c)) {
         0
     } else {

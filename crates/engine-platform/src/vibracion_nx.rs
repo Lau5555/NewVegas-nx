@@ -160,6 +160,21 @@ fn fallo(avisado: &mut bool, operacion: &str, estilo: u32, rc: u32) {
 /// Entre dos envíos: con un efecto por mano sonando, y sin él.
 const SEGUIDO: Duration = Duration::from_millis(5);
 const TRANQUILO: Duration = Duration::from_millis(20);
+/// Sin un mando que vibre.
+const SIN_MANDO: Duration = Duration::from_millis(100);
+
+/// Manda el silencio y, si el servicio falla, insiste: el motor seguiría con lo último.
+fn parar(handles: &[u32; 2]) -> u32 {
+    let mut rc = 0;
+    for _ in 0..3 {
+        rc = unsafe { hidSendVibrationValues(handles.as_ptr(), [QUIETA; 2].as_ptr(), 2) };
+        if rc == 0 {
+            break;
+        }
+        std::thread::sleep(SEGUIDO);
+    }
+    rc
+}
 
 fn ejecutar() {
     let mut muestra = 0;
@@ -176,7 +191,7 @@ fn ejecutar() {
         if suena {
             std::thread::sleep(SEGUIDO);
         } else {
-            vibracion::esperar(TRANQUILO);
+            vibracion::esperar(if tipo & ESTILO == 0 { SIN_MANDO } else { TRANQUILO });
         }
         let paso_el_tiempo = antes.elapsed();
         antes = Instant::now();
@@ -184,8 +199,7 @@ fn ejecutar() {
         let destino = TIPO.load(Ordering::Acquire);
         if tipo != destino {
             if anterior.iter().any(|&v| !quieto(v)) {
-                let rc =
-                    unsafe { hidSendVibrationValues(handles.as_ptr(), [QUIETA; 2].as_ptr(), 2) };
+                let rc = parar(&handles);
                 if rc != 0 {
                     fallo(&mut avisado, "parar", tipo & ESTILO, rc);
                 }
@@ -245,9 +259,7 @@ fn ejecutar() {
                 avisado = false;
                 anterior = v;
             } else {
-                unsafe {
-                    hidSendVibrationValues(handles.as_ptr(), [QUIETA; 2].as_ptr(), 2);
-                }
+                parar(&handles);
                 fallo(&mut avisado, "enviar", tipo & ESTILO, rc);
                 tipo = 0;
                 (anterior, del_juego, suena) = ([QUIETA; 2], QUIETA, false);

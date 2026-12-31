@@ -24,6 +24,8 @@ pub struct Estirado {
     pub antebrazo: Mat3,
     /// Lo que se corre el hombro, en el mundo: lo que el brazo derecho no alcanza.
     pub corrido: Vec3,
+    /// Sobre qué eje dobla el codo, en los ejes del brazo: sirve para el cuadro que sigue.
+    pub eje: Vec3,
 }
 
 /// Un brazo no se ve del todo recto ni del todo plegado.
@@ -45,7 +47,8 @@ impl Brazo {
     }
 
     /// Lleva la mano a `lugar`, o lo más cerca que llegue, ladeada sobre la línea del hombro a ella.
-    pub fn estirar(&self, lugar: Vec3, ladeo: f32) -> Option<Estirado> {
+    /// `antes` es el eje del codo del cuadro anterior.
+    pub fn estirar(&self, lugar: Vec3, ladeo: f32, antes: Option<Vec3>) -> Option<Estirado> {
         let largo = |v: Vec3| punto(v, v).sqrt();
         let hacia: Vec3 = std::array::from_fn(|i| lugar[i] - self.hombro[i]);
         let falta = largo(hacia);
@@ -59,7 +62,7 @@ impl Brazo {
         let a_la_mano = aplicar_a(self.antebrazo, self.mano).map(|v| v / b);
         let ahora = punto(al_hombro, a_la_mano).clamp(-1.0, 1.0).acos();
         let abierto = ((a * a + b * b - distancia * distancia) / (2.0 * a * b)).clamp(-1.0, 1.0).acos();
-        let eje = eje_del_codo(al_hombro, a_la_mano);
+        let eje = eje_del_codo(al_hombro, a_la_mano, antes);
         let codo = ladeo_del_brazo(IGUAL, eje, abierto - ahora)?;
         let antebrazo = por(codo, self.antebrazo);
         // Después el brazo entero gira por el camino más corto hacia el lugar.
@@ -71,6 +74,7 @@ impl Brazo {
             superior: entera(por(giro, ladeado))?,
             antebrazo: entera(por(traspuesta(self.antebrazo), antebrazo))?,
             corrido: hacia.map(|v| v * corrido),
+            eje,
         })
     }
 }
@@ -81,10 +85,17 @@ fn cruz(a: Vec3, b: Vec3) -> Vec3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-/// Con el brazo derecho cualquier eje cruzado sirve.
-fn eje_del_codo(al_hombro: Vec3, a_la_mano: Vec3) -> Vec3 {
+/// Con el brazo casi recto el eje no se distingue: sigue el de antes, así el codo no salta de lado.
+fn eje_del_codo(al_hombro: Vec3, a_la_mano: Vec3, antes: Option<Vec3>) -> Vec3 {
     let eje = cruz(al_hombro, a_la_mano);
-    if punto(eje, eje) > 1e-4 {
+    let doblado = punto(eje, eje);
+    if doblado > 0.01 {
+        return eje;
+    }
+    if let Some(antes) = antes {
+        return antes;
+    }
+    if doblado > 1e-4 {
         return eje;
     }
     let otro = if al_hombro[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
@@ -95,6 +106,8 @@ fn eje_del_codo(al_hombro: Vec3, a_la_mano: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Llegada {
     parte: f32,
+    /// A qué distancia del ojo está, o estaba, lo agarrado.
+    lejos: f32,
     antes: Option<Instant>,
 }
 
@@ -103,15 +116,18 @@ const LLEGA: Duration = Duration::from_millis(150);
 const CUADRO_LARGO: Duration = Duration::from_millis(50);
 
 impl Llegada {
-    pub const NADA: Self = Self { parte: 0.0, antes: None };
+    pub const NADA: Self = Self { parte: 0.0, lejos: 0.0, antes: None };
 
-    /// Suave en las dos puntas.
-    pub fn paso(&mut self, agarra: bool, ahora: Instant) -> f32 {
+    /// La distancia a la que va la mano y cuánto del camino lleva, suave en las dos puntas. `lejos` es la de lo
+    /// agarrado; al soltarlo la mano vuelve desde la última, y con `None` ya volvió.
+    pub fn paso(&mut self, lejos: Option<f32>, ahora: Instant) -> Option<(f32, f32)> {
         let pasado = self.antes.map_or(Duration::ZERO, |antes| ahora.saturating_duration_since(antes));
         self.antes = Some(ahora);
         let cuanto = pasado.min(CUADRO_LARGO).as_secs_f32() / LLEGA.as_secs_f32();
-        self.parte = (self.parte + if agarra { cuanto } else { -cuanto }).clamp(0.0, 1.0);
-        self.parte * self.parte * (3.0 - 2.0 * self.parte)
+        self.parte = (self.parte + if lejos.is_some() { cuanto } else { -cuanto }).clamp(0.0, 1.0);
+        self.lejos = lejos.unwrap_or(self.lejos);
+        let suave = self.parte * self.parte * (3.0 - 2.0 * self.parte);
+        (lejos.is_some() || suave > 0.0).then_some((self.lejos, suave))
     }
 }
 
@@ -148,7 +164,7 @@ mod pruebas {
         let b = brazo();
         for lugar in [[-6.0, 18.0, -8.0], [4.0, 22.0, 2.0], [-20.0, 10.0, -22.0]] {
             for ladeo in [0.0, 0.7, -1.2] {
-                let e = b.estirar(lugar, ladeo).unwrap();
+                let e = b.estirar(lugar, ladeo, None).unwrap();
                 assert!(lejos(queda(&b, &e), lugar) < 0.02, "{lugar:?} {:?}", queda(&b, &e));
                 assert!(lejos(e.corrido, [0.0; 3]) < 0.01);
             }
@@ -158,7 +174,7 @@ mod pruebas {
     #[test]
     fn en_su_lugar_no_cambia_nada() {
         let b = brazo();
-        let e = b.estirar(b.lugar(), 0.0).unwrap();
+        let e = b.estirar(b.lugar(), 0.0, None).unwrap();
         for (fila, igual) in e.superior.iter().chain(&e.antebrazo).zip(IGUAL.iter().chain(&IGUAL)) {
             assert!(lejos(*fila, *igual) < 0.01, "{e:?}");
         }
@@ -168,9 +184,9 @@ mod pruebas {
     fn lo_que_no_alcanza_lo_corre_el_hombro_con_tope() {
         let b = brazo();
         let hacia = |d: f32| -> Vec3 { [b.hombro[0], b.hombro[1] + d, b.hombro[2]] };
-        let cerca = b.estirar(hacia(40.0), 0.0).unwrap();
+        let cerca = b.estirar(hacia(40.0), 0.0, None).unwrap();
         assert!(lejos(queda(&b, &cerca), hacia(40.0)) < 0.02);
-        let lejano = b.estirar(hacia(200.0), 0.0).unwrap();
+        let lejano = b.estirar(hacia(200.0), 0.0, None).unwrap();
         assert!((lejos(lejano.corrido, [0.0; 3]) - HOMBRO).abs() < 0.01);
         assert!(queda(&b, &lejano)[1] > queda(&b, &cerca)[1]);
     }
@@ -179,29 +195,64 @@ mod pruebas {
     fn un_brazo_recto_o_sin_huesos_no_rompe_nada() {
         let recto = Brazo { antebrazo: IGUAL, mano: [16.0, 0.0, 0.0], ..brazo() };
         let lugar = [-6.0, 18.0, -8.0];
-        let e = recto.estirar(lugar, 0.0).unwrap();
+        let e = recto.estirar(lugar, 0.0, None).unwrap();
         assert!(lejos(queda(&recto, &e), lugar) < 0.02);
-        assert!(Brazo { mano: [0.0; 3], ..brazo() }.estirar(lugar, 0.0).is_none());
-        assert!(Brazo { superior: [[0.0; 3]; 3], ..brazo() }.estirar(lugar, 0.0).is_none());
-        assert!(brazo().estirar([f32::NAN; 3], 0.0).is_none());
+        assert!(Brazo { mano: [0.0; 3], ..brazo() }.estirar(lugar, 0.0, None).is_none());
+        assert!(Brazo { superior: [[0.0; 3]; 3], ..brazo() }.estirar(lugar, 0.0, None).is_none());
+        assert!(brazo().estirar([f32::NAN; 3], 0.0, None).is_none());
     }
 
     #[test]
     fn llega_de_a_poco_y_vuelve() {
         let (mut l, t) = (Llegada::NADA, Instant::now());
         let en = |ms: u64| t + Duration::from_millis(ms);
-        assert_eq!(l.paso(true, en(0)), 0.0);
-        let medio = l.paso(true, en(40));
+        assert_eq!(l.paso(Some(60.0), en(0)), Some((60.0, 0.0)));
+        let medio = l.paso(Some(60.0), en(40)).unwrap().1;
         assert!(medio > 0.0 && medio < 0.5);
         // Un cuadro larguísimo cuenta como uno de 50 ms.
-        assert!(l.paso(true, en(5000)) < 1.0);
+        assert!(l.paso(Some(60.0), en(5000)).unwrap().1 < 1.0);
         for i in 1..5 {
-            l.paso(true, en(5000 + 40 * i));
+            l.paso(Some(60.0), en(5000 + 40 * i));
         }
-        assert_eq!(l.paso(true, en(5200)), 1.0);
+        assert_eq!(l.paso(Some(60.0), en(5200)), Some((60.0, 1.0)));
         for i in 1..6 {
-            l.paso(false, en(5200 + 40 * i));
+            l.paso(None, en(5200 + 40 * i));
         }
-        assert_eq!(l.paso(false, en(5450)), 0.0);
+        assert_eq!(l.paso(None, en(5450)), None);
+    }
+
+    /// Al soltar, la mano vuelve desde donde estaba, sin saltar.
+    #[test]
+    fn al_soltar_vuelve_de_a_poco() {
+        let inicio = Instant::now();
+        let en = |ms| inicio + Duration::from_millis(ms);
+        let mut l = Llegada::NADA;
+        for i in 0..=5 {
+            l.paso(Some(80.0), en(40 * i));
+        }
+        let (lejos, parte) = l.paso(None, en(210)).unwrap();
+        assert_eq!(lejos, 80.0);
+        assert!(parte > 0.9 && parte < 1.0, "{parte}");
+    }
+
+    /// Si la animación pasa por el brazo recto, el codo sigue doblando para el mismo lado.
+    #[test]
+    fn el_codo_no_cambia_de_lado_al_pasar_por_recto() {
+        let doblado = |angulo: f32| Brazo { antebrazo: rotacion_en_z(angulo), ..recto_en_x() };
+        let lugar = [20.0, 5.0, 0.0];
+        let antes = doblado(0.3).estirar(lugar, 0.0, None).unwrap().eje;
+        for angulo in [0.05, 0.0, -0.05] {
+            let eje = doblado(angulo).estirar(lugar, 0.0, Some(antes)).unwrap().eje;
+            assert!(punto(eje, antes) > 0.0, "{angulo}: {eje:?}");
+        }
+    }
+
+    fn recto_en_x() -> Brazo {
+        Brazo { hombro: [0.0; 3], superior: IGUAL, codo: [15.0, 0.0, 0.0], antebrazo: IGUAL, mano: [14.0, 0.0, 0.0] }
+    }
+
+    fn rotacion_en_z(angulo: f32) -> Mat3 {
+        let (s, c) = angulo.sin_cos();
+        [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
     }
 }

@@ -38,7 +38,6 @@ impl Registro {
         if self.cerrado || (!finalizando && ahora.duration_since(self.intento) < INTERVALO) {
             return None;
         }
-        self.cerrado = finalizando;
         self.intento = ahora;
         let resultado = (|| {
             let mut archivo = abrir()?;
@@ -66,6 +65,8 @@ impl Registro {
             )?;
             self.enviar(&mut archivo)
         })();
+        // Si falló, otro aviso de cierre lo vuelve a intentar.
+        self.cerrado = finalizando && resultado.is_ok();
         match resultado {
             Err(error) if !self.avisado => {
                 self.avisado = true;

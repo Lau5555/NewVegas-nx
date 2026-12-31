@@ -1077,16 +1077,19 @@ pub fn set_node_data(
     e.mem.free(center);
 }
 
-/// The locals of [`get_node_connections`] passed by address (as the exe's stack frame has them).
+/// The locals of [`get_node_connections`] passed by address (as the exe's stack frame has them),
+/// carved from one zeroed block. Every heap block goes through the one lock of the shared memory,
+/// and the path search tasklets come here for each triangle: a block per local (24 lock takes a
+/// triangle, some 14,000 blocks a frame in a fight) kept the main thread waiting for that lock.
 struct ConnectionLocals {
     neighbour_mesh: u32,
     neighbour_triangle: u32,
     neighbour_edge: u32,
     key: u32,
     unlock_flag: u32,
-    center: u32,
     node: u32,
     ratio: u32,
+    center: u32,
     vertex_a: u32,
     vertex_b: u32,
     avoid_nodes: u32,
@@ -1094,41 +1097,30 @@ struct ConnectionLocals {
 }
 
 impl ConnectionLocals {
+    /// The block: seven words, a pad, three vectors on 16 bytes, the avoid node array (0x10) and
+    /// the scratch (0x80).
+    const SIZE: u32 = 0xe0;
+
     fn new(e: &mut Engine) -> Self {
-        let mut a = |size| e.mem.alloc(size);
+        let block = e.mem.alloc(Self::SIZE);
         ConnectionLocals {
-            neighbour_mesh: a(4),
-            neighbour_triangle: a(4),
-            neighbour_edge: a(4),
-            key: a(4),
-            unlock_flag: a(4),
-            center: a(0xc),
-            node: a(4),
-            ratio: a(4),
-            vertex_a: a(0xc),
-            vertex_b: a(0xc),
-            avoid_nodes: a(0x10),
-            scratch: a(0x80),
+            neighbour_mesh: block,
+            neighbour_triangle: block + 0x4,
+            neighbour_edge: block + 0x8,
+            key: block + 0xc,
+            unlock_flag: block + 0x10,
+            node: block + 0x14,
+            ratio: block + 0x18,
+            center: block + 0x20,
+            vertex_a: block + 0x30,
+            vertex_b: block + 0x40,
+            avoid_nodes: block + 0x50,
+            scratch: block + 0x60,
         }
     }
 
     fn free(self, e: &mut Engine) {
-        for block in [
-            self.neighbour_mesh,
-            self.neighbour_triangle,
-            self.neighbour_edge,
-            self.key,
-            self.unlock_flag,
-            self.center,
-            self.node,
-            self.ratio,
-            self.vertex_a,
-            self.vertex_b,
-            self.avoid_nodes,
-            self.scratch,
-        ] {
-            e.mem.free(block);
-        }
+        e.mem.free(self.neighbour_mesh);
     }
 }
 

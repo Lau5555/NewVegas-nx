@@ -36,8 +36,9 @@ recommended test build.
 2. Copy your own `FalloutNV.exe` and `Data` folder to `switch/fnv-game-link/`.
 3. Hold **R** while opening a game, then choose **nvswitch**. Don't start it from the album.
 
-**Already installed?** [b269](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b269) is the newest
-test build. It replaces only `nvswitch.nro` and adds a quick menu in English and Spanish.
+**Already installed?** Newest test build: [![Newest test build](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&filter=switch-b*&label=&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases)
+It is the first one on the [releases page](https://github.com/Lau5555/NewVegas-nx/releases). Its notes say which files to replace, what changed
+and the recommended settings.
 
 Save in a new slot, wait a few seconds before closing the game, and keep a copy of your `Saves` folder.
 
@@ -116,7 +117,8 @@ Ahora estamos en la etapa de optimización y arreglos; la meta es 30 FPS estable
 soporte de mods, modo inmersivo y cooperativo.
 
 Para instalarlo por primera vez, bajá la [b257](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
-Si ya lo tenés, la [b269](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b269) es la prueba más nueva.
+Si ya lo tenés, la prueba más nueva es [![Prueba más nueva](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&filter=switch-b*&label=&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases): es la primera de la
+[página de versiones](https://github.com/Lau5555/NewVegas-nx/releases). Sus notas dicen qué archivos reemplazar, qué cambió y qué ajustes conviene usar.
 No incluye archivos del juego: hace falta tu propia copia. Guardá siempre en una ranura nueva. Si encontrás una
 falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues) o en el [Discord](https://discord.gg/fn6cyHMm4S). Ko-fi: próximamente.
 

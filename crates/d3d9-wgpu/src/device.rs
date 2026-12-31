@@ -1692,6 +1692,8 @@ pub struct Device {
     headers: [[u8; HEADER]; 2],
     header_centre: [f32; 2],
     header_atoc: bool,
+    /// Whether the pixel header as last made discards the points that add nothing ([`adds_nothing`]).
+    header_empty: bool,
     /// The levels whose bytes the backend keeps (managed and system-memory pools: what
     /// `ReadSurface` answers), by the texture or surface they belong to; and those bytes, as the
     /// game last gave them (`UploadSurface`) or `GetRenderTargetData` wrote them.
@@ -2616,6 +2618,7 @@ impl Device {
             headers: [[0; HEADER]; 2],
             header_centre: [0.0; 2],
             header_atoc: false,
+            header_empty: false,
             keeps: Map::default(),
             kept: Map::default(),
             mirrors: mirrors(),
@@ -5950,7 +5953,8 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
     /// ones it carries), and carries only the constants up to the highest its shader reads: the
     /// bytes a shader reads are the same as with whole blocks. `atoc`: alpha to coverage stands in
     /// for the alpha test (the packet's). Reads the register store ([`store::Registers`]) only.
-    fn write_blocks(&mut self, centre: [f32; 2], fregs: [u32; 2], atoc: bool) {
+    /// `empty`: the points of alpha 0 are discarded ([`adds_nothing`]).
+    fn write_blocks(&mut self, centre: [f32; 2], fregs: [u32; 2], atoc: bool, empty: bool) {
         self.make_ring_room();
         let fresh = self.ring.is_empty();
         let vs_due = fresh
@@ -5962,7 +5966,8 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         let ps_due = fresh
             || self.regs.dirty[1]
             || fregs[1] > self.block_fregs[1]
-            || atoc != self.header_atoc;
+            || atoc != self.header_atoc
+            || empty != self.header_empty;
         if !vs_due && !ps_due {
             return;
         }
@@ -6031,7 +6036,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         let st = &self.regs;
         let h = &st.header;
         if ps_due {
-            let ps_head = st.header_dirty[1] || atoc != self.header_atoc;
+            let ps_head = st.header_dirty[1]
+                || atoc != self.header_atoc
+                || empty != self.header_empty;
             if ps_head {
                 // The alpha test, unless alpha to coverage stands in for it ([`ATOC`]: then the
                 // comparisons NEVER, LESS, EQUAL and LESSEQUAL draw nothing, the others pass
@@ -6043,7 +6050,12 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     (true, true) => 8.0,
                 };
                 let (above, from) = alpha_bounds(h.alpha_ref & 0xFF);
-                let ps_sys = [above, alpha_func, from, 0.0];
+                let ps_sys = if empty && !h.alpha_test {
+                    // GREATER than 0 in steps of 1/4096.
+                    [0.0, 5.0, -1.0, 0.0]
+                } else {
+                    [above, alpha_func, from, 0.0]
+                };
                 self.headers[1] = block_header(
                     &st.psi,
                     &st.psb,
@@ -6052,6 +6064,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                     &[[0; 4]; wgsl::CLIP_PLANES],
                 );
                 self.header_atoc = atoc;
+                self.header_empty = empty;
             }
             if fresh || ps_head {
                 self.blocks[1] = cabeceras::escribir(
@@ -6644,6 +6657,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         } else {
             pixel_alpha(&p.header, atoc, tested, alpha_on_gpu())
         };
+        let empty = tested && !p.header.alpha_test && discard_empty() && adds_nothing(&key);
         // A variant is made on a thread of its own the first time (its shaders take the driver a
         // while): until it is there, the draw takes the plain pipeline (no hitch, no shadow).
         if key.sun && !self.pipelines.contains_key(&key) {
@@ -6907,7 +6921,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             ffp_vs.then_some(viewport.map(f32::from_bits)),
             p.ffp_pixel.as_ref(),
         );
-        self.write_blocks(centre, [vs.fregs, ps.fregs], alpha_coverage);
+        self.write_blocks(centre, [vs.fregs, ps.fregs], alpha_coverage, empty);
         self.begin_pass(None);
         if scissor.2 == 0 || scissor.3 == 0 {
             return;
@@ -14522,6 +14536,39 @@ fn gpu_alpha(func: u32, aref: u32) -> Option<Option<GpuAlpha>> {
     }
 }
 
+/// Whether a point of alpha 0 leaves everything as it was in a draw of this key: colour times alpha
+/// added to the target (itself, or times one minus alpha), the alpha blended the same way, one
+/// target, and no depth, stencil or occlusion count that would notice the point. Smoke is mostly such
+/// points (72% of the gun smoke's texture), each a read and a write of the target.
+fn adds_nothing(key: &PipeKey) -> bool {
+    const ZWRITEENABLE: usize = key_state(rs::ZWRITEENABLE);
+    const ALPHABLENDENABLE: usize = key_state(rs::ALPHABLENDENABLE);
+    const SRCBLEND: usize = key_state(rs::SRCBLEND);
+    const DESTBLEND: usize = key_state(rs::DESTBLEND);
+    const BLENDOP: usize = key_state(rs::BLENDOP);
+    const SEPARATE: usize = key_state(rs::SEPARATEALPHABLENDENABLE);
+    const STENCILENABLE: usize = key_state(rs::STENCILENABLE);
+    let s = &key.states;
+    // D3DBLEND_SRCALPHA; D3DBLEND_ONE or D3DBLEND_INVSRCALPHA; D3DBLENDOP_ADD.
+    s[ALPHABLENDENABLE] != 0
+        && s[SRCBLEND] == 5
+        && matches!(s[DESTBLEND], 2 | 6)
+        && s[BLENDOP] == 1
+        && s[SEPARATE] == 0
+        && s[ZWRITEENABLE] == 0
+        && s[STENCILENABLE] == 0
+        && !key.count
+        && !key.atoc
+        && key.colours[1..].iter().all(Option::is_none)
+}
+
+/// The points that add nothing are discarded by the shader's own alpha test ([`adds_nothing`]):
+/// only a number of the pixel block changes, no pipeline. `NVSW_HUMO_VACIO=0` turns it off.
+fn discard_empty() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVSW_HUMO_VACIO").map_or(true, |v| v.trim() != "0"))
+}
+
 /// [`PipeKey::opaque`] and [`PipeKey::alpha`] of a draw without the sun's variant. `tested`: the
 /// shader writes the first target and there is one, whose alpha the GPU tests; `gpu`:
 /// [`alpha_on_gpu`].
@@ -16054,6 +16101,44 @@ mod tests {
         key.states[4] += 1;
         assert!(!alpha_base_ready(&key, |k| k == &base));
         assert!(!alpha_base_ready(&base, |_| panic!("no alpha")));
+    }
+
+    /// Only blends that leave the target alone at alpha 0, with nothing else to notice the point.
+    #[test]
+    fn only_blends_that_add_nothing_lose_their_empty_points() {
+        let with = |changes: &[(usize, u32)]| {
+            let mut key = PipeKey {
+                vs: 4, ps: 2, decl: 1, strides: [8; 8], topology: 4, index32: false,
+                colours: [Some((F::Rgba16Float, true)), None, None, None],
+                depth: None, states: [0; 30], samples: 1,
+                filterable: 1, atoc: false, count: false, opaque: false,
+                alpha: None, clip: wgsl::Clip::Off, sun: false,
+            };
+            let smoke =
+                [(rs::ALPHABLENDENABLE, 1), (rs::SRCBLEND, 5), (rs::DESTBLEND, 6), (rs::BLENDOP, 1)];
+            for (state, value) in smoke.iter().chain(changes) {
+                key.states[key_state(*state)] = *value;
+            }
+            key
+        };
+        assert!(adds_nothing(&with(&[])));
+        assert!(adds_nothing(&with(&[(rs::DESTBLEND, 2)])));
+        for change in [
+            (rs::ALPHABLENDENABLE, 0),
+            (rs::SRCBLEND, 2),
+            (rs::DESTBLEND, 1),
+            (rs::DESTBLEND, 5),
+            (rs::BLENDOP, 3),
+            (rs::SEPARATEALPHABLENDENABLE, 1),
+            (rs::ZWRITEENABLE, 1),
+            (rs::STENCILENABLE, 1),
+        ] {
+            assert!(!adds_nothing(&with(&[change])), "{change:?}");
+        }
+        let two = Some((F::Rgba16Float, true));
+        assert!(!adds_nothing(&PipeKey { colours: [two, two, None, None], ..with(&[]) }));
+        assert!(!adds_nothing(&PipeKey { count: true, ..with(&[]) }));
+        assert!(!adds_nothing(&PipeKey { atoc: true, ..with(&[]) }));
     }
 
     #[test]

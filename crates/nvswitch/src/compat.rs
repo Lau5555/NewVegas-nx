@@ -353,7 +353,7 @@ unsafe extern "C" {
 /// Una línea fija en `log.txt`, escrita con `open`/`write`/`close` de libc: ni `std` (el hilo
 /// todavía no tiene armada su TLS de Rust) ni `format!` (no hay allocator que usar acá).
 unsafe fn log_line(line: &[u8]) {
-    let path = c"sdmc:/switch/nv-rs-switch/log.txt";
+    let path = engine_core::log_de_sesion::ruta();
     let mode: c_int = 0o666;
     let fd = unsafe { open(path.as_ptr(), O_WRONLY | O_CREAT | O_APPEND, mode) };
     if fd >= 0 {

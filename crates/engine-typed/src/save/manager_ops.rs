@@ -654,6 +654,7 @@ pub fn fn_00850760(
             {
                 e.mem.set_u8(this.addr() + 0x26, 1);
                 let game = e.global::<u32>(SAVE_LOAD_GAME);
+                engine_core::log_de_sesion::cargando(&e.mem.cstr(name_copy));
                 loaded = typed_call!(
                     crate::save::FAMILY,
                     0x0084_7df0,
@@ -665,6 +666,7 @@ pub fn fn_00850760(
                     )
                 );
                 e.mem.set_u8(this.addr() + 0x26, 0);
+                engine_core::log_de_sesion::cargada(&e.mem.cstr(name_copy), loaded);
                 if loaded {
                     typed_call!(FAMILY, 0x0085_0d60, fn_00850d60(e, this));
                 } else {

@@ -355,12 +355,13 @@ mod log_file {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
-    /// El archivo de marcas. El directorio ya existe en la SD (ver [`Log::open`]).
-    const PATH: &str = "sdmc:/switch/nv-rs-switch/log.txt";
+    use engine_core::log_de_sesion::{self, ruta_str, Momento};
+
     /// Pasado este tamaño el archivo escribe una sola línea diciéndolo y no anota más: una corrida
     /// que compila todos los shaders deja miles de líneas, y lo que hay para entonces es lo que la
     /// SD devuelve después de una muerte de todos modos. La línea que lo dice es la última.
-    const LIMIT: u64 = 1 << 20;
+    /// b285: 5 MiB (era 1), y es por partida: cada arranque tiene su archivo ([`nombrar`]).
+    const LIMIT: u64 = 5 << 20;
 
     struct Log {
         /// Bytes del archivo, leídos de él al empezar.
@@ -380,7 +381,7 @@ mod log_file {
             // Sin `create_dir_all`: newlib llama a `mkdir` sin comprobar el índice que devuelve
             // `FindDevice`, y con la lista de dispositivos cambiando justo ahí ese índice es -1 y
             // el proceso cae leyendo `devoptab_list[-1]`.
-            let written = std::fs::metadata(PATH).map_or(0, |meta| meta.len());
+            let written = std::fs::metadata(ruta_str()).map_or(0, |meta| meta.len());
             Log { written, full: false, pendiente: String::new() }
         }
     }
@@ -459,7 +460,7 @@ mod log_file {
         }
         let line = if log.written > LIMIT {
             log.full = true;
-            format!("[nvhost] {PATH} pasó los {} MiB: no se anotan más líneas", LIMIT >> 20)
+            format!("[nvhost] {} pasó los {} MiB: no se anotan más líneas", ruta_str(), LIMIT >> 20)
         } else {
             let mut todo = std::mem::take(&mut log.pendiente);
             todo.push_str(line);
@@ -468,7 +469,7 @@ mod log_file {
         let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(PATH)
+            .open(ruta_str())
         else {
             if line.len() < PENDIENTE {
                 log.pendiente = line;
@@ -481,6 +482,46 @@ mod log_file {
         }
     }
 
+    /// b285: el nombre del log de esta partida, con el día y la hora de la consola. Antes de la primera línea; si el
+    /// reloj no contesta, todo va a `log.txt`, como antes.
+    pub fn nombrar() {
+        /// libnx: `TimeCalendarTime`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Calendario {
+            anio: u16,
+            mes: u8,
+            dia: u8,
+            hora: u8,
+            minuto: u8,
+            segundo: u8,
+            pad: u8,
+        }
+        /// libnx: `TimeCalendarAdditionalInfo`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Zona {
+            dia_de_semana: u32,
+            dia_del_anio: u32,
+            nombre: [u8; 8],
+            verano: u32,
+            desfase: i32,
+        }
+        unsafe extern "C" {
+            fn timeGetCurrentTime(tipo: i32, segundos: *mut u64) -> u32;
+            fn timeToCalendarTimeWithMyRule(segundos: u64, hora: *mut Calendario, zona: *mut Zona) -> u32;
+        }
+        let (mut segundos, mut c, mut zona) = (0u64, Calendario::default(), Zona::default());
+        // SAFETY: libnx abrió el servicio de hora en `__appInit`; las tres salidas son de este marco, con su forma. 0 es
+        // `TimeType_UserSystemClock`, la hora que muestra la consola.
+        let bien = unsafe {
+            timeGetCurrentTime(0, &mut segundos) == 0 && timeToCalendarTimeWithMyRule(segundos, &mut c, &mut zona) == 0
+        };
+        if bien {
+            log_de_sesion::empezar(Momento { anio: c.anio, mes: c.mes, dia: c.dia, hora: c.hora, minuto: c.minuto });
+        }
+    }
+
     /// Que las marcas de la capa deko3d vengan acá: se llama antes de que exista el primer
     /// pipeline.
     pub fn install() {
@@ -489,6 +530,7 @@ mod log_file {
         // Lo que el backend de dibujo dice (`d3d9_wgpu::say`: un frame que el juego no ve) va
         // también acá: `aviso.txt` se lee cuando el proceso cerró, `log.txt` se lee en vivo.
         d3d9_wgpu::sink::install(write);
+        log_de_sesion::instalar(write);
     }
 }
 
@@ -1991,6 +2033,7 @@ fn main() {
     #[cfg(target_os = "horizon")]
     {
         registrar_eh_frame();
+        log_file::nombrar();
         install_panic_hook();
     }
     log(&format!("[nvhost] nv-rs-switch 0.{PARCHE}: arrancando (bloque {PARCHE})"));
@@ -2165,6 +2208,10 @@ fn main() {
             }
         }
         log(&format!("[nvhost] modo prueba: fila={elegido} por_guion={por_guion}"));
+        // b285: con qué ajustes del panel arranca esta corrida.
+        for linea in d3d9_wgpu::frame_rate::panel::ajustes_al_arrancar() {
+            log(&linea);
+        }
         // b259: una partida que la corrida anterior apartó y no llegó a reemplazar vuelve a su nombre, antes de que el
         // juego las liste. También el `.ini` de la carpeta de arriba.
         if let Some(saves) = std::env::var_os("NV_SAVE_OUT").map(std::path::PathBuf::from) {

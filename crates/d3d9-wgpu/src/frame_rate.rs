@@ -1125,6 +1125,7 @@ fn text_hash(text: &str) -> u64 {
 /// El panel lee settings.ini, Fallout-switch.ini y FalloutPrefs-switch.ini.
 /// Sólo escribe al editar. nvhost copia los dos últimos al perfil del juego.
 pub mod panel {
+    mod anotar;
     mod ayuda;
     mod experimentos;
 
@@ -2665,7 +2666,24 @@ pub mod panel {
         text
     }
 
+    /// Lo que cambia queda dicho en `log.txt` (b285).
     fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
+        let archivo = anotar::nombre(path);
+        let antes = archivo.map(|_| read(path)).unwrap_or_default();
+        let made = write_file(path, text);
+        match (archivo, &made) {
+            (Some(archivo), Ok(())) => {
+                for line in anotar::cambios(archivo, &antes, text) {
+                    crate::sink::line(&line);
+                }
+            }
+            (_, Err(e)) => crate::sink::line(&format!("[ajustes] no se pudo guardar {e}")),
+            (None, Ok(())) => {}
+        }
+        made
+    }
+
+    fn write_file(path: &std::path::Path, text: &str) -> Result<(), String> {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -2676,6 +2694,23 @@ pub mod panel {
         file.write_all(text.as_bytes())
             .and_then(|()| file.flush())
             .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// b285: los ajustes guardados con los que arranca esta corrida, para `log.txt`. Lo que `entorno.txt` y los
+    /// experimentos pisan va en sus propias líneas. Del `Fallout-switch.ini`, sólo las secciones del port.
+    pub fn ajustes_al_arrancar() -> Vec<String> {
+        [
+            (settings_path(), ""),
+            (fallout_path(), "nv-rs"),
+            (prefs_path(), ""),
+            (controls_path(), ""),
+            (vibration_path(), ""),
+            (language_path(), ""),
+        ]
+        .iter()
+        .filter_map(|(path, solo)| Some(anotar::todo(anotar::nombre(path)?, &read(path), solo)))
+        .flatten()
+        .collect()
     }
 
     /// Sólo se usa al seleccionar expresamente un perfil. Texturas e hilos se conservan.

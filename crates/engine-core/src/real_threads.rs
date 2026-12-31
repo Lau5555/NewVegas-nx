@@ -2868,7 +2868,7 @@ pub fn aviso_espera(linea: &str) {
     // 128 perdió los hilos 10–15) y además en cuelgue.txt, que no escribe nadie más.
     static UNO: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = UNO.lock().unwrap_or_else(|p| p.into_inner());
-    for ruta in ["sdmc:/switch/nv-rs-switch/log.txt", "sdmc:/switch/nv-rs-switch/cuelgue.txt"] {
+    for ruta in [crate::log_de_sesion::ruta_str(), "sdmc:/switch/nv-rs-switch/cuelgue.txt"] {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(ruta) {
             let _ = std::io::Write::write_all(&mut f, format!("{linea}\n").as_bytes());
         }

@@ -767,8 +767,10 @@ pub fn fn_00850760(
             {
                 e.set(this, BGSSaveLoadManager::bStartMenuLoading, true);
                 let game = e.global::<u32>(SAVE_LOAD_GAME);
+                engine_core::log_de_sesion::cargando(&e.mem.cstr(name_copy));
                 loaded = e.call(GAME_LOAD, &args![game, file, quiet_load]).bool();
                 e.set(this, BGSSaveLoadManager::bStartMenuLoading, false);
+                engine_core::log_de_sesion::cargada(&e.mem.cstr(name_copy), loaded);
                 if loaded {
                     e.call(0x0085_0d60, &args![this]);
                 } else {

@@ -84,6 +84,7 @@ pub mod adelanto;
 pub(crate) mod alloc_count;
 pub mod avisos;
 pub mod inmersivo;
+pub mod log_de_sesion;
 pub mod logos;
 pub mod piezas;
 pub mod rastro_suelo;

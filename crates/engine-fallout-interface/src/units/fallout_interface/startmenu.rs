@@ -4764,6 +4764,7 @@ pub fn start_menu_confirm_new_game(e: &mut Engine) {
         <() as engine_core::abi::RetVal>::from_ret(e.call(0x007d0e40, &args![]));
         return;
     }
+    engine_core::log_de_sesion::nueva();
     <() as engine_core::abi::RetVal>::from_ret(e.call(0x007ce7a0, &args![0]));
     e.call(ARCHIVE_CLEANUP, &args![]);
     e.mem.set_u8(FLAG_011D8907, 1);

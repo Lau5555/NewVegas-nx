@@ -9425,6 +9425,7 @@ pub fn start_confirm_new_game(e: &mut Engine) {
         typed_call!(crate::interface::FAMILY, 0x007d_0e40, crate::interface::menu_selection::start_choose_back(e); inline);
         return;
     }
+    engine_core::log_de_sesion::nueva();
     typed_call!(crate::interface::FAMILY, 0x007c_e7a0, crate::interface::menu_selection::start_close(e, 0); inline);
     engine_core::typed_call!(
         crate::archives::FAMILY,

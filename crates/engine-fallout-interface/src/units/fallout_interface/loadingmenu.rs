@@ -3320,9 +3320,12 @@ pub fn loading_menu_thread_thread_proc(e: &mut Engine, this: Ptr<LoadingMenuThre
         if e.get(this, LoadingMenuThread::bExit) == 1 {
             return 0;
         }
-        if now(e) < next_round {
-            let ticks = now(e);
-            e.call(SLEEP_TICK, &args![next_round.wrapping_sub(ticks)]);
+        // One reading of the clock for both: the original reads it again for the subtraction, and a
+        // thread preempted in between goes past `next_round` and sleeps about 49 days (seen on the
+        // Switch: the start waited forever in `SuspendBackgroundThread`).
+        let ticks = now(e);
+        if ticks < next_round {
+            e.call(SLEEP_TICK, &args![next_round - ticks]);
         }
         let mut suspend = e.get(this, LoadingMenuThread::bFlagSuspend) != 0;
         if suspend && e.mem.u8(INITIAL_LOAD) != 0 {
@@ -7813,6 +7816,21 @@ mod tests {
         // The second round is ahead of the first one's schedule (now + 0x32).
         assert_eq!(r.calls_to(SLEEP_TICK), vec![vec![0x32]]);
         assert!(r.calls_to(SEMAPHORE_RELEASE).is_empty());
+    }
+
+    #[test]
+    fn a_clock_that_jumps_past_the_round_never_sleeps_for_days() {
+        let (mut r, _menu, thread, _count) = proc_world(3);
+        // Every reading is 0x31 ms after the last one: a second reading would pass the round.
+        let clock = Cell::new(0u32);
+        r.with(TICK_COUNT, move |_, _| {
+            clock.set(clock.get() + 0x31);
+            eax(clock.get())
+        });
+        loading_menu_thread_thread_proc(&mut r.e, thread);
+        let sleeps = r.calls_to(SLEEP_TICK);
+        assert!(!sleeps.is_empty());
+        assert!(sleeps.iter().all(|a| a[0] <= 0x32), "{sleeps:x?}");
     }
 
     #[test]

@@ -1,13 +1,15 @@
 //! Lo de la página «Comodidad» que va por cuadro: los avisos (batería, tarjeta SD, peso, latidos y
-//! radiación), el guardado por tiempo, la hora en los menús y la imagen según dónde se ve. Cada uno se
-//! apaga en el menú; con todos apagados no se lee nada del juego.
+//! radiación), la radio en el mando, el guardado por tiempo o por batería, el HUD, las novedades, los mensajes
+//! y el reporte, la hora en los menús y la imagen según dónde se ve. Cada uno se
 use crate::uncap::{screen, Screen};
 use engine_core::{args, Engine};
 use menu_mods::mando_mano::comodidad::{
-    hubo_autoguardado, imagen, puesta, radiacion, valor, Geiger, Latidos, Opcion, Reloj, Umbral, BATERIAS,
-    MINUTOS,
+    hubo_autoguardado, imagen, pedir_por_bateria, puesta, radiacion, tomar, tomar_por_bateria, valor, Bateria, Calma,
+    Geiger, Latidos, Opcion, Reloj, Umbral, BATERIAS, MINUTOS,
 };
+use menu_mods::mando_mano::radio::{self, Pulso};
 use menu_mods::mando_mano::vibracion::{sentir, Suceso};
+use menu_mods::mando_mano::{reporte, vistos};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ const JUGADOR: u32 = 0x011d_ea3c;
 const VALORES: u32 = 0xa4;
 const AHORA: u32 = 0xc;
 const ENTERO: u32 = 0x14;
+const PA: u32 = 12;
 const CARGA: u32 = 13;
 const VIDA: u32 = 16;
 const PESO: u32 = 0x2e;
@@ -35,6 +38,30 @@ const PARTIDAS: u32 = 0x011d_e134;
 const PIDE_AUTOGUARDADO: u32 = 0x0f;
 /// Distinto de cero mientras el jugador pelea.
 const EN_COMBATE: u32 = 0xdf0;
+const TIENE_ARMA_EN_MANO: u32 = 0x008a_16d0;
+/// El `HUDMainMenu` y, en él, qué partes deja ver: la 1 son los PA con la munición; la 2, la vida.
+const HUD: u32 = 0x011d_96c0;
+const PARTES: u32 = 0x1c0;
+const VIDA_Y_PA: u32 = 3;
+/// Rearma el HUD; con 1, elige solo cómo según dónde se esté.
+const MODO_DEL_HUD: u32 = 0x0077_1700;
+/// Distinto de cero dentro del V.A.T.S.
+const VATS: u32 = 0x011f_2250 + 8;
+/// La radio del Pip-Boy: si está prendida, y las dos manijas por las que puede sonar.
+const RADIO_PRENDIDA: u32 = 0x011d_d434;
+const RADIOS: [u32; 2] = [0x011d_d5bc, 0x011d_d638];
+const SUENA: u32 = 0x00ad_8930;
+const RADIO_MS: f32 = 30.0;
+/// El menú principal: dónde está, sus marcas (la 1, abierto en la partida), su número y quién dice cuál está
+/// arriba.
+const PRINCIPAL: u32 = 0x011d_aac0;
+const SUS_MARCAS: u32 = 0x1a8;
+const MENU_PRINCIPAL: u32 = 0x3f5;
+const MENU_DE_ARRIBA: u32 = 0x0070_23c0;
+/// Cuánto tiene que llevar a la vista para contar las novedades.
+const QUIETO: Duration = Duration::from_secs(1);
+/// El número de la última versión que contó sus novedades.
+const NOVEDADES: &str = "novedades.txt";
 /// Cada cuánto se vuelve a mirar la hora con un menú abierto.
 const HORA: Duration = Duration::from_secs(1);
 
@@ -53,12 +80,28 @@ struct Estado {
     en_menu: bool,
     /// Cuándo se miró la hora; `None`, no se está viendo.
     hora: Option<Instant>,
+    por_bateria: Bateria,
+    calma: Calma,
+    /// La vida y los PA están escondidos.
+    tapado: bool,
+    pulso: Pulso,
+    radio_ms: f32,
+    novedades: Novedades,
+}
+
+enum Novedades {
+    SinMirar,
+    /// Faltan; desde cuándo se ve el menú principal.
+    Faltan(Option<Instant>),
+    Listo,
 }
 
 static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
 /// Lo libre en la SD, del hilo que lo pregunta; negativo: nada que avisar.
 static SD_LIBRE: AtomicI64 = AtomicI64::new(-1);
 static SD_LISTA: AtomicBool = AtomicBool::new(false);
+/// Lo que dejó el hilo del reporte para mostrar.
+static REPORTE: Mutex<Option<String>> = Mutex::new(None);
 
 /// Una vez por cuadro, con `main` detenido entre dos cuadros.
 pub(crate) fn cuadro(e: &mut Engine) {
@@ -76,9 +119,30 @@ pub(crate) fn cuadro(e: &mut Engine) {
         reloj: Reloj::default(),
         en_menu: false,
         hora: None,
+        por_bateria: Bateria::default(),
+        calma: Calma::default(),
+        tapado: false,
+        pulso: Pulso::default(),
+        radio_ms: 0.0,
+        novedades: Novedades::SinMirar,
     });
     let donde = screen(e);
     pantalla(s, donde);
+    if let Some(vistos) = vistos::por_guardar() {
+        aparte("sd-vistos", move || {
+            if let Err(error) = d3d9_wgpu::frame_rate::panel::escribir_suelto(vistos::ARCHIVO, &vistos) {
+                eprintln!("comodidad: no se pudieron anotar los videos vistos: {error}");
+            }
+        });
+    }
+    if donde == Screen::Menu {
+        para_leer(e);
+    }
+    novedades(e, s);
+    // En el V.A.T.S. los PA se ven siempre.
+    if s.tapado && e.mem.u32(VATS) != 0 {
+        destapar(e, s);
+    }
     let jugador = e.mem.u32(JUGADOR);
     if jugador == 0 {
         s.reloj.reiniciar();
@@ -103,9 +167,159 @@ pub(crate) fn cuadro(e: &mut Engine) {
     }
     sensaciones(e, s, jugador, ms, leer);
     guardado(e, s, jugador, ms);
+    la_radio(e, s, ms, leer);
+    if leer {
+        el_hud(e, s, jugador);
+    }
     if leer && s.jugando >= ESPERA_MS {
         avisos(e, s, jugador);
+        por_bateria(e, s, jugador);
     }
+}
+
+/// Lo que se elige en «Comodidad» y contesta con un cuadro: los últimos mensajes y el reporte.
+fn para_leer(e: &mut Engine) {
+    if tomar(Opcion::Mensajes) {
+        menu_mods::cuadro_de_mensaje(e, &menu_mods::mensajes_para_leer());
+        return;
+    }
+    if tomar(Opcion::Reportar) {
+        aparte("sd-reporte", || {
+            use d3d9_wgpu::frame_rate::panel::{ajustes_al_arrancar, escribir_suelto};
+            let hecho = escribir_suelto(reporte::ARCHIVO, &reporte::armar(&ajustes_al_arrancar()));
+            if let Err(error) = &hecho {
+                eprintln!("comodidad: no se pudo escribir el reporte: {error}");
+            }
+            let dice = menu_mods::aviso_de_reporte(hecho.ok().as_deref());
+            *REPORTE.lock().unwrap_or_else(|p| p.into_inner()) = Some(dice);
+        });
+        return;
+    }
+    let dice = REPORTE.try_lock().ok().and_then(|mut r| r.take());
+    if let Some(dice) = dice {
+        menu_mods::cuadro_de_mensaje(e, &menu_mods::para_cuadro(&dice));
+    }
+}
+
+/// La primera vez que se abre una versión, sobre el menú principal.
+fn novedades(e: &mut Engine, s: &mut Estado) {
+    use d3d9_wgpu::frame_rate::panel::{escribir_suelto, leer_suelto};
+    let desde = match s.novedades {
+        Novedades::Listo => return,
+        Novedades::SinMirar => {
+            let vista = leer_suelto(NOVEDADES).trim().parse().unwrap_or(0);
+            let faltan = vista < menu_mods::NOVEDADES_DE;
+            s.novedades = if faltan { Novedades::Faltan(None) } else { Novedades::Listo };
+            return;
+        }
+        Novedades::Faltan(desde) => desde,
+    };
+    let menu = e.mem.u32(PRINCIPAL);
+    let a_la_vista = puesta(Opcion::Novedades)
+        && menu != 0
+        && e.mem.u32(menu + SUS_MARCAS) & 1 == 0
+        && e.call(MENU_DE_ARRIBA, &[]).u32() == MENU_PRINCIPAL;
+    if !a_la_vista {
+        s.novedades = Novedades::Faltan(None);
+        return;
+    }
+    let desde = desde.unwrap_or_else(Instant::now);
+    if desde.elapsed() < QUIETO {
+        s.novedades = Novedades::Faltan(Some(desde));
+        return;
+    }
+    s.novedades = Novedades::Listo;
+    menu_mods::cuadro_de_mensaje(e, &menu_mods::para_cuadro(menu_mods::novedades()));
+    aparte("sd-novedades", || {
+        if let Err(error) = escribir_suelto(NOVEDADES, &format!("{}\n", menu_mods::NOVEDADES_DE)) {
+            eprintln!("comodidad: no se pudo anotar la versión vista: {error}");
+        }
+    });
+}
+
+/// La SD puede tardar: lo que se escribe va en su hilo.
+fn aparte(nombre: &str, hace: impl FnOnce() + Send + 'static) {
+    if let Err(error) = std::thread::Builder::new().name(nombre.into()).spawn(hace) {
+        eprintln!("comodidad: no arrancó {nombre}: {error}");
+    }
+}
+
+fn la_radio(e: &mut Engine, s: &mut Estado, ms: f32, leer: bool) {
+    if leer {
+        let va = puesta(Opcion::Radio) && e.mem.u8(VIBRA) != 0 && e.mem.u8(RADIO_PRENDIDA) != 0;
+        let cual = RADIOS.into_iter().find(|&r| va && e.call(SUENA, &args![r]).u8() != 0);
+        radio::seguir(cual.map(|r| e.mem.u32(r)));
+    }
+    s.radio_ms += ms;
+    let buffer = radio::buffer();
+    if buffer == 0 || s.radio_ms < RADIO_MS {
+        return;
+    }
+    let nivel = engine_platform::dsound::nivel(e, buffer).unwrap_or(0.0);
+    if let Some(fuerza) = s.pulso.paso(nivel, std::mem::take(&mut s.radio_ms)) {
+        sentir(Suceso::Radio { fuerza });
+    }
+}
+
+fn el_hud(e: &mut Engine, s: &mut Estado, jugador: u32) {
+    if !puesta(Opcion::HudJusto) {
+        if s.tapado {
+            destapar(e, s);
+        }
+        return;
+    }
+    let mut falta = |cual| del_jugador(e, jugador, AHORA, cual) < del_jugador(e, jugador, ENTERO, cual) - 0.5;
+    let hace_falta = falta(VIDA)
+        || falta(PA)
+        || e.mem.u8(jugador + EN_COMBATE) != 0
+        || e.mem.u32(VATS) != 0
+        || e.call(TIENE_ARMA_EN_MANO, &args![jugador]).u8() != 0;
+    if s.calma.se_ve(hace_falta, CADA_MS) {
+        if s.tapado {
+            destapar(e, s);
+        }
+        return;
+    }
+    // Se mira el HUD y no `tapado`: al cargar otra partida puede ser uno nuevo.
+    let hud = e.mem.u32(HUD);
+    if hud != 0 && e.mem.u32(hud + PARTES) & VIDA_Y_PA != 0 {
+        s.tapado = true;
+        e.mem.set_u32(hud + PARTES, e.mem.u32(hud + PARTES) & !VIDA_Y_PA);
+        e.call(MODO_DEL_HUD, &args![1u32]);
+    }
+}
+
+fn destapar(e: &mut Engine, s: &mut Estado) {
+    s.tapado = false;
+    let hud = e.mem.u32(HUD);
+    if hud != 0 {
+        e.mem.set_u32(hud + PARTES, e.mem.u32(hud + PARTES) | VIDA_Y_PA);
+        e.call(MODO_DEL_HUD, &args![1u32]);
+    }
+}
+
+/// Guarda en su propia partida, una vez por bajada y fuera de combate; el juego espera a que se pueda.
+fn por_bateria(e: &mut Engine, s: &mut Estado, jugador: u32) {
+    if !puesta(Opcion::GuardarBateria) {
+        return;
+    }
+    let Some(queda) = d3d9_wgpu::frame_rate::panel::battery() else { return };
+    let combate = e.mem.u8(jugador + EN_COMBATE) != 0;
+    let partidas = e.mem.u32(PARTIDAS);
+    // El juego todavía no pudo y empezó una pelea: se retira el pedido.
+    if partidas != 0 && combate && tomar_por_bateria() {
+        e.mem.set_u8(partidas + PIDE_AUTOGUARDADO, 0);
+        s.por_bateria.otra_vez();
+    }
+    if partidas != 0 && s.por_bateria.paso(queda, limite_de_bateria(), combate) {
+        pedir_por_bateria();
+        e.mem.set_u8(partidas + PIDE_AUTOGUARDADO, 1);
+    }
+}
+
+/// 0: el aviso está apagado.
+fn limite_de_bateria() -> u32 {
+    BATERIAS[usize::from(valor(Opcion::Bateria as usize)).min(BATERIAS.len() - 1)]
 }
 
 /// El brillo y el contraste de donde se ve la imagen, y la hora con la batería mientras hay un menú.
@@ -163,7 +377,7 @@ fn sensaciones(e: &mut Engine, s: &mut Estado, jugador: u32, ms: f32, leer: bool
 }
 
 fn avisos(e: &mut Engine, s: &mut Estado, jugador: u32) {
-    let limite = BATERIAS[usize::from(valor(Opcion::Bateria as usize)).min(BATERIAS.len() - 1)];
+    let limite = limite_de_bateria();
     if limite != 0 {
         if let Some(queda) = d3d9_wgpu::frame_rate::panel::battery() {
             if s.bateria.pasa(queda <= limite, queda > limite + 3) {

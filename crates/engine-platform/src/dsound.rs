@@ -2512,6 +2512,33 @@ fn with_voice(e: &mut Engine, at: u32, f: impl FnOnce(&mut Voices, u32)) {
     }
 }
 
+/// Cuánto suena ahora el buffer de `at`, de 0 a 1, para la radio en el mando: el pico de los próximos 20 ms.
+/// `None` si no existe, no suena o está en silencio.
+pub fn nivel(e: &mut Engine, at: u32) -> Option<f32> {
+    /// En centésimas de decibel: más bajo no se oye.
+    const SILENCIO: i32 = -5000;
+    let _kernel = engine_core::real_threads::kernel_guard(e);
+    let b = state_ref!(e).sound.buffers.get(&at)?;
+    if b.volume <= SILENCIO || !matches!(b.play, Play::Playing { .. }) {
+        return None;
+    }
+    let (lugar, _) = cursors(e, Ptr::new(at));
+    let sound = &state_ref!(e).sound;
+    let b = sound.buffers.get(&at)?;
+    let dato = |i: usize| u32::from_le_bytes([b.format[i], b.format[i + 1], b.format[i + 2], b.format[i + 3]]);
+    let bits = u16::from_le_bytes([b.format[14], b.format[15]]);
+    let align = b.align().max(1);
+    let largo = (dato(8) / 50).min(8192).max(align).min(b.bytes) / align * align;
+    let desde = lugar.min(b.bytes - largo) / align * align;
+    if let Some(kept) = sound.samples.get(&at) {
+        return Some(mando_mano::radio::pico(kept.get(desde as usize..(desde + largo) as usize)?, bits));
+    }
+    if b.data == 0 {
+        return None;
+    }
+    Some(mando_mano::radio::pico(&e.mem.bytes(b.data + desde, largo), bits))
+}
+
 /// Switch (b250): the sounds the buffers keep and their bytes, for the log's memory line.
 pub fn kept_bytes(e: &Engine) -> (usize, u64) {
     let _kernel = engine_core::real_threads::kernel_guard(e);

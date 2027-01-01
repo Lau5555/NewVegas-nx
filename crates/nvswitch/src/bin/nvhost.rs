@@ -397,6 +397,7 @@ mod log_file {
 
     /// Una línea al registro: en el acto hasta que arranca el hilo aparte; después, a la cola.
     pub fn write(line: &str) {
+        host::reporte::anotar(line);
         if APARTE.load(Ordering::Acquire) {
             COLA.agregar(line);
             return;
@@ -2270,6 +2271,8 @@ fn main() {
         for linea in d3d9_wgpu::frame_rate::panel::ajustes_al_arrancar() {
             log(&linea);
         }
+        // Antes del primer video.
+        host::vistos::leer(&d3d9_wgpu::frame_rate::panel::leer_suelto(host::vistos::ARCHIVO));
         // b259: una partida que la corrida anterior apartó y no llegó a reemplazar vuelve a su nombre, antes de que el
         // juego las liste. También el `.ini` de la carpeta de arriba.
         if let Some(saves) = std::env::var_os("NV_SAVE_OUT").map(std::path::PathBuf::from) {

@@ -701,7 +701,11 @@ pub fn play(
     b24: u8,
     b28: u8,
 ) -> bool {
-    in_movie_heap(e, |e| {
+    let nombre = e.mem.cstr(file);
+    if mando_mano::vistos::saltear(&nombre) {
+        return true;
+    }
+    let shown = in_movie_heap(e, |e| {
         if keep_movie == 0 {
             prepare_player(e, this);
         }
@@ -727,7 +731,11 @@ pub fn play(
         );
         typed_call!(FAMILY, 0x00ec_25e0, stop(e, this));
         shown
-    })
+    });
+    if shown {
+        mando_mano::vistos::anotar(&nombre);
+    }
+    shown
 }
 
 fn token(e: &mut Engine, text: u32) -> u32 {

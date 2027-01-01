@@ -756,6 +756,12 @@ fn zero_color(e: &mut Engine, at: u32) {
 /// is a target, else with 0 and 1 (byte set) or the ninth and tenth ([`manager_dof`]); the last
 /// ([`manager_keep_larger_2f0`]).
 pub fn modifier_set_values(e: &mut Engine, this: u32, start: f32, scale: f32, target: u32) {
+    // «Menos destellos»: apagada, los mismos bits.
+    let animado = e.mem.u8(this + M_TIMED) != 0;
+    let scale = match mando_mano::comodidad::destello(animado, e.mem.f32(this + M_LENGTH)) {
+        Some(queda) => scale * queda,
+        None => scale,
+    };
     let scale = scale.to_bits();
     e.with_stack(FRAME, |e, base| {
         let frame = base.addr();

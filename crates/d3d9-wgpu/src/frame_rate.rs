@@ -2874,6 +2874,18 @@ pub mod panel {
         mods_carpeta::escribir(path, text.as_bytes())
     }
 
+    /// Un archivo chico de la carpeta del port que no es de ajustes; vacío si no está.
+    pub fn leer_suelto(nombre: &str) -> String {
+        read(&root().join(nombre))
+    }
+
+    /// Devuelve dónde quedó, para decirlo.
+    pub fn escribir_suelto(nombre: &str, texto: &str) -> Result<String, String> {
+        let ruta = root().join(nombre);
+        write_file(&ruta, texto)?;
+        Ok(ruta.display().to_string())
+    }
+
     /// b285: los ajustes guardados con los que arranca esta corrida, para `log.txt`. Lo que `entorno.txt` y los
     /// experimentos pisan va en sus propias líneas. Del `Fallout-switch.ini`, sólo las secciones del port.
     pub fn ajustes_al_arrancar() -> Vec<String> {

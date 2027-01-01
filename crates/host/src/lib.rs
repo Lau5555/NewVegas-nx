@@ -84,6 +84,7 @@ pub mod uncap;
 pub use engine_platform::stop_sound_for_exit;
 /// Switch (b250): what the game's sounds take, for the log.
 pub use engine_platform::dsound::kept_bytes as sound_kept_bytes;
+pub use menu_mods::mando_mano::{reporte, vistos};
 #[cfg(target_os = "horizon")]
 pub use engine_platform::vorbisfile::timing as ogg_timing;
 #[cfg(target_os = "horizon")]

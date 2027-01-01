@@ -2874,6 +2874,7 @@ pub fn fn_00775380(
     if text.is_null() {
         return false;
     }
+    mando_mano::mensajes::anotar(&e.mem.cstr(text.addr()));
     // JIP LN NVSE's G10 at `0x007753B8` (group GA's row and handler, a fix row): the record's
     // layout, the exe's or JIP's 0x203-character one ([`CornerMessage`]).
     let layout = CornerMessage::at(e, 0x0077_53b8);

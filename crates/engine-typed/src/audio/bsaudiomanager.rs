@@ -141,6 +141,8 @@ const SOUND_COMPLETION_CONTEXT: u32 = 0x16c;
 const SOUND_LOOP_START: u32 = 0x174;
 const SOUND_LOOP_END: u32 = 0x178;
 const SOUND_QUEUED_MESSAGES: u32 = 0x18c;
+/// El buffer de DirectSound (`BSWin32GameSound`).
+const SOUND_BUFFER: u32 = 0x19c;
 
 /// The settings the cache and the update read.
 const CACHE_ENABLED_SETTING: u32 = CACHE_FLUSH_FLAG;
@@ -2748,6 +2750,9 @@ fn update_sound(
     let state = |e: &Engine| e.mem.u32(sound + SOUND_STATE_FLAGS);
     let kind = |e: &Engine| e.mem.u32(sound + SOUND_TYPE_FLAGS);
     let id = e.mem.u32(sound + SOUND_ID);
+    if mando_mano::radio::es(id) {
+        mando_mano::radio::publicar(e.mem.u32(sound + SOUND_BUFFER));
+    }
     if state(e) & 1 != 0 && state(e) & 0x800 == 0 && state(e) & 0x100 != 0 {
         e.vcall(sound, SOUND_SLOT_PREPARE, &args![]);
         typed_call!(FAMILY, 0x00ad_cd80, fn_00adcd80(e, this, sound));

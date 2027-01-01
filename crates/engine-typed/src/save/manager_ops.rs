@@ -835,7 +835,8 @@ pub fn fn_00850a40(e: &mut Engine, this: Ptr) {
     e.mem.set_u8(this.addr() + 0x0e, 0);
     update_sky_for_save(e);
     comodidad::avisar_autoguardado();
-    if !comodidad::puesta(comodidad::Opcion::Rotar) {
+    let por_bateria = comodidad::tomar_por_bateria();
+    if !por_bateria && !comodidad::puesta(comodidad::Opcion::Rotar) {
         typed_call!(
             FAMILY,
             0x0085_03b0,
@@ -843,9 +844,12 @@ pub fn fn_00850a40(e: &mut Engine, this: Ptr) {
         );
         return;
     }
-    let cual = autoguardado_que_toca(e, this);
+    let nombre = if por_bateria {
+        comodidad::PARTIDA_BATERIA
+    } else {
+        comodidad::AUTOGUARDADOS[autoguardado_que_toca(e, this)]
+    };
     e.with_stack(16, |e, lugar| {
-        let nombre = comodidad::AUTOGUARDADOS[cual];
         e.mem.write(lugar.addr(), nombre.as_bytes());
         e.mem.set_u8(lugar.addr() + nombre.len() as u32, 0);
         typed_call!(

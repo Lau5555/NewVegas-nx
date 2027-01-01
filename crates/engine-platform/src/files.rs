@@ -12,11 +12,14 @@
 //! in place); deleted, they are only gone for the game. An open of a file that exists nowhere
 //! with a disposition that needs one fails as Windows answers it (measured).
 
+mod adelanto;
 mod bsa;
 
 /// Ventanas simuladas de lectura BSA desde el último latido.
 pub fn resumen_bsa() -> Vec<String> {
-    bsa::sacar()
+    let mut lineas = bsa::sacar();
+    lineas.extend(adelanto::sacar());
+    lineas
 }
 
 use super::{KernelObject, Opaque};
@@ -243,7 +246,10 @@ fn read_range(
         #[cfg(test)]
         handle_order_tests::while_reading(k);
         let marca = bsa::iniciar(k);
-        let read = read_at(&file, start, count);
+        let read = match io.adelanto(k) {
+            Some(id) => adelanto::leer(&file, id, start, count),
+            None => read_at(&file, start, count),
+        };
         if let (Some(marca), Ok(datos)) = (marca, &read) {
             if count != 0 && datos.len() == count as usize {
                 bsa::terminar(io, marca, start, count);
@@ -1324,6 +1330,8 @@ pub struct OpenFile {
 #[derive(Debug, Default)]
 struct IoState {
     bsa: Option<Box<bsa::Ventanas>>,
+    /// El número de un `.bsa` para [`adelanto`]: 0, todavía ninguno.
+    adelanto: u64,
     busy: bool,
     done: Option<u64>,
     read: u64,
@@ -1341,7 +1349,28 @@ impl PartialEq for HandleIo {
 }
 impl Eq for HandleIo {}
 
+/// Lo adelantado se suelta con la última copia del descriptor.
+impl Drop for IoState {
+    fn drop(&mut self) {
+        if self.adelanto != 0 {
+            adelanto::cerrar(self.adelanto);
+        }
+    }
+}
+
 impl HandleIo {
+    /// El número con que [`adelanto`] conoce a este descriptor, si es de un `.bsa` y está prendido.
+    fn adelanto(&self, path: &[u8]) -> Option<u64> {
+        if !adelanto::prendido() || !bsa::es_bsa(path) {
+            return None;
+        }
+        let mut s = self.state();
+        if s.adelanto == 0 {
+            s.adelanto = adelanto::numero();
+        }
+        Some(s.adelanto)
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, IoState> {
         self.0
              .0

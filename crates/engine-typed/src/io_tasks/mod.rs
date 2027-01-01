@@ -677,7 +677,8 @@ pub fn fn_00c3e750(e: &mut Engine, this: Ptr) -> bool {
     }
     let threads = waits.len().min(index as usize);
     if let Some(line) = medida::linea(since(), earlier, &waits[..threads]) {
-        println!("{line}");
+        // Not stdout: on the Switch nothing keeps it.
+        engine_core::avisos::dejar(line);
     }
     true
 }

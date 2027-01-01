@@ -27,6 +27,10 @@ fn grupo(path: &[u8]) -> Option<usize> {
     )
 }
 
+pub(super) fn es_bsa(path: &[u8]) -> bool {
+    grupo(path).is_some()
+}
+
 pub(super) struct Inicio(usize, usize, Instant);
 
 pub(super) fn iniciar(path: &[u8]) -> Option<Inicio> {

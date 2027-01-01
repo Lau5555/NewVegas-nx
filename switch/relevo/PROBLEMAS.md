@@ -19,6 +19,10 @@ Orden por dificultad y por cuánto frena la meta. El orden es un criterio, no un
 | 4 | **Mancha gris en el suelo cercano** | Aparece de a ratos (~13 s). La sospecha (el terreno lejano no se oculta a tiempo) está sin comprobar | `NVSW_RASTRO_SUELO=1` (apagado): escrito, sin compilar para la consola ni probar. Falta una build y repetir el lugar con el registro encendido | §7 |
 
 - **Tiempos de GPU con la b261 (26/12), una pasada por celdas, `NV_B_GPU_TIEMPOS=1`** (medir cuesta: sus FPS no se comparan con otras series). Norte: ~22 ms de GPU por envío, cuadro mediano 32,5 ms. Oeste: ~27 ms y 40,0 ms. En las dos la GPU termina antes que el cuadro: el límite está sobre todo en la CPU. Reparto promedio (24,7 ms, 5.628 envíos): escena principal 1280x720 20,5; pasadas de 256x256 2,4; cómputo 1,0; copia final 0,3; 640x256 0,2. Dentro de la escena los que más cuestan son `fs87a1af23` (4,5 ms, 31 dibujos), `fs5160981d` (3,8; 20), `fs8d2b688b` (3,6; 10) y `fs2d363dc0` (3,5; 4). Falta saber a qué material corresponde cada uno.
+**Medido con la b291 (01/01, tope 60, orden 291-290-290-291).** Acabado del port: 3,9 → 1,7 ms de placa por cuadro. FPS:
+norte 32,7 → 34,7; este 32,8 → 35,3; sur 35,7 → 38,9; oeste 29,5 → 31,8; cruzando celdas al oeste 27,4 → 29,3; interior
+quieto 42,2 → 44,9. Pelea en interior: 19 a 26 con las dos, sin conclusión.
+
 **Arranque trabado para siempre (01/01, visto una vez con la b290; puede pasar en cualquier build anterior).** El juego
 espera en `loading_menu_suspend_background_thread` y el hilo de la pantalla de carga duerme: `LoadingMenuThread::ThreadProc`
 leía el reloj dos veces y, si lo desalojaban en el medio, `next_round - ticks` daba la vuelta (~49 días). El perfil lo

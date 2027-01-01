@@ -13162,6 +13162,8 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 self.draw_settings_panel(&view, (format, cw, ch), &text, frame_rate::Sitio::Centro);
             } else if let Some(card) = frame_rate::panel::calculator_text() {
                 self.draw_settings_panel(&view, (format, cw, ch), &card, frame_rate::Sitio::Esquina);
+            } else if let Some(pie) = mando_mano::inventario::ayuda() {
+                self.draw_settings_panel(&view, (format, cw, ch), &pie, frame_rate::Sitio::Pie);
             } else if let Some(lista) = mando_mano::botin::actual() {
                 let sitio = if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::BotinAmplio) {
                     frame_rate::Sitio::Amplio

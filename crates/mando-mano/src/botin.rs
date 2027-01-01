@@ -79,9 +79,6 @@ pub fn publicar(texto: Option<String>) {
 }
 
 pub fn actual() -> Option<Arc<str>> {
-    if let Some(texto) = crate::inventario::ayuda() {
-        return Some(texto);
-    }
     let guarda = ACTUAL.lock().unwrap_or_else(PoisonError::into_inner);
     let (cuando, texto) = guarda.as_ref()?;
     (cuando.elapsed() < VIGENCIA).then(|| texto.clone())

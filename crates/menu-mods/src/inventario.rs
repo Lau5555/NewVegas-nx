@@ -14,6 +14,8 @@ const ORDENAR: u32 = 0x0073_0b80;
 const COMPARAR: u32 = 0x0078_24e0;
 const LIMPIAR_FICHA: u32 = 0x0078_1b10;
 const RESTAURAR: u32 = 0x0078_32e0;
+const ELEGIDO: u32 = 0x007a_1910;
+const ENTRAR: u32 = 0x0078_0ff0;
 
 #[derive(Default)]
 pub struct Inventario {
@@ -121,7 +123,8 @@ impl Inventario {
                 self.previa = None;
                 self.pagina = pagina
             }
-            let reordenar = self.restaurar || (antes != Orden::Normal && self.vista.orden == Orden::Normal);
+            let reordenar = self.restaurar
+                || (antes != self.vista.orden && matches!(self.vista.orden, Orden::Normal | Orden::Reciente));
             let aplicar = cambio || self.restaurar || self.vista.cambiada();
             self.restaurar = false;
             self.actualizar(e, aplicar, reordenar);
@@ -181,13 +184,16 @@ impl Inventario {
                     f.reciente = inv::reciente(e.mem.u32(f.forma + 0xc));
                 }
             }
-            if orden != Orden::Normal {
+            // Lo que no se consiguió en esta partida queda en el orden del juego.
+            if !matches!(orden, Orden::Normal | Orden::Reciente) {
                 filas.sort_by_key(|f| {
                     self.visibles
                         .get(&f.dato)
                         .filter(|(_, v)| v.forma == f.forma)
                         .map_or(usize::MAX, |(i, _)| *i)
                 });
+            }
+            if orden != Orden::Normal {
                 inv::ordenar(&mut filas, orden);
             }
             let filtro = if self.pagina == 5 {
@@ -222,6 +228,12 @@ impl Inventario {
             };
             let fila = if filas.is_empty() { -1. } else { elegido as f32 };
             e.call(RESTAURAR, &args![lista, fila, scroll]);
+            // Quedar en la misma fila no avisa al menú: sin esto la ficha y los botones siguen vacíos.
+            if let Some(f) = filas.get(elegido).filter(|f| f.dato != 0) {
+                if e.mem.u32(ACTUAL) == 0 && e.call(ELEGIDO, &args![lista]).u32() == f.dato {
+                    e.call(ENTRAR, &args![self.menu, 0x1di32, 0u32]);
+                }
+            }
         }
     }
 }
@@ -258,21 +270,24 @@ fn ayuda(es: bool, v: &Vista, vacia: bool, error: bool) -> String {
     };
     let mut t = format!("\x01{}", nombres[v.orden as usize]);
     if !v.texto.is_empty() {
-        t += &format!("  «{}»", v.texto.chars().take(18).collect::<String>());
+        // La letra del panel sólo tiene ASCII.
+        let texto = inv::normal(&v.texto);
+        let visto = texto.chars().take(18).map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' });
+        t += &format!("  \"{}\"", visto.collect::<String>());
     }
     if error {
         t += if es {
-            "\nTeclado no disponible"
+            "  -  Teclado no disponible"
         } else {
-            "\nKeyboard unavailable"
+            "  -  Keyboard unavailable"
         };
     } else if vacia {
-        t += if es { "\nSin resultados" } else { "\nNo results" };
+        t += if es { "  -  Sin resultados" } else { "  -  No results" };
     }
     t += if es {
-        "\n L3 / arriba izq.  Ordenar\n R3 / arriba der.  Buscar\n\x03Mantener para borrar"
+        "\n L3 / arriba izq.: ordenar   R3 / arriba der.: buscar (mantener: borrar)"
     } else {
-        "\n L3 / top left   Sort\n R3 / top right  Search\n\x03Hold to clear"
+        "\n L3 / top left: sort   R3 / top right: search (hold: clear)"
     };
     t
 }
@@ -339,6 +354,24 @@ mod pruebas {
             e.mem.set_u32(veces + 4, args[1]);
             0u32.into_ret()
         });
+        // Como el juego: limpiar borra el objeto y sólo entrar en la fila llena la ficha.
+        e.register_double(LIMPIAR_FICHA, |e, _| {
+            e.mem.set_u32(ACTUAL, 0);
+            0u32.into_ret()
+        });
+        e.register_double(ELEGIDO, move |e, _| {
+            let quiere = f32::from_bits(e.mem.u32(veces + 4));
+            let orden = [e.mem.u32(lista + 4), e.mem.u32(segundo)];
+            let mut vistas = orden.iter().filter(|f| e.mem.u8(**f + 8) == 0);
+            let dato = if quiere < 0. { None } else { vistas.nth(quiere as usize) };
+            dato.map_or(0, |f| f + 12).into_ret()
+        });
+        e.register_double(ENTRAR, move |e, args| {
+            assert_eq!(args, [menu, 0x1d, 0]);
+            let dato = e.call(ELEGIDO, &args![lista]).u32();
+            e.mem.set_u32(ACTUAL, dato);
+            0u32.into_ret()
+        });
         let mut i = Inventario::default();
         i.cuadro(&mut e, |_, _| panic!());
         assert_eq!(e.mem.u32(veces), 0);
@@ -346,6 +379,7 @@ mod pruebas {
         i.cuadro(&mut e, |_, _| panic!());
         assert_eq!(e.mem.u32(lista + 4), b);
         assert_eq!(e.mem.u32(veces + 4), 1f32.to_bits());
+        assert_eq!(e.mem.u32(ACTUAL), a + 12);
         pulsar(true);
         i.cuadro(&mut e, |_, _| Ok(Some("canon".into())));
         assert_eq!(i.visibles.len(), 1);
@@ -368,6 +402,12 @@ mod pruebas {
         i.cuadro(&mut e, |_, _| Ok(Some("ausente".into())));
         assert!(i.visibles.is_empty());
         assert_eq!(e.mem.u32(veces + 4), (-1f32).to_bits());
+        assert_eq!(e.mem.u32(ACTUAL), 0);
+        let raro = Vista { texto: "Cañón日".into(), ..Vista::default() };
+        for es in [true, false] {
+            let t = ayuda(es, &raro, true, true);
+            assert!(t.contains("\"canon?\"") && t[1..].split('\n').all(|l| l.is_ascii() && l.len() <= 80), "{t}");
+        }
         assert!(ayuda(true, &i.vista, true, false).contains("Sin resultados"));
         assert!(ayuda(false, &i.vista, true, false).contains("No results"));
         let mut p = inv::Pulsacion::default();

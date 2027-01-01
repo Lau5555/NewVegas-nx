@@ -207,7 +207,7 @@ static AYUDA: Mutex<Option<(Instant, Arc<str>)>> = Mutex::new(None);
 pub fn avisar(texto: Option<String>) {
     *AYUDA.lock().unwrap_or_else(|p| p.into_inner()) = texto.map(|s| (Instant::now(), s.into()));
 }
-pub(crate) fn ayuda() -> Option<Arc<str>> {
+pub fn ayuda() -> Option<Arc<str>> {
     if !abierto() {
         return None;
     }

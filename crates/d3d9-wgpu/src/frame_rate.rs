@@ -539,6 +539,8 @@ pub(crate) enum Sitio {
     AlLado,
     /// Lo mismo, con la letra más grande y aire entre renglones, título y pie.
     Amplio,
+    /// Abajo y al medio, por debajo de la pantalla y los botones del Pip-Boy.
+    Pie,
 }
 
 /// Los quads del panel: `styles` es la marca de cada línea ([`panel::style`]), `text` el tamaño en
@@ -567,6 +569,7 @@ fn panel_layout(
         // A la altura del contador de FPS, que va en la otra esquina.
         Sitio::Esquina => ((pad + line * 0.7).floor(), (pad + line * 0.7).floor()),
         Sitio::Centro => (((fw - tw) / 2.0).max(0.0).floor(), medio),
+        Sitio::Pie => (((fw - tw) / 2.0).max(0.0).floor(), (fh - th - pad - 6.0).max(0.0).floor()),
         Sitio::AlLado | Sitio::Amplio => ((fw * 0.57 + pad).min(fw - tw - pad - 2.0).max(0.0).floor(), medio),
     };
     let mut out = Vec::with_capacity(PANEL_QUADS);

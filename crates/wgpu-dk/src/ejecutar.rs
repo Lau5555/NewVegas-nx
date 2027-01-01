@@ -478,7 +478,12 @@ fn pasada(cmd: Nat, p: &Pasada, previas: &[Comando], cuenta: &mut Cuenta) {
         }
         crate::tiempos::pasada_empieza(cmd, w, h);
     }
-    crate::dibujo::pasada(cmd, &p.ordenes, cuenta);
+    // b292: sólo con la profundidad recién limpiada en 1 se sabe qué tapó lo opaco.
+    let limpia = d.depth_clear == 1 && d.depth_value == 1.0 && d.color_count == 1;
+    match limpia.then(|| crate::atras::de(&p.ordenes)).flatten() {
+        Some(plan) => crate::dibujo::pasada_con_fondo(cmd, &p.ordenes, plan, [ancho, alto], cuenta),
+        None => crate::dibujo::pasada(cmd, &p.ordenes, cuenta),
+    }
     unsafe {
         ffi::dkp_end_pass(nativo::ptr(cmd));
     }

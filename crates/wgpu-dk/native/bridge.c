@@ -2351,6 +2351,22 @@ void dkp_bind(void *command, void *pipeline_ptr) {
     apply_stencil(cmd);
 }
 
+// b292: after dkp_bind, the draw only covers what the depth clear left (the viewport puts it at depth 1)
+// and writes no depth. The next dkp_bind writes every state again.
+void dkp_background(void *command) {
+    Command *cmd = command;
+    if (!require(cmd, cmd->in_pass) || !begin(cmd, 64))
+        return;
+    DkDepthStencilState state;
+    dkDepthStencilStateDefaults(&state);
+    state.depthTestEnable = true;
+    state.depthWriteEnable = false;
+    state.stencilTestEnable = false;
+    state.depthCompareOp = DkCompareOp_Lequal;
+    dkCmdBufBindDepthStencilState(cmd->buffer, &state);
+    cmd->bound = NULL;
+}
+
 void dkp_stencil_reference(void *command, uint32_t reference) {
     Command *cmd = command;
     if (!begin(cmd, 16))

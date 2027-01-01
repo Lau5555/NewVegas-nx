@@ -3,7 +3,7 @@
 //! `engine-typed/src/ai/botin.rs` y el dibujo en `d3d9-wgpu`. La idea es la de QuickLootEE (MIT) y QuickLoot IE
 //! (GPL-3.0); el código es propio.
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Cuántas filas se ven a la vez y cuántas letras entran de cada nombre.
@@ -61,7 +61,7 @@ static ROTULOS: Mutex<Rotulos> = Mutex::new(Rotulos {
     abrir: "Right: Open",
     vacio: "Empty",
 });
-static ACTUAL: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+static ACTUAL: Mutex<Option<(Instant, Arc<str>)>> = Mutex::new(None);
 static TAPADOS: AtomicU32 = AtomicU32::new(0);
 static TAPADO: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -75,10 +75,13 @@ pub fn rotulos() -> Rotulos {
 
 /// El texto que se dibuja; `None`, nada.
 pub fn publicar(texto: Option<String>) {
-    *ACTUAL.lock().unwrap_or_else(PoisonError::into_inner) = texto.map(|t| (Instant::now(), t));
+    *ACTUAL.lock().unwrap_or_else(PoisonError::into_inner) = texto.map(|t| (Instant::now(), t.into()));
 }
 
-pub fn actual() -> Option<String> {
+pub fn actual() -> Option<Arc<str>> {
+    if let Some(texto) = crate::inventario::ayuda() {
+        return Some(texto);
+    }
     let guarda = ACTUAL.lock().unwrap_or_else(PoisonError::into_inner);
     let (cuando, texto) = guarda.as_ref()?;
     (cuando.elapsed() < VIGENCIA).then(|| texto.clone())

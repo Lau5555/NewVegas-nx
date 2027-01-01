@@ -19,7 +19,7 @@ pub(crate) fn en(texto: &Texto, lengua: Option<Lengua>) -> &'static str {
 }
 
 /// En el orden de `mando_mano::comodidad::Opcion`.
-pub(crate) const COMODIDAD: [Texto; 32] = [
+pub(crate) const COMODIDAD: [Texto; 33] = [
     [
         "Usa los menús tocando la pantalla en modo portátil.",
         "Utilise les menus en touchant l'écran en mode portable.",
@@ -208,6 +208,13 @@ pub(crate) const COMODIDAD: [Texto; 32] = [
         "Mostra questa spiegazione dell'opzione scelta.",
         "Zeigt diese Erklärung zur gewählten Option.",
         "Shows this explanation of the selected option.",
+    ],
+    [
+        "En los objetos del Pip-Boy, L3 cambia el orden de la lista y R3 busca por nombre.",
+        "Dans les objets du Pip-Boy, L3 change le tri de la liste et R3 cherche par nom.",
+        "Negli oggetti del Pip-Boy, L3 cambia l'ordine della lista e R3 cerca per nome.",
+        "Bei den Pip-Boy-Gegenständen ändert L3 die Sortierung, R3 sucht nach Namen.",
+        "In the Pip-Boy items, L3 changes the list order and R3 searches by name.",
     ],
     [
         "Hace vibrar el mando elegido para encontrarlo.",

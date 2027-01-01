@@ -13,6 +13,7 @@ mod acople;
 pub mod hoja;
 pub mod atajos;
 pub mod botin;
+pub mod inventario;
 pub mod botones;
 pub mod brazo;
 pub mod cambio;

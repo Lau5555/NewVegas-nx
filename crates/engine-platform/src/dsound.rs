@@ -1017,7 +1017,7 @@ pub struct Sound {
     // An address is only a hint. Never keep an extra sample block alive between unlocks.
     share_pcm: Option<bool>,
     last_read_buffer: Option<u32>,
-    /// `NVSW_SONIDO_IGUAL=1`: a setting that changes nothing heard does not touch the voices ([`may_skip`]).
+    /// A setting that changes nothing heard does not touch the voices ([`may_skip`]); `NVSW_SONIDO_IGUAL=0`: it does.
     skip_same: Option<bool>,
     /// The settings that could be skipped and those that were (told now and then on the log).
     skips: (u32, u32),
@@ -5069,7 +5069,8 @@ fn deferred(apply: u32) -> bool {
     apply == DS3D_DEFERRED
 }
 
-/// Whether a setting that changes nothing heard may leave the voices alone (`NVSW_SONIDO_IGUAL=1`). A playing
+/// Whether a setting that changes nothing heard may leave the voices alone (`NVSW_SONIDO_IGUAL=0`: never; the
+/// volumes and places set for every sound went from 5 % of main's time in a fight to 2 %, b290). A playing
 /// buffer's voice is brought up to date by every change of its own or the listener's settings, so with the same
 /// settings the 3D stage answers what the voice has. Only with the second converter on (before, a refresh may turn it
 /// on), on a real output that is not lost.
@@ -5077,7 +5078,7 @@ fn may_skip(e: &mut Engine) -> bool {
     let sound = &mut state!(e).sound;
     *sound
         .skip_same
-        .get_or_insert_with(|| std::env::var("NVSW_SONIDO_IGUAL").is_ok_and(|v| v.trim() == "1"))
+        .get_or_insert_with(|| std::env::var("NVSW_SONIDO_IGUAL").map_or(true, |v| v.trim() != "0"))
         && sound.apl
         && sound.virtual_out.is_none()
         && sound.lost.is_none()
@@ -7648,8 +7649,8 @@ mod tests {
         assert_eq!(run(true), free);
     }
 
-    /// `NVSW_SONIDO_IGUAL=1`: skipping the settings that change nothing heard gives, bit by bit, the same mix and the
-    /// same playing voices, with sounds that move, start and stop and a listener that moves at once or by its commit.
+    /// Without `NVSW_SONIDO_IGUAL=0`: skipping the settings that change nothing heard gives, bit by bit, the same mix
+    /// and the same playing voices, with sounds that move, start and stop and a listener that moves at once or by its commit.
     #[test]
     fn settings_that_change_nothing_can_be_skipped() {
         let run = |skip: bool, seed: u32| {

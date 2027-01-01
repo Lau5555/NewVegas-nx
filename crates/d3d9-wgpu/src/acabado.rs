@@ -16,8 +16,8 @@ use crate::frame_rate::Finish;
 use crate::fxhash::Map;
 
 /// Los números que lee [`SHADER`]: tamaño del punto, suavizado y nitidez; después el tinte y la
-/// saturación; al final, el contraste.
-pub(crate) const PARAMS: usize = 12;
+/// saturación; el contraste y los de «Comodidad»; al final, qué partes hacen falta.
+pub(crate) const PARAMS: usize = 16;
 
 /// Cuánto resta cada vecino en cada nivel de nitidez.
 const SHARPNESS: [f32; 4] = [0.0, 0.05, 0.09, 0.14];
@@ -33,12 +33,16 @@ const STYLES: [[f32; 5]; 4] = [
     [1.0, 1.0, 1.0, 1.0, 0.3],
 ];
 
-pub(crate) fn params(finish: Finish, (width, height): (u32, u32)) -> [f32; PARAMS] {
-    let [r, g, b, saturation, contrast] = STYLES[usize::from(finish.color).min(STYLES.len() - 1)];
+/// `ramp`: el juego puso un brillo. Lo que no hace falta no se calcula en cada punto: daría el mismo
+/// color (3,5 ms de placa por cuadro en la b290 con todo puesto siempre).
+pub(crate) fn params(finish: Finish, (width, height): (u32, u32), ramp: bool) -> [f32; PARAMS] {
+    let style = STYLES[usize::from(finish.color).min(STYLES.len() - 1)];
+    let [r, g, b, saturation, contrast] = style;
+    let on = |yes: bool| f32::from(u8::from(yes));
     [
         1.0 / width.max(1) as f32,
         1.0 / height.max(1) as f32,
-        f32::from(u8::from(finish.fxaa)),
+        on(finish.fxaa),
         SHARPNESS[usize::from(finish.sharpness).min(SHARPNESS.len() - 1)],
         r,
         g,
@@ -48,11 +52,15 @@ pub(crate) fn params(finish: Finish, (width, height): (u32, u32)) -> [f32; PARAM
         f32::from(finish.brightness) * 0.18,
         f32::from(finish.contrast) * 0.1,
         0.0,
+        on(ramp),
+        on(style != STYLES[0]),
+        0.0,
+        0.0,
     ]
 }
 
 pub(crate) const SHADER: &str = "
-struct Params { size: vec4<f32>, tint: vec4<f32>, more: vec4<f32> }
+struct Params { size: vec4<f32>, tint: vec4<f32>, more: vec4<f32>, parts: vec4<f32> }
 @group(0) @binding(0) var t: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
 @group(0) @binding(2) var<uniform> p: Params;
@@ -77,38 +85,49 @@ fn at(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(t, s, uv, 0.0).rgb
         let a1 = at(v.uv + vec2<f32>(d.x, -d.y));
         let a2 = at(v.uv + vec2<f32>(-d.x, d.y));
         let a3 = at(v.uv + d);
-        let l = vec4<f32>(luma(a0), luma(a1), luma(a2), luma(a3));
-        let lm = luma(m);
-        let low = min(lm, min(min(l.x, l.y), min(l.z, l.w)));
-        let high = max(lm, max(max(l.x, l.y), max(l.z, l.w)));
-        let lo = min(m, min(min(a0, a1), min(a2, a3)));
-        let hi = max(m, max(max(a0, a1), max(a2, a3)));
-        let room = sqrt(saturate(min(lo, vec3<f32>(1.0) - hi) / max(hi, vec3<f32>(0.001))));
-        let k = room * p.size.w;
-        c = saturate((m - (a0 + a1 + a2 + a3) * k) / (vec3<f32>(1.0) - 4.0 * k));
-        // El grano de una textura cambia sin rumbo; un borde, hacia un lado. Sólo el borde se suaviza.
-        let across = vec2<f32>((l.z + l.w) - (l.x + l.y), (l.x + l.z) - (l.y + l.w));
-        let range = high - low;
-        let edge = smoothstep(0.2, 0.7, max(abs(across.x), abs(across.y)) / max(range, 0.001))
-            * smoothstep(0.05, 0.15, range);
-        if (p.size.z > 0.0 && edge > 0.0) {
-            let soft = max((l.x + l.y + l.z + l.w) * 0.03125, 0.0078125);
-            let along = clamp(across / (min(abs(across.x), abs(across.y)) + soft),
-                vec2<f32>(-8.0), vec2<f32>(8.0)) * d;
-            let near = 0.5 * (at(v.uv - along / 6.0) + at(v.uv + along / 6.0));
-            let wide = 0.5 * near + 0.25 * (at(v.uv - along * 0.5) + at(v.uv + along * 0.5));
-            let lw = luma(wide);
-            c = mix(c, select(wide, near, lw < low || lw > high), edge);
+        if (p.size.w > 0.0) {
+            let lo = min(m, min(min(a0, a1), min(a2, a3)));
+            let hi = max(m, max(max(a0, a1), max(a2, a3)));
+            let room = sqrt(saturate(min(lo, vec3<f32>(1.0) - hi) / max(hi, vec3<f32>(0.001))));
+            let k = room * p.size.w;
+            c = saturate((m - (a0 + a1 + a2 + a3) * k) / (vec3<f32>(1.0) - 4.0 * k));
+        }
+        if (p.size.z > 0.0) {
+            let l = vec4<f32>(luma(a0), luma(a1), luma(a2), luma(a3));
+            let lm = luma(m);
+            let low = min(lm, min(min(l.x, l.y), min(l.z, l.w)));
+            let high = max(lm, max(max(l.x, l.y), max(l.z, l.w)));
+            let range = high - low;
+            // Por debajo de esto el borde vale cero: casi toda la imagen termina acá.
+            if (range > 0.05) {
+                // El grano de una textura cambia sin rumbo; un borde, hacia un lado. Sólo el borde se suaviza.
+                let across = vec2<f32>((l.z + l.w) - (l.x + l.y), (l.x + l.z) - (l.y + l.w));
+                let edge = smoothstep(0.2, 0.7, max(abs(across.x), abs(across.y)) / range)
+                    * smoothstep(0.05, 0.15, range);
+                if (edge > 0.0) {
+                    let soft = max((l.x + l.y + l.z + l.w) * 0.03125, 0.0078125);
+                    let along = clamp(across / (min(abs(across.x), abs(across.y)) + soft),
+                        vec2<f32>(-8.0), vec2<f32>(8.0)) * d;
+                    let near = 0.5 * (at(v.uv - along / 6.0) + at(v.uv + along / 6.0));
+                    let wide = 0.5 * near + 0.25 * (at(v.uv - along * 0.5) + at(v.uv + along * 0.5));
+                    let lw = luma(wide);
+                    c = mix(c, select(wide, near, lw < low || lw > high), edge);
+                }
+            }
         }
     }
-    c = c * p.tint.rgb;
-    c = saturate(mix(vec3<f32>(luma(c)), c, p.tint.w));
-    c = mix(c, c * c * (vec3<f32>(3.0) - 2.0 * c), p.more.x);
+    if (p.parts.y > 0.0) {
+        c = c * p.tint.rgb;
+        c = saturate(mix(vec3<f32>(luma(c)), c, p.tint.w));
+        c = mix(c, c * c * (vec3<f32>(3.0) - 2.0 * c), p.more.x);
+    }
     // Brillo (una curva: el negro y el blanco no se mueven) y contraste, los de la página «Comodidad».
     if (p.more.y != 0.0 || p.more.z != 0.0) {
         c = pow(c, vec3<f32>(exp2(-p.more.y)));
         c = saturate((c - vec3<f32>(0.5)) * (1.0 + p.more.z) + vec3<f32>(0.5));
     }
+    // Sin un brillo del juego la tabla devuelve el mismo nivel.
+    if (p.parts.x <= 0.0) { return vec4<f32>(saturate(c), whole.a); }
     let k = min(vec3<u32>(round(saturate(c) * 255.0)), vec3<u32>(255u));
     let w = vec3<u32>(ramp[k.r].x, ramp[k.g].y, ramp[k.b].z);
     let level = (w * 255u + vec3<u32>(32767u)) / vec3<u32>(65535u);
@@ -213,7 +232,7 @@ impl Acabado {
             .entry(format)
             .or_insert_with(|| pipeline(device, &self.layout, format))
             .clone();
-        let wanted = params(finish, size);
+        let wanted = params(finish, size, ramp.is_some());
         if self.params.as_ref().is_none_or(|(now, _)| *now != wanted) {
             let bytes: Vec<u8> = wanted.iter().flat_map(|v| v.to_le_bytes()).collect();
             self.params = Some((wanted, uniform(device, &bytes)));
@@ -307,9 +326,11 @@ mod tests {
     #[test]
     fn off_changes_nothing() {
         assert_eq!(
-            params(Finish::default(), (1280, 720))[2..],
-            [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+            params(Finish::default(), (1280, 720), false)[2..],
+            [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         );
+        // Lo que se saltea sin brillo del juego: la tabla pareja devuelve cada nivel como estaba.
+        assert!((0..256u32).all(|k| (k * 257 * 255 + 32767) / 65535 == k));
         let ramp = plain_ramp();
         assert_eq!(ramp.len(), 4096);
         assert_eq!(ramp[255 * 16..255 * 16 + 4], 65535u32.to_le_bytes());
@@ -318,7 +339,7 @@ mod tests {
     #[test]
     fn brightness_and_contrast_keep_black_and_white_apart() {
         for (brightness, contrast) in [(-2, 0), (2, 0), (0, -2), (0, 2)] {
-            let p = params(Finish { brightness, contrast, ..Finish::default() }, (1280, 720));
+            let p = params(Finish { brightness, contrast, ..Finish::default() }, (1280, 720), false);
             assert_eq!(p[9].total_cmp(&0.0) as i8, brightness.signum());
             assert_eq!(p[10].total_cmp(&0.0) as i8, contrast.signum());
             assert!(p[10] > -0.5 && p[9].abs() < 0.5);
@@ -339,6 +360,6 @@ mod tests {
             color: 3,
             ..Finish::default()
         };
-        assert_eq!(params(much, (1, 1)), params(most, (1, 1)));
+        assert_eq!(params(much, (1, 1), true), params(most, (1, 1), true));
     }
 }

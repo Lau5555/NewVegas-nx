@@ -327,13 +327,28 @@ pub fn bone_matrices(
         let mut bone = 0u32;
         // Los brazos de primera persona cortados pasando el codo (modo inmersivo); en las demás mallas, `None`.
         let corte = Anclas::de((0..bones).map(|bone| packet::bone_node(e, bone_list, bone)));
+        let piel = crate::quietos::matrices::Piel::nueva(
+            e, skin, data, registers == 3 && skip_world != 0 && corte.is_none() && bones != 0,
+            || [0, 4, 8].map(|i| capture::own_at::<u32>(e, ORIGIN + i)),
+        );
         while bone < bones {
             let node = packet::bone_node(e, bone_list, bone);
+            let mut pendiente = None;
+            let mut listas = None;
             if let Some(como) = corte.and_then(|corte| corte.para(node)) {
                 cortar(e, node, como, product, bind);
             } else {
-                capture::image(e, node, from, to, |e, node| {
-                    compose(e, node.wrapping_add(0x68), product, bind);
+                capture::image(e, node, from, to, |e, imagen| {
+                    if let Some(piel) = &piel {
+                        match piel.buscar(e, node, imagen, bind) {
+                            Ok(filas) => {
+                                listas = Some(filas);
+                                return;
+                            }
+                            Err(p) => pendiente = Some(p),
+                        }
+                    }
+                    compose(e, imagen.wrapping_add(0x68), product, bind);
                 });
             }
             let node = packet::bone_node(e, bone_list, bone);
@@ -371,8 +386,13 @@ pub fn bone_matrices(
                         )
                     );
                 }
+            } else if let Some(filas) = listas {
+                e.mem.write(rows.wrapping_sub(0x20), &filas);
             } else {
                 write_rows(e, rows, product);
+                if let (Some(piel), Some(p)) = (&piel, pendiente) {
+                    piel.guardar(e, rows.wrapping_sub(0x20), p);
+                }
             }
             bind = bind.wrapping_add(0x4c);
             bone += 1;

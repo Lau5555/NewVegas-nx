@@ -1,5 +1,6 @@
 //! Solo en el recorrido serial de un actor. Nunca se omiten sus controladores, eventos,
 //! cambios de equipo, luces o visibilidad. Se reutiliza aritmetica, no el recorrido.
+pub(crate) mod matrices;
 mod tabla;
 
 use engine_core::{args, Engine};
@@ -58,6 +59,7 @@ pub(crate) fn cuadro() {
         aviso(&PRODUCTOS, "esqueleto", m);
         aviso(&CAJAS, "cajas", m);
     }
+    matrices::informar();
 }
 
 pub(crate) fn vaciar() {
@@ -65,6 +67,7 @@ pub(crate) fn vaciar() {
     POSES.vaciar();
     MUNDOS.vaciar();
     LIMITES.vaciar();
+    matrices::vaciar();
 }
 
 fn mundo() -> u64 {

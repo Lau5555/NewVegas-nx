@@ -19,14 +19,16 @@ const MINIMA: f32 = 90.0;
 /// A cuántos puede tocar un golpe.
 pub const TOCADOS: usize = 4;
 
-/// Alguien a quien se le puede pegar: una columna desde los pies.
+/// Alguien a quien se le puede pegar: una columna desde los pies, o alguien tendido.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cuerpo {
     pub quien: u32,
-    /// Desde el ojo del jugador.
+    /// De una punta a la otra, desde el ojo del jugador.
     pub pies: Vec3,
-    pub alto: f32,
+    pub cabeza: Vec3,
     pub radio: f32,
+    /// En el piso: la hoja se estira hasta él aunque quede más lejos que el alcance de costado.
+    pub tendido: bool,
 }
 
 impl Cuerpo {
@@ -38,7 +40,23 @@ impl Cuerpo {
         }
         let medio = medio.clamp(8.0, esfera.max(8.0));
         let radio = (esfera * esfera - medio * medio).max(0.0).sqrt().clamp(18.0, 90.0);
-        Some(Self { quien, pies, alto: medio * 2.0, radio })
+        let cabeza = [pies[0], pies[1], pies[2] + medio * 2.0];
+        Some(Self { quien, pies, cabeza, radio, tendido: false })
+    }
+
+    /// Un cadáver, de la cadera a la cabeza. Sin esos huesos, las dos puntas son el mismo lugar.
+    pub fn tendido(quien: u32, cadera: Vec3, cabeza: Vec3, radio: f32) -> Option<Self> {
+        let sirve = cadera.iter().chain(&cabeza).chain([&radio]).all(|v| v.is_finite());
+        let radio = radio.clamp(18.0, 60.0);
+        sirve.then_some(Self { quien, pies: cadera, cabeza, radio, tendido: true })
+    }
+
+    /// El punto del cuerpo más cercano al ojo, en el plano del piso o en el espacio.
+    fn lejos(&self, en_el_piso: bool) -> f32 {
+        let plano = |v: Vec3| if en_el_piso { [v[0], v[1], 0.0] } else { v };
+        let (a, d) = (plano(self.pies), plano(resta(self.cabeza, self.pies)));
+        let t = (-punto(a, d) / punto(d, d).max(1e-6)).clamp(0.0, 1.0);
+        largo(std::array::from_fn(|i| a[i] + d[i] * t))
     }
 }
 
@@ -57,10 +75,12 @@ pub struct Hoja {
     camino: Vec<Tramo>,
     queda: f32,
     tocados: Vec<u32>,
+    /// Va de punta: alcanza con que apunte al cuerpo en cualquier momento del golpe.
+    de_punta: bool,
 }
 
 impl Hoja {
-    pub const QUIETA: Hoja = Hoja { camino: Vec::new(), queda: 0.0, tocados: Vec::new() };
+    pub const QUIETA: Hoja = Hoja { camino: Vec::new(), queda: 0.0, tocados: Vec::new(), de_punta: false };
 
     pub fn soltar(&mut self) {
         *self = Self::QUIETA;
@@ -85,6 +105,19 @@ impl Hoja {
     pub fn empezar(&mut self) {
         self.queda = DESPUES_MS;
         self.tocados.clear();
+    }
+
+    pub fn poner_de_punta(&mut self, si: bool) {
+        self.de_punta = si;
+    }
+
+    /// Dónde le da la hoja a alguien que acaba de tocar: el lugar del cuerpo más cercano a ella.
+    pub fn donde(&self, c: &Cuerpo, alcance: f32) -> Vec3 {
+        let Some(t) = self.camino.last() else {
+            return entre(c.pies, c.cabeza, 0.5);
+        };
+        let punta = t.punta.map(|v| v * estirar(t.punta, c, alcance));
+        entre(c.pies, c.cabeza, juntos(t.mango.map(|v| v * 0.5), punta, c.pies, c.cabeza)[1])
     }
 
     pub fn pegando(&self) -> bool {
@@ -117,7 +150,7 @@ impl Hoja {
             }
         }
         // Una estocada no barre: alcanza con que la hoja apunte al cuerpo.
-        let ultimo = if empieza { self.camino.last().copied() } else { None };
+        let ultimo = if empieza || self.de_punta { self.camino.last().copied() } else { None };
         if let Some(b) = ultimo {
             for c in cuerpos {
                 if self.tocados.len() >= hasta.min(TOCADOS) {
@@ -146,31 +179,35 @@ fn pasa(a: &Tramo, b: &Tramo, c: &Cuerpo, alcance: f32) -> bool {
 
 /// Cuánto hay que alejar la hoja del ojo para que la punta llegue al cuerpo, o al alcance del arma.
 fn estirar(punta: Vec3, c: &Cuerpo, alcance: f32) -> f32 {
-    let lejos = c.pies[0].hypot(c.pies[1]).min(alcance + c.radio);
+    let lejos = if c.tendido { c.lejos(false) } else { c.lejos(true).min(alcance + c.radio) };
     (lejos / largo(punta).max(1.0)).max(1.0)
 }
 
 fn toca(mango: Vec3, punta: Vec3, c: &Cuerpo, alcance: f32) -> bool {
-    if c.pies[0].hypot(c.pies[1]) - c.radio > alcance {
+    if c.lejos(true) - c.radio > alcance {
         return false;
     }
     let k = estirar(punta, c, alcance);
     // Desde el antebrazo: a alguien pegado al jugador la hoja lo pasa.
     let [de, a] = [mango.map(|v| v * 0.5), punta.map(|v| v * k)];
-    let cabeza = [c.pies[0], c.pies[1], c.pies[2] + c.alto];
-    entre_segmentos(de, a, c.pies, cabeza) <= c.radio + GROSOR
+    entre_segmentos(de, a, c.pies, c.cabeza) <= c.radio + GROSOR
 }
 
 /// Lo más cerca que pasan dos segmentos.
 fn entre_segmentos(p: Vec3, q: Vec3, r: Vec3, s: Vec3) -> f32 {
+    let [u, v] = juntos(p, q, r, s);
+    largo(resta(entre(p, q, u), entre(r, s, v)))
+}
+
+/// En qué parte de cada uno están más cerca.
+fn juntos(p: Vec3, q: Vec3, r: Vec3, s: Vec3) -> [f32; 2] {
     let (d, f, w) = (resta(q, p), resta(s, r), resta(p, r));
     let (a, e) = (punto(d, d).max(1e-6), punto(f, f).max(1e-6));
     let (b, c, g) = (punto(d, f), punto(d, w), punto(f, w));
     let junto = a * e - b * b;
     let u = if junto > 1e-6 { ((b * g - c * e) / junto).clamp(0.0, 1.0) } else { 0.0 };
     let v = ((b * u + g) / e).clamp(0.0, 1.0);
-    let u = ((b * v - c) / a).clamp(0.0, 1.0);
-    largo(std::array::from_fn(|i| w[i] + d[i] * u - f[i] * v))
+    [((b * v - c) / a).clamp(0.0, 1.0), v]
 }
 
 fn punto(a: Vec3, b: Vec3) -> f32 {
@@ -258,6 +295,49 @@ mod pruebas {
         h.mover(hacia(0.0, 30.0), hacia(0.0, 75.0), 33.0);
         h.empezar();
         assert_eq!(h.tocar(&uno, 100.0, true, TOCADOS), [5]);
+    }
+
+    #[test]
+    fn un_cadaver_recibe_mirandolo_y_no_mirando_al_frente() {
+        // Tendido de costado, 70 adelante y 95 más abajo que el ojo.
+        let caido = Cuerpo::tendido(4, [-25.0, 70.0, -95.0], [30.0, 70.0, -98.0], 25.0).unwrap();
+        let pasar = |baja: f32| {
+            let mut h = Hoja::QUIETA;
+            h.mover([-20.0, 25.0, baja * 0.4], [-45.0, 55.0, baja], 33.0);
+            h.mover([20.0, 25.0, baja * 0.4], [45.0, 55.0, baja], 33.0);
+            h.empezar();
+            (h.tocar(&[caido], 100.0, true, TOCADOS), h.donde(&caido, 100.0))
+        };
+        assert!(pasar(-10.0).0.is_empty());
+        let (tocados, donde) = pasar(-70.0);
+        assert_eq!(tocados, [4]);
+        assert!((donde[1] - 70.0).abs() < 1.0 && (-25.0..=30.0).contains(&donde[0]), "{donde:?}");
+        let lejos = Cuerpo::tendido(4, [-25.0, 190.0, -95.0], [30.0, 190.0, -98.0], 25.0).unwrap();
+        let mut h = Hoja::QUIETA;
+        h.mover([0.0, 25.0, -12.0], [0.0, 60.0, -30.0], 33.0);
+        h.empezar();
+        assert!(h.tocar(&[lejos], 100.0, true, TOCADOS).is_empty());
+        assert!(Cuerpo::tendido(4, [f32::NAN; 3], [0.0; 3], 20.0).is_none());
+    }
+
+    #[test]
+    fn de_punta_pega_cuando_la_hoja_termina_de_apuntar() {
+        let uno = [persona(5, 90.0, 0.0)];
+        let pegar = |de_punta: bool| {
+            let mut h = Hoja::QUIETA;
+            h.mover(hacia(40.0, 30.0), hacia(40.0, 60.0), 33.0);
+            h.empezar();
+            assert!(h.tocar(&uno, 100.0, true, TOCADOS).is_empty());
+            for g in [39.0, 20.0, 19.5, 19.0] {
+                h.mover(hacia(g, 30.0), hacia(g, 60.0), if g == 20.0 { 200.0 } else { 33.0 });
+            }
+            h.poner_de_punta(de_punta);
+            h.mover(hacia(0.5, 30.0), hacia(0.5, 60.0), 200.0);
+            h.empezar();
+            h.tocar(&uno, 100.0, false, TOCADOS)
+        };
+        assert_eq!(pegar(true), [5]);
+        assert!(pegar(false).is_empty());
     }
 
     #[test]

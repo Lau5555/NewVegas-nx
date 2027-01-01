@@ -408,6 +408,45 @@ pub fn a_mano(e: &mut Engine, actor: u32, range: f32, hasta: usize) -> Vec<u32> 
     cerca
 }
 
+/// Los cadáveres a menos de `range` de `actor`, los vea o no: el golpe del juego se frena en lo que haya.
+pub fn cadaveres(e: &mut Engine, actor: u32, range: f32, hasta: usize) -> Vec<u32> {
+    let mut cerca = Vec::new();
+    let list = typed_call!(
+        engine_core::typed::shared::FAMILY,
+        0x0071_7e50,
+        engine_core::typed::shared::address_plus_4(e, PROCESS_OWNER)
+    )
+    .into_ret()
+    .u32();
+    let count = typed_call!(
+        crate::process::FAMILY,
+        0x005b_e5c0,
+        crate::process::array::level_tail(e, crate::word_as(list), crate::word_as(0u32))
+    )
+    .into_ret()
+    .u32();
+    for index in 0..count {
+        if cerca.len() >= hasta {
+            break;
+        }
+        let candidate = typed_call!(
+            crate::dispatch::FAMILY,
+            0x0096_8670,
+            crate::dispatch::refs::array_item(e, crate::word_as(list), crate::word_as(index))
+        )
+        .into_ret()
+        .u32();
+        if candidate != 0
+            && e.vcall(candidate, 0x100, &[]).u8() != 0
+            && e.vcall(candidate, 0x22c, &args![0u32]).u8() != 0
+            && in_range(e, actor, candidate, candidate, range)
+        {
+            cerca.push(candidate);
+        }
+    }
+    cerca
+}
+
 /// This module's functions by address.
 pub fn funcs() -> Vec<(u32, AbiFn)> {
     vec![entry!(0x009a_60e0, fn_009a60e0(u32, f32) -> u32)]

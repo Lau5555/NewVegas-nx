@@ -648,6 +648,24 @@ fn play_impact_sound(
     );
 }
 
+/// A dónde va el próximo golpe del jugador, en el mundo, en lugar de a donde mira.
+static GOLPE_APUNTADO: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+/// Lo que el golpe sigue de largo, para no quedarse corto.
+const DE_LARGO: f32 = 25.0;
+
+/// Para el golpe que sigue; `None` lo deja como siempre.
+pub fn apuntar_el_golpe(donde: Option<[f32; 3]>) {
+    *GOLPE_APUNTADO.lock().unwrap_or_else(|v| v.into_inner()) = donde;
+}
+
+/// La dirección y el largo desde el ojo, si el golpe va apuntado. Vale una sola vez.
+fn hacia_el_golpe(ojo: [f32; 3]) -> Option<([f32; 3], f32)> {
+    let donde = GOLPE_APUNTADO.lock().unwrap_or_else(|v| v.into_inner()).take()?;
+    let va: [f32; 3] = std::array::from_fn(|i| donde[i] - ojo[i]);
+    let lejos = va.iter().map(|v| v * v).sum::<f32>().sqrt();
+    (lejos.is_finite() && lejos > 1.0).then(|| (va.map(|v| v / lejos), lejos + DE_LARGO))
+}
+
 // Typed from 008ae660
 /// The melee swing of the actor (`thiscall`, `RET 4`, `AL`): true when it hit something.
 /// `power_attack` asks for the power attack's multiplier.
@@ -751,6 +769,15 @@ pub fn melee_swing(e: &mut Engine, this: Ptr, power_attack: u8) -> bool {
             0x008a_ff80,
             eye_vector(e, this, Ptr::new(eye_position), Ptr::new(eye_direction), 0)
         );
+        // No es del original: con los mandos, el golpe a un cadáver va a donde pasó la hoja.
+        if actor == e.mem.u32(PLAYER) {
+            if let Some((hacia, largo)) = hacia_el_golpe([0u32, 4, 8].map(|i| e.mem.f32(eye_position + i))) {
+                for (i, v) in [0u32, 4, 8].into_iter().zip(hacia) {
+                    e.mem.set_u32(eye_direction + i, v.to_bits());
+                }
+                range = f32::from_bits(range).max(largo).to_bits();
+            }
+        }
         typed_call!(
             crate::havok::FAMILY,
             0x0062_6d20,

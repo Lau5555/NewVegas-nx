@@ -24,6 +24,7 @@ pub mod maneras;
 pub mod mensajes;
 pub mod opciones;
 pub mod posturas;
+pub mod punta;
 pub mod radio;
 pub mod recorte;
 pub mod reporte;
@@ -45,6 +46,9 @@ const GRADO: f32 = PI / 180.0;
 pub const LIMITE: Angulos = [24.0 * GRADO, 18.0 * GRADO];
 /// Lo que se le suma a [`LIMITE`] al golpear o tirar.
 const AMPLIO: f32 = 0.6;
+/// Cuánto tarda en sumarse y en irse con un arma de una mano.
+const AMPLIAR_MS: f32 = 60.0;
+const ACHICAR_MS: f32 = 300.0;
 /// Más allá de esto la mano está descansando, no apuntando: el arma vuelve al centro. El brazo se
 /// descansa hacia abajo; hacia arriba se le da más lugar.
 const DESCANSO_GIRO: f32 = 75.0 * GRADO;
@@ -123,6 +127,8 @@ pub struct Mano {
     de_mas: f32,
     /// Lo que se agranda [`LIMITE`]: un golpe es más amplio que apuntar.
     alcance_de_mas: f32,
+    /// La vista empieza a girar donde lo haría con ese límite, aunque ahora el arma no llegue tan lejos.
+    vista_de_mas: f32,
     /// Lo que la otra mano corre el apuntado, y si las dos sostienen el arma.
     de_la_otra: Angulos,
     acopladas: bool,
@@ -235,6 +241,19 @@ impl Mano {
     /// Con `amplio` la mano llega más lejos: para golpear y tirar, no para apuntar.
     pub fn poner_amplio(&mut self, amplio: bool) {
         self.alcance_de_mas = if amplio { AMPLIO } else { 0.0 };
+        self.vista_de_mas = self.alcance_de_mas;
+    }
+
+    /// Un arma de una mano llega más lejos sólo mientras pega: quieta allá se iba de la pantalla. Vuelve de a
+    /// poco. Va después de [`poner_amplio`](Self::poner_amplio).
+    fn poner_amplio_al_pegar(&mut self, antes: f32, pegando: bool, ms: f32) {
+        let paso = AMPLIO * ms.max(0.0);
+        self.alcance_de_mas = if pegando {
+            (antes + paso / AMPLIAR_MS).min(AMPLIO)
+        } else {
+            (antes - paso / ACHICAR_MS).max(0.0)
+        };
+        self.vista_de_mas = AMPLIO;
     }
 
     /// Lo que pone la otra mano en un arma larga. Dura hasta que se cambie.
@@ -306,6 +325,7 @@ impl Mano {
         // El pulso se filtra sobre la mano, antes de la sensibilidad: así se siente igual con cualquiera.
         let por_grado = self.por_grado();
         let alcance = 1.0 + self.alcance_de_mas;
+        let alcance_de_la_vista = 1.0 + self.vista_de_mas;
         // El arma va a donde apuntan las dos; `giro` y `cabeceo` son de ésta.
         let [apunta_giro, apunta_cabeceo] =
             [giro + self.de_la_otra[0], (cabeceo + self.de_la_otra[1]) * self.ajustes.vertical()];
@@ -324,8 +344,8 @@ impl Mano {
             [0.0; 2]
         } else {
             [
-                camara(apunta_giro * por_grado / alcance, 0),
-                camara(apunta_cabeceo * por_grado / alcance, 1),
+                camara(apunta_giro * por_grado / alcance_de_la_vista, 0),
+                camara(apunta_cabeceo * por_grado / alcance_de_la_vista, 1),
             ]
             .map(|v| v * self.ajustes.vista())
         };

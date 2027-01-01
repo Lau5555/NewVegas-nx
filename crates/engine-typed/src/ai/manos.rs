@@ -14,6 +14,7 @@ use mando_mano::gestos::{self, Arma, Fuerza};
 use mando_mano::hoja::{self, Cuerpo, Hoja};
 use mando_mano::maneras;
 use mando_mano::opciones::Cuando;
+use mando_mano::punta;
 use mando_mano::recorte;
 use mando_mano::sujetar::{self, Mano};
 use mando_mano::{Angulos, Mat3, Vec3};
@@ -97,9 +98,11 @@ struct Puesto {
     codos: [bool; 2],
     /// Los dedos de la izquierda, cerrados sobre lo agarrado.
     dedos: bool,
+    /// La mano derecha, girada para que la hoja vaya de punta.
+    punta: bool,
 }
 static PUESTO: Mutex<Puesto> =
-    Mutex::new(Puesto { arma: None, brazo: false, derecho: false, codos: [false; 2], dedos: false });
+    Mutex::new(Puesto { arma: None, brazo: false, derecho: false, codos: [false; 2], dedos: false, punta: false });
 /// A quién sujeta la izquierda.
 static SUJETO: Mutex<Mano> = Mutex::new(Mano::Abierta);
 /// Cuánto está cerrada la mano izquierda.
@@ -131,6 +134,12 @@ const ESFERA: u32 = 0x20;
 const LARGO: std::ops::RangeInclusive<f32> = 8.0..=160.0;
 /// Los milisegundos sin cuadros con los que un golpe a medias se olvida.
 const CORTE: f32 = 400.0;
+/// La punta y el medio de un cadáver, y lo ancho del torso.
+const CADERA: &[u8] = b"Bip01 Pelvis\0";
+const CABEZA: &[u8] = b"Bip01 Head\0";
+const GRUESO_DEL_TORSO: f32 = 22.0;
+/// Lo que un cuerpo caído puede estar corrido de donde el juego lo cuenta.
+const CUERPO_TENDIDO: f32 = 100.0;
 /// Cuántos se miran por golpe.
 const CERCANOS: usize = 8;
 
@@ -141,6 +150,8 @@ struct Barrido {
     fuerte: bool,
     /// A quiénes les puede pegar: se buscan una vez por golpe.
     cerca: Vec<u32>,
+    /// Los cadáveres, sólo si no hay nadie vivo a quien pegarle.
+    muertos: Vec<u32>,
     alcance: f32,
     hasta: usize,
     /// No había nadie enfrente: si tampoco toca a nadie, pega contra lo que haya.
@@ -151,6 +162,7 @@ static BARRIDO: Mutex<Barrido> = Mutex::new(Barrido {
     antes: None,
     fuerte: false,
     cerca: Vec::new(),
+    muertos: Vec::new(),
     alcance: 0.0,
     hasta: 0,
     contra_algo: false,
@@ -302,6 +314,7 @@ fn seguir_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> boo
             antes: None,
             fuerte: false,
             cerca: Vec::new(),
+            muertos: Vec::new(),
             alcance: 0.0,
             hasta: 0,
             contra_algo: false,
@@ -315,6 +328,7 @@ fn seguir_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> boo
     // Tras una carga o una pausa larga, los de la lista pueden no estar más.
     let seguia = b.hoja.pegando() && ms < CORTE;
     b.hoja.mover(mango, punta, ms);
+    b.hoja.poner_de_punta(arma.una_mano && gestos::punta() > 0.5);
     if seguia {
         pegar_con_la_hoja(e, this, &mut b, ojo, false);
         if !b.hoja.pegando() && !b.hoja.toco() && b.contra_algo {
@@ -340,6 +354,11 @@ fn empezar_el_barrido(e: &mut Engine, this: Ptr<PlayerCharacter>, fuerte: bool) 
     let mut cerca = super::run_009a6050::a_mano(e, this.addr(), alcance, CERCANOS);
     // A quien no pelea sólo se le pega si es el que está enfrente, como siempre.
     cerca.retain(|&otro| otro == primero || es_enemigo(e, this, otro));
+    let muertos = if primero == 0 && cerca.is_empty() {
+        super::run_009a6050::cadaveres(e, this.addr(), alcance + CUERPO_TENDIDO, CERCANOS)
+    } else {
+        Vec::new()
+    };
     let atraviesa =
         mando_mano::opciones::vigentes().atravesar && condicion(e, this) >= ATRAVIESA;
     typed_call!(
@@ -357,10 +376,15 @@ fn empezar_el_barrido(e: &mut Engine, this: Ptr<PlayerCharacter>, fuerte: bool) 
     };
     let mut b = BARRIDO.lock().unwrap_or_else(|v| v.into_inner());
     b.hoja.empezar();
-    (b.fuerte, b.cerca, b.alcance) = (fuerte, cerca, alcance);
+    (b.fuerte, b.cerca, b.muertos, b.alcance) = (fuerte, cerca, muertos, alcance);
     b.hasta = if atraviesa { hoja::TOCADOS } else { 1 };
     b.contra_algo = primero == 0;
-    let mut mio = Barrido { hoja: std::mem::take(&mut b.hoja), cerca: std::mem::take(&mut b.cerca), ..*b };
+    let mut mio = Barrido {
+        hoja: std::mem::take(&mut b.hoja),
+        cerca: std::mem::take(&mut b.cerca),
+        muertos: std::mem::take(&mut b.muertos),
+        ..*b
+    };
     drop(b);
     pegar_con_la_hoja(e, this, &mut mio, ojo, true);
     *BARRIDO.lock().unwrap_or_else(|v| v.into_inner()) = mio;
@@ -388,6 +412,44 @@ fn pegar_con_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>, b: &mut Barrido
                 0
             )
         );
+    }
+    if b.hoja.toco() {
+        return;
+    }
+    let mut tendidos = Vec::with_capacity(b.muertos.len());
+    for &otro in &b.muertos {
+        tendidos.extend(tendido(e, otro, ojo));
+    }
+    // Uno solo: el golpe a un cadáver es el del juego contra lo que tenga adelante, llevado hasta él.
+    let Some(&quien) = b.hoja.tocar(&tendidos, b.alcance, empieza, 1).first() else {
+        return;
+    };
+    if let Some(c) = tendidos.iter().find(|c| c.quien == quien) {
+        let donde = b.hoja.donde(c, b.alcance);
+        super::actor_melee::apuntar_el_golpe(Some(std::array::from_fn(|i| ojo[i] + donde[i])));
+        typed_call!(
+            FAMILY,
+            0x008a_e660,
+            super::actor_melee::melee_swing(e, crate::word_as(this), u8::from(b.fuerte))
+        );
+        super::actor_melee::apuntar_el_golpe(None);
+    }
+}
+
+/// Un cadáver, por sus huesos: la ficha puede haber quedado donde murió.
+fn tendido(e: &mut Engine, otro: u32, ojo: Vec3) -> Option<Cuerpo> {
+    let nodo = e.vcall(otro, 0x1d0, &args![]).u32();
+    let (centro, radio) = esfera(e, nodo)?;
+    let [cadera, cabeza] = [CADERA, CABEZA].map(|nombre| match buscar(e, nodo, nombre) {
+        0 => None,
+        hueso => Some(lugar_de(e, hueso)),
+    });
+    match (cadera, cabeza) {
+        (Some(a), Some(b)) => Cuerpo::tendido(otro, resta(a, ojo), resta(b, ojo), GRUESO_DEL_TORSO.min(radio)),
+        (uno, otra) => {
+            let medio = resta(uno.or(otra).unwrap_or(centro), ojo);
+            Cuerpo::tendido(otro, medio, medio, radio * 0.5)
+        }
     }
 }
 
@@ -1510,11 +1572,48 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     let brazo = izquierda.is_some() || codos[1];
     let dedos = cerrar_la_mano(e, this, lugar.is_some(), antes.dedos);
     recortar(e, this, codos[1] && agarrado.is_some());
-    anotar(Puesto { arma: Some(derecha), brazo, derecho, codos, dedos });
+    let punta = poner_de_punta(e, this, arma, derecha, antes.punta);
+    anotar(Puesto { arma: Some(derecha), brazo, derecho, codos, dedos, punta });
+}
+
+/// Gira la mano derecha, con el arma que lleva, hacia donde apunta. Dice si quedó girada.
+fn poner_de_punta(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma, hacia: Angulos, antes: bool) -> bool {
+    let parte = if arma.una_mano && arma.suelta { gestos::punta() } else { 0.0 };
+    if parte <= 0.0 && !antes {
+        return false;
+    }
+    let vista = primera_persona(e, this);
+    let mano = buscar(e, vista, MANO_DERECHA);
+    let giro = if parte > 0.0 { giro_de_la_punta(e, vista, mano, hacia, parte) } else { None };
+    if giro.is_some() || antes {
+        if let Some(mezcla) = mezcla_de(e, mano, giro.is_some()) {
+            poner_giro(e, mezcla, giro);
+            return giro.is_some();
+        }
+    }
+    false
+}
+
+fn giro_de_la_punta(e: &mut Engine, vista: u32, mano: u32, hacia: Angulos, parte: f32) -> Option<Mat3> {
+    let padre = if mano != 0 { e.mem.u32(mano + 0x18) } else { 0 };
+    if padre == 0 {
+        return None;
+    }
+    let arma = buscar(e, vista, NODO_DEL_ARMA);
+    let (centro, _) = esfera(e, arma)?;
+    // El arma cuelga de la mano: vista desde ella sale siempre para el mismo lado, esté girada o no.
+    let hoja = mando_mano::traer(leer(e, mano + 0x68), resta(centro, lugar_de(e, mano)));
+    let sin_girar = mando_mano::producto(leer(e, padre + 0x68), leer(e, mano + 0x34));
+    let adelante = mando_mano::desviar(leer(e, vista + 0x68).map(|f| f[1]), hacia);
+    punta::giro(sin_girar, hoja, adelante, parte)
 }
 
 /// Con el arma guardada el juego mueve los brazos solo: se le cambia nada más que la mano que lleva algo.
 fn solo_la_izquierda(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let antes = puesto();
+    if antes.arma.is_some() || antes.derecho || antes.codos[0] || antes.punta {
+        soltar(e, this);
+    }
     let lugar = lo_agarrado(e, this).filter(|_| mando_mano::opciones::vigentes().estirar);
     let mut estirado = false;
     if let Some(agarrado) = hacia_lo_agarrado(e, this, lugar) {
@@ -1658,6 +1757,7 @@ fn soltar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         (antes.derecho, BRAZO_DERECHO),
         (antes.codos[0], ANTEBRAZO_DERECHO),
         (antes.codos[1], ANTEBRAZO_IZQUIERDO),
+        (antes.punta, MANO_DERECHA),
     ];
     for (si, nombre) in puestos {
         if si {
@@ -1691,7 +1791,9 @@ fn mirar_el_esqueleto(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     if RAIZ.swap(raiz, Relaxed) == raiz {
         return;
     }
-    for nombre in [HUESO_DEL_ARMA, BRAZO_IZQUIERDO, BRAZO_DERECHO, ANTEBRAZO_DERECHO, ANTEBRAZO_IZQUIERDO] {
+    let huesos =
+        [HUESO_DEL_ARMA, BRAZO_IZQUIERDO, BRAZO_DERECHO, ANTEBRAZO_DERECHO, ANTEBRAZO_IZQUIERDO, MANO_DERECHA];
+    for nombre in huesos {
         soltar_hueso(e, raiz, nombre);
     }
     abrir_los_dedos(e, raiz);

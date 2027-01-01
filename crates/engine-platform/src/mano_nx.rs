@@ -234,6 +234,7 @@ impl Sensor {
         gestos::publicar_acopladas(pasada.acopladas);
         gestos::publicar_ladeo([pasada.ladeo, otra.ladeo]);
         gestos::publicar_avance([pasada.avance, otra.avance]);
+        gestos::publicar_punta(pasada.punta);
         gestos::girar_vista(pasada.vista);
         gestos::publicar_golpes([pasada.golpe, otra.golpe]);
         if pasada.tiro.is_some() {
@@ -266,6 +267,7 @@ impl Sensor {
         gestos::publicar_acopladas(false);
         gestos::publicar_ladeo([0.0; 2]);
         gestos::publicar_avance([0.0; 2]);
+        gestos::publicar_punta(0.0);
         Entrada::default()
     }
 }

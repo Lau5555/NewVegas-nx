@@ -95,6 +95,8 @@ pub struct Ajustes {
     pub golpe_visible: bool,
     /// Un arma de mano le pega a quien la hoja toca al pasar, y no al que está enfrente.
     pub hoja: bool,
+    /// Un arma de una mano se pone de punta al bajar el mando o al empujarlo.
+    pub apunialar: bool,
     /// Un arma de golpe de dos manos la llevan los dos mandos, sin apretar nada.
     pub mazo: bool,
     /// Un golpe dado se siente distinto en carne, en metal y contra una pared.
@@ -210,6 +212,7 @@ impl Ajustes {
         cerrar_mano: true,
         golpe_visible: true,
         hoja: true,
+        apunialar: true,
         mazo: true,
         materiales: true,
         peso: false,
@@ -270,6 +273,7 @@ impl Ajustes {
                 dos_manos_precisa: false,
                 golpes: false,
                 hoja: false,
+                apunialar: false,
                 mazo: false,
                 peso: false,
                 bloquear: false,
@@ -466,7 +470,7 @@ pub fn escribir() -> String {
         "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
-         estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\nmazo={}\n\
+         estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\napunialar={}\nmazo={}\n\
          materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\nsujetar={}\n\
          tiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
@@ -487,6 +491,7 @@ pub fn escribir() -> String {
         u8::from(a.cerrar_mano),
         u8::from(a.golpe_visible),
         u8::from(a.hoja),
+        u8::from(a.apunialar),
         u8::from(a.mazo),
         u8::from(a.materiales),
         u8::from(a.peso),
@@ -584,6 +589,7 @@ pub fn leer(texto: &str) {
             "cerrar_mano" => cambiar_ajustes(|a| a.cerrar_mano = n != 0),
             "golpe_visible" => cambiar_ajustes(|a| a.golpe_visible = n != 0),
             "hoja" => cambiar_ajustes(|a| a.hoja = n != 0),
+            "apunialar" => cambiar_ajustes(|a| a.apunialar = n != 0),
             "mazo" => cambiar_ajustes(|a| a.mazo = n != 0),
             "materiales" => cambiar_ajustes(|a| a.materiales = n != 0),
             "peso" => cambiar_ajustes(|a| a.peso = n != 0),
@@ -670,6 +676,7 @@ mod pruebas {
             cerrar_mano: false,
             golpe_visible: false,
             hoja: false,
+            apunialar: false,
             mazo: false,
             materiales: false,
             peso: true,

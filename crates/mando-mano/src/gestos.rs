@@ -3,6 +3,7 @@
 //! dice qué lleva el jugador con [`publicar_arma`].
 
 use super::acople::Acople;
+use super::punta::Punta;
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
 use crate::maneras::{self, Cruce, Culata, Pesada};
 use crate::opciones::Ajustes;
@@ -61,6 +62,8 @@ const TIRON: f32 = 1.5;
 const VIGENCIA_DEL_DERRIBO: Duration = Duration::from_secs(1);
 /// Moviendo el arma así de rápido se está pegando: la vista no gira con la mano.
 const PEGANDO: f32 = 2.0;
+/// Cuánto sigue llegando lejos un arma de una mano después de eso.
+const PEGANDO_MS: f32 = 250.0;
 
 /// Lo que hay que mover la mano para tirar con toda la fuerza: gravedades y radianes por segundo.
 const TIRO_FUERTE: [f32; 2] = [4.0, 14.0];
@@ -133,6 +136,7 @@ static AGARRANDO: AtomicBool = AtomicBool::new(false);
 static TIRO_DE_ALGUIEN: AtomicBool = AtomicBool::new(false);
 static DERRIBO: Mutex<Option<Instant>> = Mutex::new(None);
 static LADEO: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static PUNTA: AtomicU32 = AtomicU32::new(0);
 static VISTA: Mutex<Angulos> = Mutex::new([0.0; 2]);
 
 /// El juego, en cada cuadro.
@@ -293,6 +297,15 @@ pub fn ladeo() -> [f32; 2] {
     [0, 1].map(|i| f32::from_bits(LADEO[i].load(Relaxed)))
 }
 
+/// El hilo del mando: cuánto va de punta el arma de una mano ([`Punta`]).
+pub fn publicar_punta(parte: f32) {
+    PUNTA.store(parte.to_bits(), Relaxed);
+}
+
+pub fn punta() -> f32 {
+    f32::from_bits(PUNTA.load(Relaxed))
+}
+
 /// El hilo del mando: lo que hay que girar la vista, sumado a lo que el juego todavía no tomó.
 pub fn girar_vista(cuanto: Angulos) {
     if cuanto != [0.0; 2] {
@@ -444,6 +457,8 @@ pub struct Pasada {
     pub acopladas: bool,
     /// Para [`maneras::publicar_culatazo`].
     pub culatazo: bool,
+    /// Para [`publicar_punta`].
+    pub punta: f32,
 }
 
 /// La mano derecha entera.
@@ -473,6 +488,9 @@ pub struct Derecha {
     pesada: Pesada,
     cruce: Cruce,
     culata: Culata,
+    punta: Punta,
+    /// Lo que queda del golpe de un arma de una mano.
+    pegando: f32,
     ajustes: Ajustes,
 }
 
@@ -583,7 +601,12 @@ impl Derecha {
             self.mano.soltar_apuntado();
             self.acople.recentrar();
         }
+        let antes = self.mano.alcance_de_mas;
         self.mano.poner_amplio(arma.suelta || arma.arrojadiza);
+        self.pegando = (self.pegando - ms).max(0.0);
+        if arma.suelta && arma.una_mano {
+            self.mano.poner_amplio_al_pegar(antes, self.pegando > 0.0, ms);
+        }
         let corrio = self.acoplar(muestra, ms, arma);
         let s = self.mano.paso(muestra, ms, false)?;
         let avance = self.avance.paso(s.empuje, s.vuelta, ms);
@@ -615,6 +638,15 @@ impl Derecha {
             Tiro { hacia: [self.blanco[0], self.blanco[1].min(0.0)], fuerza }
         });
         let pegando = (arma.suelta || arma.arrojadiza) && rapidez > PEGANDO;
+        if pegando || golpe.is_some() {
+            self.pegando = PEGANDO_MS;
+        }
+        let punta = if self.ajustes.apunialar && arma.suelta && arma.una_mano && !(arma.guardada || s.centrada) {
+            self.punta.paso(s.cruda[1], s.empuje, s.sacudida, rapidez, ms)
+        } else {
+            self.punta = Punta::default();
+            0.0
+        };
         let cubre = self.cruce.paso(
             s.cruda,
             rapidez,
@@ -646,6 +678,7 @@ impl Derecha {
             acopladas: self.acople.acopladas(),
             vista: [0.0; 2],
             culatazo,
+            punta,
         };
         if self.en_la_mira {
             if !cambio && !arma.quieta {
@@ -997,6 +1030,22 @@ mod pruebas {
             let mut d = Derecha::default();
             assert_eq!(gesto(&mut d, -0.4, arma).mirar, espera);
         }
+    }
+
+    /// Quieta a un costado se queda donde se ve; al pegar llega más lejos y después vuelve.
+    #[test]
+    fn el_arma_de_una_mano_llega_lejos_solo_al_pegar() {
+        use crate::LIMITE;
+        let cuchillo = Arma { de_golpe: true, una_mano: true, suelta: true, ..Arma::default() };
+        let mut d = Derecha::default();
+        d.paso(&girada(0.0), 10.0, false, cuchillo);
+        let mut quieta = |n: usize| {
+            (0..n).map(|_| d.paso(&girada(50.0 * GRADO), 10.0, false, cuchillo).unwrap().mano.unwrap()[0])
+                .fold([0.0f32, 0.0], |[mas, _], v| [mas.max(v), v])
+        };
+        let [mas, al_final] = quieta(150);
+        assert!(mas > LIMITE[0] * 1.3, "{mas}");
+        assert!((al_final - LIMITE[0]).abs() < 0.01, "{al_final}");
     }
 
     #[test]

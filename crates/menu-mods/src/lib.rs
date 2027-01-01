@@ -28,8 +28,8 @@ mod personajes;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
 pub use comodidad::{
-    aviso_de_bateria, aviso_de_peso, aviso_de_sd, elegir_comodidad, estado_de_comodidad, filas_de_comodidad,
-    rotular_botin,
+    aviso_de_bateria, aviso_de_peso, aviso_de_reporte, aviso_de_sd, elegir_comodidad, estado_de_comodidad,
+    filas_de_comodidad, mensajes_para_leer, novedades, rotular_botin, NOVEDADES_DE,
 };
 pub use controles::{agregar_controles, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_VIBRACION};
 pub use graficos::{
@@ -510,11 +510,7 @@ impl Estado {
     /// El cuadro de mensaje del juego, con «OK».
     fn mensaje(&mut self, e: &mut Engine, texto: &'static str) {
         let texto = self.texto(e, texto);
-        let ok = e.call(TEXTO_DE_AJUSTE, &args![AJUSTE_OK]).u32();
-        e.call(
-            MENSAJE,
-            &args![texto, 0u32, 0u32, 0u32, 0u32, 0x12u32, 0.0f32, 0.0f32, ok, 0u32],
-        );
+        mostrar_cuadro(e, texto);
     }
 
     /// Guarda si algo cambió y deja los botones como estaban. Devuelve el aviso que corresponde.
@@ -613,6 +609,34 @@ fn visible(nombre: &str) -> Vec<u8> {
         _ => nombre,
     };
     letras(corto)
+}
+
+/// El cuadro de mensaje del juego, con «OK» y un texto en su letra ([`para_cuadro`]), que puede tener renglones.
+pub fn cuadro_de_mensaje(e: &mut Engine, texto: &[u8]) {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// Un solo lugar para todos: el juego copia el texto al hacer el cuadro, y así nada queda suelto.
+    static LUGAR: AtomicU32 = AtomicU32::new(0);
+    const ENTRA: usize = 1023;
+    let mut donde = LUGAR.load(Relaxed);
+    if donde == 0 {
+        donde = e.call(OPERATOR_NEW, &args![ENTRA as u32 + 1]).u32();
+        if donde == 0 {
+            return;
+        }
+        LUGAR.store(donde, Relaxed);
+    }
+    e.mem.set_cstr(donde, &texto[..texto.len().min(ENTRA)]);
+    mostrar_cuadro(e, donde);
+}
+
+fn mostrar_cuadro(e: &mut Engine, texto: u32) {
+    let ok = e.call(TEXTO_DE_AJUSTE, &args![AJUSTE_OK]).u32();
+    e.call(MENSAJE, &args![texto, 0u32, 0u32, 0u32, 0u32, 0x12u32, 0.0f32, 0.0f32, ok, 0u32]);
+}
+
+/// Un texto de varios renglones para [`cuadro_de_mensaje`].
+pub fn para_cuadro(texto: &str) -> Vec<u8> {
+    texto.lines().map(latin).collect::<Vec<_>>().join(&b'\n')
 }
 
 /// El texto en la letra del juego (Latin-1).

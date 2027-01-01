@@ -41,6 +41,8 @@ pub enum Suceso {
     Latido { fuerza: f32 },
     /// Un golpecito del contador de radiación.
     Geiger,
+    /// Un golpe de la música de la radio, suave.
+    Radio { fuerza: f32 },
     /// Para encontrar el mando: -1 el izquierdo, 1 el derecho, 0 los dos.
     Buscar { lado: f32 },
 }
@@ -76,6 +78,11 @@ const LATIDO: &[Punto] = &[
     Punto(250.0, [0.0, 55.0, 0.0, 160.0]),
 ];
 const TIC: &[Punto] = &[Punto(0.0, [0.0, 160.0, 0.5, 420.0]), Punto(12.0, [0.0, 160.0, 0.0, 420.0])];
+const COMPAS: &[Punto] = &[
+    Punto(0.0, [0.0, 90.0, 0.0, 200.0]),
+    Punto(15.0, [0.35, 90.0, 0.12, 200.0]),
+    Punto(90.0, [0.0, 70.0, 0.0, 180.0]),
+];
 const DOLOR: &[Punto] = &[
     Punto(0.0, [0.5, 120.0, 0.1, 200.0]),
     Punto(60.0, [0.35, 90.0, 0.0, 180.0]),
@@ -129,7 +136,7 @@ const HORQUILLA: &[Punto] = &[
 ];
 
 /// Lo que puede sonar a la vez: el arma, el cuerpo, el golpe de uno, una explosión y la cerradura.
-const CANALES: usize = 6;
+const CANALES: usize = 7;
 
 #[derive(Clone, Copy)]
 struct Efecto {
@@ -197,6 +204,7 @@ impl Suceso {
             Self::Horquilla => (4, HORQUILLA, [0.9, 0.25], 1.0),
             Self::Latido { fuerza } => (5, LATIDO, [entre(fuerza, 0.3, 1.0); 2], 1.0),
             Self::Geiger => (5, TIC, [0.9, 0.3], 1.0),
+            Self::Radio { fuerza } => (6, COMPAS, [entre(fuerza, 0.3, 1.0); 2], 1.0),
             Self::Buscar { lado } => (5, EXPLOSION, repartir(1.0, lado), 1.4),
         };
         (canal, Efecto { puntos, fuerza, largo, lleva: 0.0 })
@@ -291,8 +299,8 @@ pub fn callar() {
 /// Avisa lo que pasó. `false` si nadie lo va a sentir, y entonces vale la vibración del juego.
 pub fn sentir(suceso: Suceso) -> bool {
     let ajustes = crate::opciones::vigentes();
-    // El latido y el contador tienen su propia opción.
-    let propio = matches!(suceso, Suceso::Latido { .. } | Suceso::Geiger | Suceso::Buscar { .. });
+    // El latido, el contador y la radio tienen su propia opción.
+    let propio = matches!(suceso, Suceso::Latido { .. } | Suceso::Geiger | Suceso::Radio { .. } | Suceso::Buscar { .. });
     if !LISTA.load(Relaxed) || !(ajustes.vibracion || propio) {
         return false;
     }
@@ -327,7 +335,7 @@ pub fn paso(ms: f32, nivel: u8) -> Option<[Mano; 2]> {
 mod pruebas {
     use super::*;
 
-    const TODOS: [Suceso; 15] = [
+    const TODOS: [Suceso; 16] = [
         Suceso::Disparo { fuerza: 1.0, ms: 330.0, larga: true },
         Suceso::Golpe { fuerza: 1.0, lado: -1.0 },
         Suceso::Parado { lado: 0.0 },
@@ -342,6 +350,7 @@ mod pruebas {
         Suceso::Horquilla,
         Suceso::Latido { fuerza: 1.0 },
         Suceso::Geiger,
+        Suceso::Radio { fuerza: 1.0 },
         Suceso::Buscar { lado: 0.0 },
     ];
 

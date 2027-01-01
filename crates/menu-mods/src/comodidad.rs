@@ -12,20 +12,39 @@ struct Frases {
     filas: [&'static str; CUANTAS],
     no_si: [&'static str; 2],
     sacudida: [&'static str; 3],
+    destellos: [&'static str; 3],
     /// Qué mando vibra para encontrarlo.
     buscar: [&'static str; 4],
     /// Batería, tarjeta SD y peso; detrás va el número.
     avisos: [&'static str; 3],
+    /// Sin mensajes que releer, el reporte hecho (detrás va dónde) y el que falló.
+    mensajes: [&'static str; 3],
+    /// Lo de [`NOVEDADES_DE`].
+    novedades: &'static str,
 }
 
 /// Las filas de cada grupo, como se ven.
 const GRUPOS: [&[Opcion]; 7] = [
-    &[Opcion::Tactil, Opcion::Repetir, Opcion::Esquina, Opcion::Botin],
-    &[Opcion::Rotar, Opcion::CadaTanto],
+    &[Opcion::Tactil, Opcion::Repetir, Opcion::Esquina, Opcion::Botin, Opcion::SaltearVistos],
+    &[Opcion::Rotar, Opcion::CadaTanto, Opcion::GuardarBateria],
     &[Opcion::Zurdos, Opcion::PausaReposo, Opcion::PausaMando, Opcion::Buscar],
-    &[Opcion::Bateria, Opcion::SdLlena, Opcion::Sobrepeso],
-    &[Opcion::Latidos, Opcion::Geiger, Opcion::Sacudida],
-    &[Opcion::BrilloPortatil, Opcion::ContrastePortatil, Opcion::BrilloTele, Opcion::ContrasteTele],
+    &[
+        Opcion::Bateria,
+        Opcion::SdLlena,
+        Opcion::Sobrepeso,
+        Opcion::Novedades,
+        Opcion::Mensajes,
+        Opcion::Reportar,
+    ],
+    &[Opcion::Latidos, Opcion::Geiger, Opcion::Radio, Opcion::Sacudida],
+    &[
+        Opcion::HudJusto,
+        Opcion::Destellos,
+        Opcion::BrilloPortatil,
+        Opcion::ContrastePortatil,
+        Opcion::BrilloTele,
+        Opcion::ContrasteTele,
+    ],
     &[Opcion::Restaurar, Opcion::RestaurarTweaks],
 ];
 const POR_CIENTO: [&str; BATERIAS.len()] = ["", "10%", "15%", "25%"];
@@ -49,6 +68,7 @@ fn filas(f: &'static Frases) -> Vec<Fila> {
             }
             Opcion::Buscar => f.buscar.to_vec(),
             Opcion::Sacudida => f.sacudida.to_vec(),
+            Opcion::Destellos => f.destellos.to_vec(),
             _ => f.no_si.to_vec(),
         },
     };
@@ -102,6 +122,28 @@ pub fn aviso_de_peso(lleva: f32, tope: f32) -> String {
     format!("{} {lleva:.0}/{tope:.0}", frases(idiomas::lengua()).avisos[2])
 }
 
+/// La versión de la que hablan las novedades; se ven una vez.
+pub const NOVEDADES_DE: u32 = 289;
+
+pub fn novedades() -> &'static str {
+    frases(idiomas::lengua()).novedades
+}
+
+/// Los últimos mensajes de la esquina, en la letra del juego.
+pub fn mensajes_para_leer() -> Vec<u8> {
+    let juntos = mando_mano::mensajes::juntos();
+    if juntos.is_empty() {
+        return crate::latin(frases(idiomas::lengua()).mensajes[0]);
+    }
+    juntos
+}
+
+/// `donde`: el archivo, o `None` si no se pudo escribir.
+pub fn aviso_de_reporte(donde: Option<&str>) -> String {
+    let [_, hecho, fallo] = frases(idiomas::lengua()).mensajes;
+    donde.map_or_else(|| fallo.to_string(), |d| format!("{hecho}\n{d}"))
+}
+
 fn frases(lengua: Option<Lengua>) -> &'static Frases {
     match lengua {
         Some(Lengua::Espanol) => &Frases {
@@ -126,18 +168,41 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Brillo en el televisor",
                 "Contraste en el televisor",
                 "Saqueo rápido",
+                "Guardar con batería baja",
+                "Destellos de la imagen",
+                "Sentir la radio (vibra)",
+                "Vida y PA si hacen falta",
+                "Saltear videos ya vistos",
+                "Novedades al actualizar",
                 "Buscar el mando (vibra)",
+                "Ver últimos mensajes",
+                "Reportar un problema",
                 "Restaurar esta página",
                 "Restaurar Tweaks",
             ],
             no_si: ["No", "Sí"],
             sacudida: ["Normal", "Mitad", "Nada"],
+            destellos: ["Normal", "Mitad", "Casi nada"],
             buscar: ["No", "Izquierdo", "Derecho", "Los dos"],
             avisos: [
                 "Batería baja:",
                 "Queda poco espacio en la tarjeta SD:",
                 "Estás cerca del peso máximo:",
             ],
+            mensajes: [
+                "Todavía no hubo mensajes.",
+                "El reporte quedó en la tarjeta SD:",
+                "No se pudo escribir el reporte en la tarjeta SD.",
+            ],
+            novedades: "NOVEDADES DEL PORT\n\n\
+                En Ajustes, página Comodidad, todo opcional:\n\
+                - Guardar con batería baja\n\
+                - Menos destellos\n\
+                - Sentir la radio en el mando\n\
+                - Vida y PA sólo cuando hacen falta\n\
+                - Saltear los videos ya vistos\n\
+                - Releer los últimos mensajes\n\
+                - Reportar un problema",
         },
         Some(Lengua::Frances) => &Frases {
             grupos: ["MENUS", "SAUVEGARDE", "MANETTES", "ALERTES", "SENSATIONS", "IMAGE", "RÉTABLIR"],
@@ -161,18 +226,41 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Luminosité sur télé",
                 "Contraste sur télé",
                 "Butin rapide",
+                "Sauver si batterie faible",
+                "Flashs de l'image",
+                "Sentir la radio (vibre)",
+                "Vie et PA si nécessaire",
+                "Passer les vidéos déjà vues",
+                "Nouveautés de la version",
                 "Trouver manette (vibre)",
+                "Voir derniers messages",
+                "Signaler un problème",
                 "Rétablir cette page",
                 "Rétablir les Tweaks",
             ],
             no_si: ["Non", "Oui"],
             sacudida: ["Normal", "Moitié", "Aucune"],
+            destellos: ["Normal", "Moitié", "Presque rien"],
             buscar: ["Non", "Gauche", "Droite", "Les deux"],
             avisos: [
                 "Batterie faible :",
                 "Peu d'espace libre sur la carte SD :",
                 "Vous approchez du poids maximal :",
             ],
+            mensajes: [
+                "Aucun message pour l'instant.",
+                "Le rapport est sur la carte SD :",
+                "Impossible d'écrire le rapport sur la carte SD.",
+            ],
+            novedades: "NOUVEAUTÉS DU PORTAGE\n\n\
+                Dans les réglages, page Confort, tout est facultatif :\n\
+                - Sauvegarder si la batterie est faible\n\
+                - Moins de flashs\n\
+                - Sentir la radio dans la manette\n\
+                - Vie et PA seulement si nécessaire\n\
+                - Passer les vidéos déjà vues\n\
+                - Relire les derniers messages\n\
+                - Signaler un problème",
         },
         Some(Lengua::Italiano) => &Frases {
             grupos: ["MENU", "SALVATAGGIO", "CONTROLLER", "AVVISI", "SENSAZIONI", "IMMAGINE", "RIPRISTINA"],
@@ -196,18 +284,41 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Luminosità sulla TV",
                 "Contrasto sulla TV",
                 "Saccheggio rapido",
+                "Salva con batteria scarica",
+                "Lampi dell'immagine",
+                "Senti la radio (vibra)",
+                "Vita e PA se servono",
+                "Salta i video già visti",
+                "Novità della versione",
                 "Trova controller (vibra)",
+                "Ultimi messaggi",
+                "Segnala un problema",
                 "Ripristina questa pagina",
                 "Ripristina Tweaks",
             ],
             no_si: ["No", "Sì"],
             sacudida: ["Normale", "Metà", "Nessuna"],
+            destellos: ["Normali", "Metà", "Quasi niente"],
             buscar: ["No", "Sinistro", "Destro", "Entrambi"],
             avisos: [
                 "Batteria scarica:",
                 "Poco spazio libero sulla scheda SD:",
                 "Sei vicino al peso massimo:",
             ],
+            mensajes: [
+                "Ancora nessun messaggio.",
+                "Il rapporto è sulla scheda SD:",
+                "Impossibile scrivere il rapporto sulla scheda SD.",
+            ],
+            novedades: "NOVITÀ DEL PORT\n\n\
+                Nelle impostazioni, pagina Comodità, tutto facoltativo:\n\
+                - Salvare con la batteria scarica\n\
+                - Meno lampi\n\
+                - Sentire la radio nel controller\n\
+                - Vita e PA solo quando servono\n\
+                - Saltare i video già visti\n\
+                - Rileggere gli ultimi messaggi\n\
+                - Segnalare un problema",
         },
         Some(Lengua::Aleman) => &Frases {
             grupos: ["MENÜS", "SPEICHERN", "CONTROLLER", "HINWEISE", "GEFÜHL", "BILD", "ZURÜCKSETZEN"],
@@ -231,18 +342,41 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Helligkeit am Fernseher",
                 "Kontrast am Fernseher",
                 "Schnelles Plündern",
+                "Bei schwachem Akku sichern",
+                "Bildblitze",
+                "Radio spüren (vibriert)",
+                "TP und AP nur bei Bedarf",
+                "Gesehene Videos auslassen",
+                "Neuheiten der Version",
                 "Controller suchen (vibr.)",
+                "Letzte Meldungen zeigen",
+                "Problem melden",
                 "Diese Seite zurücksetzen",
                 "Tweaks zurücksetzen",
             ],
             no_si: ["Nein", "Ja"],
             sacudida: ["Normal", "Halb", "Aus"],
+            destellos: ["Normal", "Halb", "Fast keine"],
             buscar: ["Nein", "Links", "Rechts", "Beide"],
             avisos: [
                 "Akku schwach:",
                 "Wenig freier Platz auf der SD-Karte:",
                 "Du bist nahe am Höchstgewicht:",
             ],
+            mensajes: [
+                "Noch keine Meldungen.",
+                "Der Bericht liegt auf der SD-Karte:",
+                "Der Bericht konnte nicht auf die SD-Karte geschrieben werden.",
+            ],
+            novedades: "NEU IN DIESEM PORT\n\n\
+                In den Einstellungen, Seite Komfort, alles optional:\n\
+                - Bei schwachem Akku speichern\n\
+                - Weniger Bildblitze\n\
+                - Das Radio im Controller spüren\n\
+                - TP und AP nur bei Bedarf\n\
+                - Gesehene Videos auslassen\n\
+                - Letzte Meldungen nachlesen\n\
+                - Ein Problem melden",
         },
         _ => &Frases {
             grupos: ["MENUS", "SAVING", "CONTROLLERS", "WARNINGS", "FEEDBACK", "PICTURE", "RESET"],
@@ -266,18 +400,41 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "TV Brightness",
                 "TV Contrast",
                 "Quick Loot",
+                "Save on Low Battery",
+                "Screen Flashes",
+                "Feel the Radio (Rumble)",
+                "HP and AP Only When Needed",
+                "Skip Videos Already Seen",
+                "What's New After Updates",
                 "Find Controller (Rumble)",
+                "Show Recent Messages",
+                "Report a Problem",
                 "Reset This Page",
                 "Reset Tweaks",
             ],
             no_si: ["No", "Yes"],
             sacudida: ["Normal", "Half", "None"],
+            destellos: ["Normal", "Half", "Almost None"],
             buscar: ["No", "Left", "Right", "Both"],
             avisos: [
                 "Low battery:",
                 "The SD card is running out of space:",
                 "You are close to your maximum weight:",
             ],
+            mensajes: [
+                "No messages yet.",
+                "The report is on the SD card:",
+                "The report could not be written to the SD card.",
+            ],
+            novedades: "WHAT'S NEW IN THE PORT\n\n\
+                In Settings, Comfort page, all optional:\n\
+                - Save on low battery\n\
+                - Fewer screen flashes\n\
+                - Feel the radio in the controller\n\
+                - HP and AP only when needed\n\
+                - Skip videos already seen\n\
+                - Read recent messages again\n\
+                - Report a problem",
         },
     }
 }
@@ -302,8 +459,11 @@ mod pruebas {
                 assert!(fila.valores.iter().all(|v| v.chars().count() <= 17), "{}", fila.texto);
             }
             let sueltos = f.avisos.iter().chain(&f.grupos).chain(&f.filas).chain(&f.sacudida).chain(&f.no_si);
-            let sueltos = sueltos.chain(&f.buscar);
+            let sueltos = sueltos.chain(&f.buscar).chain(&f.destellos).chain(&f.mensajes);
             assert!(sueltos.flat_map(|t| t.chars()).all(|c| u32::from(c) < 0x100));
+            assert!(f.novedades.chars().all(|c| c == '\n' || (' '..'\u{100}').contains(&c)));
+            assert!(f.novedades.len() < 500 && f.novedades.lines().all(|l| l.chars().count() <= 60));
+            assert!(!f.novedades.contains("  "), "{}", f.novedades);
         }
         for (dice, n) in POR_CIENTO.iter().zip(BATERIAS).skip(1) {
             assert_eq!(*dice, format!("{n}%"));

@@ -27,8 +27,23 @@ pub enum Opcion {
     ContrasteTele,
     /// El saqueo rápido ([`crate::botin`]).
     Botin,
+    /// Una partida aparte cuando la batería está baja.
+    GuardarBateria,
+    /// Los fogonazos de la imagen: normal, la mitad o casi nada.
+    Destellos,
+    /// La radio del Pip-Boy se siente en el mando ([`crate::radio`]).
+    Radio,
+    /// La vida y los PA, sólo cuando hacen falta.
+    HudJusto,
+    SaltearVistos,
+    /// Lo nuevo de cada versión, la primera vez que se abre.
+    Novedades,
     /// De acá en adelante, órdenes: se hacen al elegirlas y no se guardan.
     Buscar,
+    /// Los últimos mensajes de la esquina ([`crate::mensajes`]).
+    Mensajes,
+    /// Deja un archivo en la SD ([`crate::reporte`]).
+    Reportar,
     Restaurar,
     RestaurarTweaks,
 }
@@ -37,7 +52,7 @@ pub enum Opcion {
 const GUARDADAS: usize = Opcion::Buscar as usize;
 
 /// Cómo se llama en el archivo, cuántos valores tiene y cuál trae de fábrica.
-const TABLA: [(&str, u8, u8); 22] = [
+const TABLA: [(&str, u8, u8); 30] = [
     ("tactil", 2, 1),
     ("pausa_reposo", 2, 1),
     ("pausa_mando", 2, 1),
@@ -57,7 +72,15 @@ const TABLA: [(&str, u8, u8); 22] = [
     ("brillo_tele", 5, 2),
     ("contraste_tele", 5, 2),
     ("botin_rapido", 2, 0),
+    ("guardar_bateria", 2, 0),
+    ("destellos", 3, 0),
+    ("radio_mando", 2, 0),
+    ("hud_justo", 2, 0),
+    ("saltear_vistos", 2, 0),
+    ("novedades", 2, 1),
     ("buscar_mando", 4, 0),
+    ("mensajes", 2, 0),
+    ("reportar", 2, 0),
     ("restaurar", 2, 0),
     ("restaurar_tweaks", 2, 0),
 ];
@@ -69,6 +92,11 @@ pub const BATERIAS: [u32; 4] = [0, 10, 15, 25];
 pub const MINUTOS: [u32; 5] = [0, 5, 10, 15, 30];
 /// Cuánto queda de la sacudida de la cámara con cada valor de [`Opcion::Sacudida`].
 const SACUDIDAS: [f32; 3] = [1.0, 0.5, 0.0];
+
+/// Cuánto queda de un destello con cada valor de [`Opcion::Destellos`]. Nunca cero: alguno avisa algo.
+const DESTELLOS: [f32; 3] = [1.0, 0.5, 0.15];
+/// Un efecto más largo no es un destello: es una droga, un sueño o un fundido.
+const DESTELLO_LARGO: f32 = 1.0;
 
 static VALORES: [AtomicU8; CUANTAS] = {
     let mut v = [const { AtomicU8::new(0) }; CUANTAS];
@@ -103,6 +131,12 @@ pub fn sacudida() -> f32 {
     SACUDIDAS[usize::from(valor(Opcion::Sacudida as usize)).min(2)]
 }
 
+/// Por cuánto va un efecto de imagen que dura `segundos`; `None`, como viene.
+pub fn destello(animado: bool, segundos: f32) -> Option<f32> {
+    let cual = usize::from(valor(Opcion::Destellos as usize)).min(2);
+    (cual != 0 && animado && segundos > 0.0 && segundos <= DESTELLO_LARGO).then_some(DESTELLOS[cual])
+}
+
 pub(crate) fn escribir() -> String {
     TABLA[..GUARDADAS].iter().enumerate().map(|(i, t)| format!("{}={}\n", t.0, valor(i))).collect()
 }
@@ -116,6 +150,11 @@ pub fn de_fabrica() {
 /// Las órdenes vuelven a «no»: se llama al abrir la página.
 pub fn soltar_ordenes() {
     VALORES[GUARDADAS..].iter().for_each(|v| v.store(0, Relaxed));
+}
+
+/// Si se eligió una orden que hace otro; vuelve a «no».
+pub fn tomar(o: Opcion) -> bool {
+    VALORES[o as usize].swap(0, Relaxed) != 0
 }
 
 /// Brillo y contraste de la imagen, de -2 a 2, según dónde se ve.
@@ -190,6 +229,61 @@ pub(crate) fn poner(clave: &str, n: u8) -> bool {
         elegir(i, n);
     }
     cual.is_some()
+}
+
+/// El próximo autoguardado va a [`PARTIDA_BATERIA`].
+static POR_BATERIA: AtomicBool = AtomicBool::new(false);
+/// La partida de la batería baja, aparte: no pisa a ninguna otra.
+pub const PARTIDA_BATERIA: &str = "autosavebat";
+
+pub fn pedir_por_bateria() {
+    POR_BATERIA.store(true, Relaxed);
+}
+
+pub fn tomar_por_bateria() -> bool {
+    POR_BATERIA.swap(false, Relaxed)
+}
+
+/// El guardado con batería baja: uno por bajada, y espera a que termine el combate.
+#[derive(Default)]
+pub struct Bateria {
+    umbral: Umbral,
+    falta: bool,
+}
+
+/// Con el aviso apagado igual hace falta un límite.
+const BATERIA_BAJA: u32 = 10;
+
+impl Bateria {
+    /// Si hay que guardar ahora. `limite` es el del aviso, 0 si está apagado.
+    pub fn paso(&mut self, queda: u32, limite: u32, combate: bool) -> bool {
+        let limite = if limite == 0 { BATERIA_BAJA } else { limite };
+        self.falta |= self.umbral.pasa(queda <= limite, queda > limite + 3);
+        self.falta &= queda <= limite + 3;
+        !combate && std::mem::take(&mut self.falta)
+    }
+
+    /// Lo pedido no llegó a hacerse: queda para después.
+    pub fn otra_vez(&mut self) {
+        self.falta = true;
+    }
+}
+
+/// «HUD sólo cuando hace falta»: dice si se ven la vida y los PA.
+#[derive(Default)]
+pub struct Calma {
+    ms: f32,
+}
+
+/// Cuánto hay que estar tranquilo para que se vayan.
+const CALMA_MS: f32 = 3000.0;
+
+impl Calma {
+    /// `hace_falta`: falta vida o PA, hay pelea o un arma en la mano.
+    pub fn se_ve(&mut self, hace_falta: bool, ms: f32) -> bool {
+        self.ms = if hace_falta { 0.0 } else { (self.ms + ms).min(CALMA_MS) };
+        self.ms < CALMA_MS
+    }
 }
 
 /// Un aviso que sale una vez al pasar el límite y se rearma al alejarse de él.
@@ -330,6 +424,8 @@ mod pruebas {
         assert_eq!(Opcion::RestaurarTweaks as usize, CUANTAS - 1);
         elegir(Opcion::Buscar as usize, 2);
         assert!(!escribir().contains("buscar") && !poner("restaurar", 1), "las órdenes no se guardan");
+        assert!(tomar(Opcion::Buscar) && !tomar(Opcion::Buscar));
+        elegir(Opcion::Buscar as usize, 2);
         soltar_ordenes();
         assert!(!puesta(Opcion::Buscar) && puesta(Opcion::Tactil));
         assert_eq!((imagen(false), imagen(true)), ([0; 2], [0; 2]));
@@ -345,6 +441,45 @@ mod pruebas {
         assert!(!u.pasa(false, true) && u.pasa(true, false) && !u.pasa(true, false));
         assert!(!u.pasa(false, false) && !u.pasa(true, false), "cerca del límite no repite");
         assert!(!u.pasa(false, true) && u.pasa(true, false));
+    }
+
+    #[test]
+    fn la_bateria_guarda_una_vez_y_fuera_del_combate() {
+        let mut b = Bateria::default();
+        assert!(!b.paso(50, 15, false) && !b.paso(15, 15, true) && !b.paso(14, 15, true));
+        assert!(b.paso(14, 15, false) && !b.paso(13, 15, false));
+        assert!(!b.paso(40, 15, false) && b.paso(15, 15, false), "otra bajada");
+        let mut b = Bateria::default();
+        assert!(!b.paso(11, 0, false) && b.paso(10, 0, false), "sin aviso, al 10%");
+        let mut b = Bateria::default();
+        assert!(!b.paso(9, 10, true) && !b.paso(60, 10, false), "se enchufó durante el combate");
+        b.otra_vez();
+        assert!(!b.paso(8, 10, true) && b.paso(8, 10, false), "se retiró por una pelea");
+        assert_eq!(cual_autoguardado(PARTIDA_BATERIA.as_bytes()), None);
+        pedir_por_bateria();
+        assert!(tomar_por_bateria() && !tomar_por_bateria());
+    }
+
+    #[test]
+    fn el_hud_se_va_con_calma_y_vuelve_enseguida() {
+        let mut c = Calma::default();
+        assert!(c.se_ve(false, 1000.0) && c.se_ve(false, 1000.0) && !c.se_ve(false, 1000.0));
+        assert!(!c.se_ve(false, 1000.0) && c.se_ve(true, 16.0) && c.se_ve(false, 16.0));
+    }
+
+    #[test]
+    fn solo_se_apaga_un_destello_corto() {
+        let _solo = una_sola();
+        de_fabrica();
+        assert_eq!(destello(true, 0.3), None);
+        elegir(Opcion::Destellos as usize, 1);
+        assert_eq!((destello(true, 0.3), destello(true, 1.0)), (Some(0.5), Some(0.5)));
+        for (animado, segundos) in [(false, 0.3), (true, 0.0), (true, 5.0), (true, f32::NAN)] {
+            assert_eq!(destello(animado, segundos), None);
+        }
+        elegir(Opcion::Destellos as usize, 2);
+        assert!(destello(true, 0.3).unwrap() > 0.0);
+        de_fabrica();
     }
 
     #[test]

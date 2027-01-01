@@ -21,14 +21,18 @@ pub mod controles;
 pub mod dedos;
 pub mod gestos;
 pub mod maneras;
+pub mod mensajes;
 pub mod opciones;
 pub mod posturas;
+pub mod radio;
 pub mod recorte;
+pub mod reporte;
 pub mod reticula;
 pub mod rueda;
 pub mod sujetar;
 pub mod tactil;
 pub mod vibracion;
+pub mod vistos;
 
 pub type Vec3 = [f32; 3];
 pub type Mat3 = [Vec3; 3];

@@ -236,9 +236,9 @@ pub(crate) fn pasada(cmd: Nat, ordenes: &[OrdenDePasada], cuenta: &mut Cuenta) {
     }
 }
 
-/// b292: `pasada` con el fondo después del primer bloque opaco ([`crate::atras`]). Cada tramo empieza
-/// con el estado que tendría en su lugar.
-pub(crate) fn pasada_con_fondo(
+/// b293: `pasada` con la lejanía después de lo cercano ([`crate::atras`]). Cada tramo empieza con el
+/// estado que tendría en su lugar.
+pub(crate) fn pasada_con_lejania(
     cmd: Nat,
     ordenes: &[OrdenDePasada],
     plan: crate::atras::Plan,
@@ -246,40 +246,28 @@ pub(crate) fn pasada_con_fondo(
     cuenta: &mut Cuenta,
 ) {
     let c = nativo::ptr(cmd);
-    let inicio = |z: f32| unsafe {
-        ffi::dkp_viewport(c, 0.0, 0.0, ancho as f32, alto as f32, z, 1.0);
+    let inicio = || unsafe {
+        ffi::dkp_viewport(c, 0.0, 0.0, ancho as f32, alto as f32, 0.0, 1.0);
         ffi::dkp_scissor(c, 0, 0, ancho, alto);
         ffi::dkp_blend_constant(c, [0.0f32; 4].as_ptr());
     };
     let mut e = Estado::nuevo(cmd);
-    for o in crate::atras::vigentes(&ordenes[..plan.corte]) {
+    let cerca = crate::atras::vigentes(&ordenes[..plan.corte]);
+    for o in cerca.into_iter().chain(&ordenes[plan.corte..plan.fin]) {
         orden(&mut e, o, cuenta);
     }
-    for o in &ordenes[plan.corte..plan.fin] {
-        orden(&mut e, o, cuenta);
-    }
-    inicio(1.0);
+    inicio();
     let mut e = Estado::nuevo(cmd);
     for o in &ordenes[..plan.corte] {
-        match o {
-            OrdenDePasada::Viewport { x, y, ancho, alto, .. } => unsafe {
-                ffi::dkp_viewport(c, *x, *y, *ancho, *alto, 1.0, 1.0)
-            },
-            OrdenDePasada::Pipeline(_) => {
-                orden(&mut e, o, cuenta);
-                if e.pipeline.is_some() {
-                    unsafe { ffi::dkp_background(c) };
-                }
-            }
-            _ => orden(&mut e, o, cuenta),
+        orden(&mut e, o, cuenta);
+        if matches!(o, OrdenDePasada::Pipeline(_)) && e.pipeline.is_some() {
+            unsafe { ffi::dkp_behind(c) };
         }
     }
-    inicio(0.0);
+    inicio();
     let mut e = Estado::nuevo(cmd);
-    for o in crate::atras::vigentes(&ordenes[..plan.fin]) {
-        orden(&mut e, o, cuenta);
-    }
-    for o in &ordenes[plan.fin..] {
+    let resto = crate::atras::vigentes(&ordenes[..plan.fin]);
+    for o in resto.into_iter().chain(&ordenes[plan.fin..]) {
         orden(&mut e, o, cuenta);
     }
 }

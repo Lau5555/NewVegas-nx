@@ -1,53 +1,52 @@
-//! b292: el fondo detrás de lo opaco (`NVSW_CIELO_ATRAS=1`; apagada de fábrica). El cielo se dibuja
-//! primero y sin escribir profundidad, así que la GPU lo sombrea entero aunque después lo tape el
-//! terreno. Acá los dibujos del principio de la pasada que no escriben profundidad pasan a después del
-//! primer bloque opaco, y sólo donde la profundidad quedó como la dejó la limpieza.
+//! b293: la lejanía detrás de lo cercano (`NVSW_LEJANIA_ATRAS=1`; apagada de fábrica). El juego dibuja
+//! primero el terreno y los objetos lejanos, así que la GPU los sombrea aunque después los tape lo
+//! cercano. Acá los primeros dibujos de la pasada, si son de la lejanía, pasan a después de los opacos
+//! que los siguen.
 //!
-//! La imagen no cambia: la pasada limpia la profundidad en 1, los dibujos del bloque escriben color y
-//! profundidad sin mezclar, y el bloque termina en el primer dibujo que no cumple. Un píxel con
-//! profundidad menor que 1 ya lo había tapado un opaco, y en los demás el fondo cae igual que antes.
+//! La imagen no cambia: todos escriben profundidad y los mismos canales, sin mezclar y sin stencil, así
+//! que en cada píxel queda el más cercano en cualquier orden. En un empate ganaba el último, que era el
+//! cercano: por eso la lejanía se compara con `Less` al ir después. El bloque termina en el primer
+//! dibujo que no cumple.
+//!
+//! Reemplaza al cielo atrás de la b292: en la pantalla el juego ya lo dibuja después del mundo, y sólo
+//! se movía en el reflejo de 256x256.
 
 /// Qué papel puede tener un pipeline. Los números son los canales de color que escribe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Papel {
-    /// Ni fondo ni opaco: corta el bloque.
+    /// Corta el bloque.
     #[default]
     Otro,
-    Fondo(u32),
-    Tapa(u32),
+    Lejos(u32),
+    Cerca(u32),
 }
 
-/// Lo que importa de cada orden de la pasada.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Paso {
-    /// Cambia un estado que no importa acá.
-    Nada,
-    /// El viewport; `true` si toda su profundidad es 1.
-    Vista(bool),
-    Dibujo(Papel),
-}
-
-/// El fondo son los dibujos de `..corte` y el bloque opaco los de `corte..fin`.
+/// La lejanía son los dibujos de `..corte` y lo cercano los de `corte..fin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Plan {
     pub corte: usize,
     pub fin: usize,
 }
 
-pub(crate) fn plan(pasos: impl Iterator<Item = Paso>) -> Option<Plan> {
-    let mut canales = 0;
+/// `pasos` trae el papel de cada dibujo, o `None` en las órdenes que sólo cambian un estado.
+pub(crate) fn plan(pasos: impl Iterator<Item = Option<Papel>>) -> Option<Plan> {
+    let mut canales = None;
     let (mut corte, mut fin) = (0, 0);
-    let mut lejana = false;
     for (i, paso) in pasos.enumerate() {
         match paso {
-            Paso::Nada => {}
-            Paso::Vista(l) => lejana = l,
-            Paso::Dibujo(Papel::Fondo(c)) if fin == 0 => {
-                canales |= c;
+            None => {}
+            Some(Papel::Lejos(c)) if fin == 0 && canales.map_or(true, |v| v == c) => {
+                canales = Some(c);
                 corte = i + 1;
             }
-            Paso::Dibujo(Papel::Tapa(c)) if corte != 0 && !lejana && c & canales == canales => fin = i + 1,
-            Paso::Dibujo(_) => break,
+            // Una lejanía suelta entre lo cercano queda en su lugar: conmuta igual.
+            Some(Papel::Cerca(c) | Papel::Lejos(c)) if fin != 0 || corte != 0 => {
+                if canales != Some(c) {
+                    break;
+                }
+                fin = i + 1;
+            }
+            Some(_) => break,
         }
     }
     (fin != 0).then_some(Plan { corte, fin })
@@ -55,11 +54,10 @@ pub(crate) fn plan(pasos: impl Iterator<Item = Paso>) -> Option<Plan> {
 
 fn activa() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("NVSW_CIELO_ATRAS").is_ok_and(|v| v.trim() == "1"))
+    *V.get_or_init(|| std::env::var("NVSW_LEJANIA_ATRAS").is_ok_and(|v| v.trim() == "1"))
 }
 
 pub(crate) fn papel(p: &crate::objetos::PipelineDk) -> Papel {
-    use wgpu::CompareFunction as C;
     if !activa() {
         return Papel::Otro;
     }
@@ -68,26 +66,22 @@ pub(crate) fn papel(p: &crate::objetos::PipelineDk) -> Papel {
     };
     if ds.stencil.is_enabled()
         || p.multimuestreo.count != 1
-        || f.modulo.wgsl.contains("frag_depth")
+        || destino.blend.is_some()
+        || !ds.depth_write_enabled.unwrap_or(false)
+        || ds.depth_compare != Some(wgpu::CompareFunction::LessEqual)
         || f.modulo.wgsl.contains("read_write")
     {
         return Papel::Otro;
     }
     let canales = destino.write_mask.bits();
-    let compara = ds.depth_compare.unwrap_or(C::Always);
-    if !ds.depth_write_enabled.unwrap_or(false) {
-        let pasa = matches!(compara, C::Always | C::LessEqual) && !ds.bias.is_enabled();
-        return if pasa { Papel::Fondo(canales) } else { Papel::Otro };
-    }
-    if matches!(compara, C::Less | C::LessEqual) && destino.blend.is_none() {
-        Papel::Tapa(canales)
+    if crate::informe::clase(f.modulo.etiqueta()) == crate::informe::Clase::Lejania {
+        Papel::Lejos(canales)
     } else {
-        Papel::Otro
+        Papel::Cerca(canales)
     }
 }
 
-/// El plan de una pasada que empieza limpiando la profundidad en 1. Cada 600 pasadas, en el registro,
-/// cuántas movieron su fondo.
+/// El plan de una pasada. Cada 600 pasadas, en el registro, cuántas movieron su lejanía.
 #[cfg(target_os = "horizon")]
 pub(crate) fn de(ordenes: &[crate::grabacion::OrdenDePasada]) -> Option<Plan> {
     use crate::grabacion::OrdenDePasada as O;
@@ -99,11 +93,10 @@ pub(crate) fn de(ordenes: &[crate::grabacion::OrdenDePasada]) -> Option<Plan> {
     let plan = plan(ordenes.iter().map(|o| match o {
         O::Pipeline(p) => {
             actual = if p.nativo.nativa == 0 { Papel::Otro } else { p.papel };
-            Paso::Nada
+            None
         }
-        O::Viewport { z_min, z_max, .. } => Paso::Vista(*z_min >= 1.0 || *z_max > 1.0),
-        O::Dibujar { .. } | O::DibujarIndexado { .. } => Paso::Dibujo(actual),
-        _ => Paso::Nada,
+        O::Dibujar { .. } | O::DibujarIndexado { .. } => Some(actual),
+        _ => None,
     }));
     static N: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
     if let Some(p) = plan {
@@ -114,9 +107,9 @@ pub(crate) fn de(ordenes: &[crate::grabacion::OrdenDePasada]) -> Option<Plan> {
         N[3].fetch_add(dibujos(&ordenes[p.corte..p.fin]) as u64, Relaxed);
     }
     if N[0].fetch_add(1, Relaxed) % 600 == 599 {
-        let [con, fondo, opacos] = [1, 2, 3].map(|i: usize| N[i].swap(0, Relaxed));
+        let [con, lejos, cerca] = [1, 2, 3].map(|i: usize| N[i].swap(0, Relaxed));
         crate::marca(&format!(
-            "[wgpu-dk] cielo atrás: {con} de 600 pasadas, {fondo} dibujos de fondo detrás de {opacos} opacos"
+            "[wgpu-dk] lejanía atrás: {con} de 600 pasadas, {lejos} dibujos lejanos detrás de {cerca} cercanos"
         ));
     }
     plan
@@ -156,64 +149,76 @@ pub(crate) fn vigentes(ordenes: &[crate::grabacion::OrdenDePasada]) -> Vec<&crat
 
 #[cfg(test)]
 mod pruebas {
-    use super::{plan, Papel::*, Paso::*, Plan};
+    use super::{plan, Papel, Papel::*, Plan};
+
+    fn de(p: &[Option<Papel>]) -> Option<Plan> {
+        plan(p.iter().copied())
+    }
 
     #[test]
-    fn el_fondo_va_despues_del_bloque_opaco() {
+    fn la_lejania_va_despues_de_lo_cercano() {
         let p = [
-            Nada,
-            Dibujo(Fondo(7)),
-            Nada,
-            Dibujo(Fondo(7)),
-            Nada,
-            Dibujo(Tapa(15)),
-            Dibujo(Tapa(7)),
-            Nada,
-            Dibujo(Otro),
-            Dibujo(Tapa(7)),
+            None,
+            Some(Lejos(7)),
+            None,
+            Some(Lejos(7)),
+            None,
+            Some(Cerca(7)),
+            Some(Cerca(7)),
+            None,
+            Some(Otro),
+            Some(Cerca(7)),
         ];
-        assert_eq!(plan(p.into_iter()), Some(Plan { corte: 4, fin: 7 }));
+        assert_eq!(de(&p), Some(Plan { corte: 4, fin: 7 }));
     }
 
     #[test]
-    fn sin_fondo_o_sin_opacos_no_hay_nada_que_mover() {
-        assert_eq!(plan([Dibujo(Tapa(7)), Dibujo(Fondo(7))].into_iter()), None);
+    fn sin_lejania_al_principio_o_sin_cercanos_no_hay_nada_que_mover() {
+        assert_eq!(de(&[Some(Cerca(7)), Some(Lejos(7)), Some(Cerca(7))]), None);
+        assert_eq!(de(&[Some(Otro), Some(Lejos(7)), Some(Cerca(7))]), None);
+        assert_eq!(de(&[Some(Lejos(7)), Some(Otro), Some(Cerca(7))]), None);
+        assert_eq!(de(&[Some(Lejos(7)), None]), None);
+        assert_eq!(de(&[]), None);
+    }
+
+    #[test]
+    fn otros_canales_cortan() {
+        assert_eq!(de(&[Some(Lejos(7)), Some(Cerca(15))]), None);
         assert_eq!(
-            plan([Dibujo(Fondo(7)), Dibujo(Otro), Dibujo(Tapa(7))].into_iter()),
-            None
+            de(&[Some(Lejos(7)), Some(Cerca(7)), Some(Cerca(15))]),
+            Some(Plan { corte: 1, fin: 2 })
         );
-        assert_eq!(
-            plan([Dibujo(Otro), Dibujo(Fondo(7)), Dibujo(Tapa(7))].into_iter()),
-            None
-        );
-        assert_eq!(plan(std::iter::empty()), None);
+        assert_eq!(de(&[Some(Lejos(7)), Some(Lejos(15)), Some(Cerca(7))]), None);
     }
 
+    /// Cada dibujo es (papel, profundidad); el resultado de un píxel es el índice que queda.
     #[test]
-    fn un_opaco_que_no_tapa_todos_los_canales_corta() {
-        assert_eq!(plan([Dibujo(Fondo(15)), Dibujo(Tapa(7))].into_iter()), None);
-        let p = [Dibujo(Fondo(8)), Dibujo(Fondo(7)), Dibujo(Tapa(15)), Dibujo(Tapa(7))];
-        assert_eq!(plan(p.into_iter()), Some(Plan { corte: 2, fin: 3 }));
-    }
-
-    #[test]
-    fn un_opaco_a_profundidad_uno_corta() {
-        let p = [Vista(true), Dibujo(Fondo(7)), Dibujo(Tapa(7))];
-        assert_eq!(plan(p.into_iter()), None);
-        let p = [
-            Vista(true),
-            Dibujo(Fondo(7)),
-            Vista(false),
-            Dibujo(Tapa(7)),
-            Vista(true),
-            Dibujo(Tapa(7)),
-        ];
-        assert_eq!(plan(p.into_iter()), Some(Plan { corte: 2, fin: 4 }));
-    }
-
-    #[test]
-    fn un_fondo_entre_los_opacos_corta() {
-        let p = [Dibujo(Fondo(7)), Dibujo(Tapa(7)), Dibujo(Fondo(7)), Dibujo(Tapa(7))];
-        assert_eq!(plan(p.into_iter()), Some(Plan { corte: 1, fin: 2 }));
+    fn el_pixel_queda_igual_en_cualquier_orden() {
+        const N: usize = 5;
+        for caso in 0..6usize.pow(N as u32) {
+            let d: Vec<(Papel, usize)> = (0..N)
+                .map(|i| caso / 6usize.pow(i as u32) % 6)
+                .map(|v| (if v < 3 { Lejos(7) } else { Cerca(7) }, v % 3))
+                .collect();
+            let Some(p) = plan(d.iter().map(|d| Some(d.0))) else {
+                continue;
+            };
+            // Dos lejanos a la misma profundidad: el orden entre ellos no se conserva.
+            let lejos = &d[..p.corte];
+            if (1..lejos.len()).any(|i| lejos[..i].iter().any(|o| o.1 == lejos[i].1)) {
+                continue;
+            }
+            let pinta = |orden: &mut dyn Iterator<Item = (usize, bool)>| {
+                orden.fold((9, 9), |(z, quien), (i, menor)| {
+                    let pasa = if menor { d[i].1 < z } else { d[i].1 <= z };
+                    if pasa { (d[i].1, i) } else { (z, quien) }
+                })
+            };
+            let antes = pinta(&mut (0..N).map(|i| (i, false)));
+            let orden = (p.corte..p.fin).map(|i| (i, false));
+            let orden = orden.chain((0..p.corte).map(|i| (i, true)));
+            let ahora = pinta(&mut orden.chain((p.fin..N).map(|i| (i, false))));
+            assert_eq!(antes, ahora, "{d:?}");
+        }
     }
 }

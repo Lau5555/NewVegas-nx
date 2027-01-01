@@ -2,6 +2,7 @@
 //! con «Apuntar con el mando» apagado no se enciende nada.
 use mando_mano::botones::Botones;
 use mando_mano::gestos::{self, Derecha, Izquierda};
+use mando_mano::maneras::{self, Fundas, Recarga};
 use mando_mano::opciones::Ajustes;
 use mando_mano::posturas::Posturas;
 use mando_mano::{Angulos, Muestra, Vec3};
@@ -51,6 +52,8 @@ pub struct Entrada {
     pub golpear: bool,
     /// ZL está agarrando: el juego no lo tiene que ver.
     pub agarrar: bool,
+    /// El gesto de recargar, como Y.
+    pub recargar: bool,
 }
 
 pub struct Sensor {
@@ -60,6 +63,8 @@ pub struct Sensor {
     derecha: Derecha,
     izquierda: Izquierda,
     posturas: Posturas,
+    recarga: Recarga,
+    fundas: Fundas,
     botones: Botones,
     gatillo: bool,
     ultima: Option<Instant>,
@@ -99,6 +104,8 @@ impl Sensor {
             derecha: Derecha::default(),
             izquierda: Izquierda::default(),
             posturas: Posturas::default(),
+            recarga: Recarga::default(),
+            fundas: Fundas::default(),
             botones: Botones::default(),
             gatillo: false,
             ultima: None,
@@ -190,6 +197,15 @@ impl Sensor {
             self.acoples_anotados += 1;
             anotar("[horizon] mano: las dos en el arma");
         }
+        if pasada.culatazo {
+            maneras::publicar_culatazo();
+        }
+        let libre = ajustes.fundas && !(arma.quieta || gatillo || pedido || acoplar || botones & ZL != 0);
+        let de_golpe = arma.de_golpe && !arma.guardada;
+        if let Some(funda) = self.fundas.paso(muestra_derecha.aceleracion, ms, libre, de_golpe) {
+            funda.publicar();
+        }
+        let mut recargar = false;
         if let Some(m) = &muestra_izquierda {
             // Con los puños o guantes en alto la izquierda pega: ahí no cuentan las posturas.
             let pega = arma.de_golpe && !arma.guardada && !arma.una_mano && !arma.dos_manos;
@@ -201,6 +217,11 @@ impl Sensor {
                     anotar(&format!("[horizon] mano: {gesto:?}; gravedad {:.2?}", m.aceleracion));
                 }
             }
+            let de_fuego = !(arma.guardada || arma.de_golpe || arma.arrojadiza || arma.quieta);
+            let puede = ajustes.recargar && de_fuego && !(ocupada || acoplar);
+            recargar = self.recarga.paso(m.aceleracion, ms, puede, ajustes.dureza());
+        } else {
+            self.recarga.soltar();
         }
         let otra = muestra_izquierda
             .and_then(|m| self.izquierda.paso(&m, ms, pedido, arma));
@@ -227,6 +248,7 @@ impl Sensor {
             mirar: pasada.mirar,
             golpear: pasada.golpear || otra.golpear,
             agarrar,
+            recargar,
         }
     }
 
@@ -234,6 +256,9 @@ impl Sensor {
         self.derecha.soltar();
         self.izquierda.soltar();
         self.posturas.soltar();
+        self.recarga.soltar();
+        self.fundas.soltar();
+        maneras::tomar_culatazo();
         self.botones.soltar();
         self.ultima = None;
         mando_mano::publicar(None);

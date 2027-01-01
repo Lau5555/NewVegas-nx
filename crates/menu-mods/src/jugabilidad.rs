@@ -58,8 +58,14 @@ const CERRAR_MANO: usize = 50;
 const GOLPE_VISIBLE: usize = 51;
 const HOJA: usize = 52;
 const MAZO: usize = 53;
+const MATERIALES: usize = 54;
+const PESO: usize = 55;
+const BLOQUEAR: usize = 56;
+const CULATAZO: usize = 57;
+const RECARGAR: usize = 58;
+const FUNDAS: usize = 59;
 /// Cuántas filas hay.
-const FILAS: usize = 54;
+const FILAS: usize = 60;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
@@ -68,21 +74,21 @@ const GRUPOS: [&[usize]; 12] = [
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
     &[
         LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR,
-        DERRIBAR,
+        DERRIBAR, RECARGAR, FUNDAS,
     ],
-    &[GOLPES, GOLPE_VISIBLE, ESFUERZO, HOJA, ATRAVESAR, MAZO, LANZAR, TIRO],
+    &[GOLPES, GOLPE_VISIBLE, ESFUERZO, HOJA, ATRAVESAR, MAZO, PESO, BLOQUEAR, CULATAZO, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
     &[RUEDA, LADOS, LADOS + 1, ULTIMO_LADO, RUEDA_LENTA],
     &[CORRER, CORRER_VELOCIDAD, CORRER_GASTO],
     &[ALTERNAR, SUAVIZADO],
     &[CAMPO, RETICULA, AL_APUNTAR],
-    &[VIBRACION],
+    &[VIBRACION, MATERIALES],
     &[SIN_SANGRE, ROPA],
 ];
 
 /// Las que no usan el sensor.
-const SIN_SENSOR: [usize; 15] = [
+const SIN_SENSOR: [usize; 16] = [
     GRANADA,
     ARROJABLE,
     RUEDA,
@@ -96,6 +102,7 @@ const SIN_SENSOR: [usize; 15] = [
     CAMPO,
     RETICULA,
     VIBRACION,
+    MATERIALES,
     SIN_SANGRE,
     ROPA,
 ];
@@ -211,6 +218,12 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Ver ir y volver el golpe",
                 "Golpear donde pasa la hoja",
                 "Mazo con los dos mandos",
+                "Vibración según lo golpeado",
+                "Peso de las armas",
+                "Cubrirse cruzando el arma",
+                "Culatazo al empujar",
+                "Recargar con la izquierda",
+                "Fundas: cadera y hombro",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -306,6 +319,12 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Coups de poing fluides",
                 "Frapper où passe la lame",
                 "Masse à deux manettes",
+                "Vibrations selon la cible",
+                "Poids des armes",
+                "Parer arme en travers",
+                "Coup de crosse en poussant",
+                "Recharger main gauche",
+                "Étuis : hanche et épaule",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -401,6 +420,12 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Pugni fluidi",
                 "Colpire dove passa la lama",
                 "Mazza con due controller",
+                "Vibrazione per materiale",
+                "Peso delle armi",
+                "Parare con l'arma di lato",
+                "Colpo col calcio dell'arma",
+                "Ricarica con la sinistra",
+                "Fondine: fianco e spalla",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -496,6 +521,12 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Flüssige Schläge",
                 "Treffer entlang der Klinge",
                 "Zweihänder beidhändig",
+                "Vibration je nach Material",
+                "Waffengewicht",
+                "Mit Waffe quer blocken",
+                "Kolbenstoß beim Vorstoßen",
+                "Nachladen mit links",
+                "Holster: Hüfte, Schulter",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -591,6 +622,12 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Smooth Punches",
                 "Hit Where the Blade Passes",
                 "Two-Handed Melee Grip",
+                "Vibration by Material",
+                "Weapon Weight",
+                "Block by Crossing Weapon",
+                "Gun Bash by Thrusting",
+                "Reload with Left Hand",
+                "Hip and Shoulder Holsters",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -726,6 +763,12 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GOLPE_VISIBLE => a.golpe_visible.into(),
         HOJA => a.hoja.into(),
         MAZO => a.mazo.into(),
+        MATERIALES => a.materiales.into(),
+        PESO => a.peso.into(),
+        BLOQUEAR => a.bloquear.into(),
+        CULATAZO => a.culatazo.into(),
+        RECARGAR => a.recargar.into(),
+        FUNDAS => a.fundas.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -796,6 +839,12 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         GOLPE_VISIBLE => ajuste(|a, n| a.golpe_visible = n != 0),
         HOJA => ajuste(|a, n| a.hoja = n != 0),
         MAZO => ajuste(|a, n| a.mazo = n != 0),
+        MATERIALES => ajuste(|a, n| a.materiales = n != 0),
+        PESO => ajuste(|a, n| a.peso = n != 0),
+        BLOQUEAR => ajuste(|a, n| a.bloquear = n != 0),
+        CULATAZO => ajuste(|a, n| a.culatazo = n != 0),
+        RECARGAR => ajuste(|a, n| a.recargar = n != 0),
+        FUNDAS => ajuste(|a, n| a.fundas = n != 0),
         _ => {}
     }
 }

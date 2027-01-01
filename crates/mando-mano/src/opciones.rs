@@ -97,6 +97,18 @@ pub struct Ajustes {
     pub hoja: bool,
     /// Un arma de golpe de dos manos la llevan los dos mandos, sin apretar nada.
     pub mazo: bool,
+    /// Un golpe dado se siente distinto en carne, en metal y contra una pared.
+    pub materiales: bool,
+    /// Un arma pesada sigue a la mano con retraso.
+    pub peso: bool,
+    /// Cruzar el arma de mano adelante del cuerpo cubre.
+    pub bloquear: bool,
+    /// Empujar hacia adelante un arma de fuego pega un culatazo.
+    pub culatazo: bool,
+    /// Bajar la mano izquierda y subirla de golpe recarga.
+    pub recargar: bool,
+    /// La mano derecha en la cadera o en el hombro saca y guarda el arma corta o la larga.
+    pub fundas: bool,
     /// Lo lejos que llega lo lanzado con el mismo envión: 0 poco, 1 normal, 2 mucho.
     pub tiro: u8,
     /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
@@ -197,6 +209,12 @@ impl Ajustes {
         golpe_visible: true,
         hoja: true,
         mazo: true,
+        materiales: true,
+        peso: false,
+        bloquear: false,
+        culatazo: false,
+        recargar: false,
+        fundas: false,
         tiro: 1,
         vibracion: true,
         sin_sangre: false,
@@ -204,7 +222,7 @@ impl Ajustes {
     };
 
     /// Por cuánto se multiplica el envión que hace falta para pegar.
-    pub(crate) fn dureza(self) -> f32 {
+    pub fn dureza(self) -> f32 {
         [0.65, 1.0, 1.5][usize::from(self.esfuerzo.min(2))]
     }
 
@@ -250,6 +268,11 @@ impl Ajustes {
                 golpes: false,
                 hoja: false,
                 mazo: false,
+                peso: false,
+                bloquear: false,
+                culatazo: false,
+                recargar: false,
+                fundas: false,
                 lanzar: false,
                 atravesar: false,
                 derribar: false,
@@ -440,6 +463,7 @@ pub fn escribir() -> String {
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
          estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\nmazo={}\n\
+         materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\n\
          tiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
@@ -460,6 +484,12 @@ pub fn escribir() -> String {
         u8::from(a.golpe_visible),
         u8::from(a.hoja),
         u8::from(a.mazo),
+        u8::from(a.materiales),
+        u8::from(a.peso),
+        u8::from(a.bloquear),
+        u8::from(a.culatazo),
+        u8::from(a.recargar),
+        u8::from(a.fundas),
         a.tiro,
         u8::from(a.vibracion),
         u8::from(a.sin_sangre),
@@ -547,6 +577,12 @@ pub fn leer(texto: &str) {
             "golpe_visible" => cambiar_ajustes(|a| a.golpe_visible = n != 0),
             "hoja" => cambiar_ajustes(|a| a.hoja = n != 0),
             "mazo" => cambiar_ajustes(|a| a.mazo = n != 0),
+            "materiales" => cambiar_ajustes(|a| a.materiales = n != 0),
+            "peso" => cambiar_ajustes(|a| a.peso = n != 0),
+            "bloquear" => cambiar_ajustes(|a| a.bloquear = n != 0),
+            "culatazo" => cambiar_ajustes(|a| a.culatazo = n != 0),
+            "recargar" => cambiar_ajustes(|a| a.recargar = n != 0),
+            "fundas" => cambiar_ajustes(|a| a.fundas = n != 0),
             "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),
             "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
             "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
@@ -623,6 +659,12 @@ mod pruebas {
             golpe_visible: false,
             hoja: false,
             mazo: false,
+            materiales: false,
+            peso: true,
+            bloquear: true,
+            culatazo: true,
+            recargar: true,
+            fundas: true,
             tiro: 2,
             vibracion: false,
             sin_sangre: true,

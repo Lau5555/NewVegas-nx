@@ -33,7 +33,7 @@
 //! computes in `f64` and rounds to `f32` where the exe stores a float: the exe's result at the AI
 //! threads' 53-bit precision.
 
-use super::vibracion::{lado_de, sentir, Suceso};
+use super::vibracion::{choque_con, lado_de, sentir, Suceso};
 use super::{
     actor_alert, actor_ammo, actor_core, actor_core_packages, actor_core_values, actor_dialogue,
     actor_dismember, actor_factions, actor_life_state, actor_melee, actor_mover, actor_p2_equip,
@@ -19969,12 +19969,13 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
         .into_ret()
         .bool()
         {
+            let choque = choque_con(e, s.this.addr());
             hit_me_rumble(
                 e,
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 None,
-                Suceso::Acierto { parado: false },
+                choque,
             );
         } else if (engine_core::typed_call!(
             crate::interface::FAMILY,
@@ -19993,12 +19994,13 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
                 )),
                 e.global::<f64>(THOUSAND_DOUBLE),
             );
+            let choque = choque_con(e, s.this.addr());
             hit_me_rumble(
                 e,
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 Some(scale),
-                Suceso::Acierto { parado: false },
+                choque,
             );
             engine_core::typed_call!(
                 crate::cell_refs::FAMILY,
@@ -20014,12 +20016,13 @@ fn hit_me_player_feedback(e: &mut Engine, s: &mut HitMe) {
                 )),
                 e.global::<f64>(THOUSAND_DOUBLE),
             );
+            let choque = choque_con(e, s.this.addr());
             hit_me_rumble(
                 e,
                 SETTING_HIT_OUT_RUMBLE_TIME,
                 SETTING_HIT_OUT_RUMBLE_PULSE,
                 Some(scale),
-                Suceso::Acierto { parado: false },
+                choque,
             );
         }
     }

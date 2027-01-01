@@ -1445,6 +1445,10 @@ pub fn melee_swing(e: &mut Engine, this: Ptr, power_attack: u8) -> bool {
             }
             hit_anything = true;
             sound_handle_end(e, handle);
+            if hit_actor == 0 && actor == e.mem.u32(PLAYER) {
+                use super::vibracion::{sentir, Material, Suceso};
+                sentir(e, Suceso::Choque(Material::Pared));
+            }
         } else if actor != e.mem.u32(PLAYER) {
             // No physics body: an actor that was hit takes the damage directly.
             let hit = first_hit(e, caster);

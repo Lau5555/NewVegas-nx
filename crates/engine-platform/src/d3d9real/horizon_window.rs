@@ -970,6 +970,9 @@ fn pad_loop(mut pad: PadState) {
             if entrada.golpear {
                 botones |= NPAD_ZR;
             }
+            if entrada.recargar {
+                botones |= NPAD_Y;
+            }
         }
         feed.step(botones, sticks, ms);
     }

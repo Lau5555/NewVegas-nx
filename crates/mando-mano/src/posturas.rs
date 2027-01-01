@@ -2,7 +2,8 @@
 //! y golpearse el pecho con el mando parado usa un estimulante. Sólo miran hacia dónde cae la gravedad en
 //! los ejes del mando, así no dependen de dónde se centró la mano.
 
-use super::{punto, Vec3, HUECO_MS};
+use super::{punto, Vec3};
+use crate::maneras::{Gravedad, QUIETA};
 use crate::opciones::Ajustes;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -14,8 +15,6 @@ const PECHO: usize = 1;
 /// El coseno para entrar en la postura (unos 30 grados) y para salir de ella (unos 55).
 const ENTRA: f32 = 0.86;
 const SALE: f32 = 0.57;
-/// Menos que esto, en gravedades, es la mano quieta.
-const QUIETA: f32 = 0.25;
 /// El golpe en el pecho, en gravedades.
 const TOQUE: f32 = 1.2;
 /// Quieta esto se está mirando la muñeca; esto antes del golpe en el pecho, y esto después.
@@ -24,8 +23,6 @@ const ANTES_MS: f32 = 250.0;
 const DESPUES_MS: f32 = 150.0;
 /// Pasado esto, el golpe ya no cuenta.
 const PLAZO_MS: f32 = 900.0;
-/// Lo que se alisa la gravedad, girando la mano y sacudiéndola.
-const ALISAR_MS: [f32; 2] = [80.0, 400.0];
 
 static PIPBOY: AtomicBool = AtomicBool::new(false);
 static ESTIMULANTE: AtomicBool = AtomicBool::new(false);
@@ -60,7 +57,7 @@ impl Gesto {
 
 #[derive(Default)]
 pub struct Posturas {
-    abajo: Option<Vec3>,
+    gravedad: Gravedad,
     /// Se la vio fuera de las dos posturas: sin esto, volver del Pip-Boy lo abriría otra vez.
     lista: bool,
     postura: Option<usize>,
@@ -79,22 +76,12 @@ impl Posturas {
 
     /// `ocupada`: la mano está en otra cosa (golpear, agarrar, disparar).
     pub fn paso(&mut self, aceleracion: Vec3, ms: f32, ocupada: bool, ajustes: Ajustes) -> Option<Gesto> {
-        if !aceleracion.iter().all(|v| v.is_finite()) || ms > HUECO_MS {
+        let Some((abajo, sacudida)) = self.gravedad.paso(aceleracion, ms) else {
             *self = Posturas::default();
             return None;
-        }
-        let antes = *self.abajo.get_or_insert(aceleracion);
-        let aparta: Vec3 = std::array::from_fn(|i| aceleracion[i] - antes[i]);
-        let sacudida = punto(aparta, aparta).sqrt();
+        };
         let quieta = sacudida < QUIETA;
-        // Girando, la fuerza total sigue siendo la gravedad; sacudiéndose, no.
-        let gira = (punto(aceleracion, aceleracion).sqrt() - 1.0).abs() < QUIETA;
-        let parte = 1.0 - (-ms.max(0.0) / ALISAR_MS[usize::from(!gira)]).exp();
-        let abajo: Vec3 = std::array::from_fn(|i| antes[i] + aparta[i] * parte);
-        self.abajo = Some(abajo);
-
-        let largo = punto(abajo, abajo).sqrt().max(1e-3);
-        let hacia = |i: usize| punto(abajo, ABAJO[i]) / largo;
+        let hacia = |i: usize| punto(abajo, ABAJO[i]);
         let postura = match self.postura {
             Some(i) if hacia(i) > SALE => Some(i),
             _ => [MUNECA, PECHO].into_iter().find(|&i| hacia(i) > ENTRA),

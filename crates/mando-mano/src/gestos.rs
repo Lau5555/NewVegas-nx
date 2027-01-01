@@ -4,6 +4,7 @@
 
 use super::acople::Acople;
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
+use crate::maneras::{self, Cruce, Culata, Pesada};
 use crate::opciones::Ajustes;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
@@ -440,6 +441,8 @@ pub struct Pasada {
     pub centrada: bool,
     /// Las dos manos sostienen el arma. Para [`publicar_acopladas`].
     pub acopladas: bool,
+    /// Para [`maneras::publicar_culatazo`].
+    pub culatazo: bool,
 }
 
 /// La mano derecha entera.
@@ -466,6 +469,9 @@ pub struct Derecha {
     /// La izquierda, si pide sostener el arma, y cómo van juntas.
     otra: Option<Muestra>,
     acople: Acople,
+    pesada: Pesada,
+    cruce: Cruce,
+    culata: Culata,
     ajustes: Ajustes,
 }
 
@@ -608,18 +614,37 @@ impl Derecha {
             Tiro { hacia: [self.blanco[0], self.blanco[1].min(0.0)], fuerza }
         });
         let pegando = (arma.suelta || arma.arrojadiza) && rapidez > PEGANDO;
+        let cubre = self.cruce.paso(
+            s.cruda,
+            rapidez,
+            self.ajustes.bloquear
+                && arma.suelta
+                && (arma.una_mano || arma.dos_manos)
+                && !(arma.guardada || arma.quieta || self.gatillo),
+            ms,
+        );
+        let de_fuego = !(arma.guardada || arma.de_golpe || arma.arrojadiza || arma.quieta);
+        let culatazo = self.culata.paso(
+            s.empuje,
+            self.ajustes.culatazo && de_fuego && !(self.en_la_mira || self.gatillo || s.centrada),
+            dureza,
+            ms,
+        );
+        let pesa = self.ajustes.peso && !(arma.guardada || arma.arrojadiza || self.en_la_mira);
+        let mano = self.pesada.paso(s.mano, pesa.then(maneras::peso), self.acople.acopladas(), ms);
         let mut pasada = Pasada {
-            mano: Some(s.mano),
+            mano: Some(mano),
             ladeo: s.ladeo,
             avance,
-            camara: if pegando { [0.0; 2] } else { s.camara },
-            mirar: self.acercada,
+            camara: if pegando || cubre { [0.0; 2] } else { s.camara },
+            mirar: self.acercada || cubre,
             golpear,
             golpe,
             tiro: tiro.map(|t| if self.en_la_mira { Tiro { hacia: [0.0; 2], ..t } } else { t }),
             centrada: s.centrada,
             acopladas: self.acople.acopladas(),
             vista: [0.0; 2],
+            culatazo,
         };
         if self.en_la_mira {
             if !cambio && !arma.quieta {
@@ -639,7 +664,7 @@ impl Derecha {
             pasada.mano = None;
             pasada.camara = [0.0; 2];
         }
-        self.puesta = s.mano;
+        self.puesta = mano;
         Some(pasada)
     }
 }

@@ -9,6 +9,14 @@ use std::time::Duration;
 pub type Mano = [f32; 4];
 pub const QUIETA: Mano = [0.0, 160.0, 0.0, 320.0];
 
+/// Contra qué dio el golpe de uno.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Material {
+    Carne,
+    Metal,
+    Pared,
+}
+
 /// Lo que pasó en el juego. Las fuerzas van de 0 a 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Suceso {
@@ -22,6 +30,8 @@ pub enum Suceso {
     Dolor,
     /// El golpe de uno llegó al otro, que quizá lo paró.
     Acierto { parado: bool },
+    /// Lo mismo, según contra qué dio. Con la opción apagada es un acierto, y la pared no se siente.
+    Choque(Material),
     Explosion { fuerza: f32 },
     /// Girar la cerradura, con la derecha.
     Cerradura,
@@ -60,6 +70,25 @@ const ACIERTO: &[Punto] = &[
     Punto(0.0, [0.8, 160.0, 0.6, 260.0]),
     Punto(25.0, [0.5, 120.0, 0.1, 220.0]),
     Punto(80.0, [0.0, 90.0, 0.0, 180.0]),
+];
+/// Blando: casi todo grave, que se hunde.
+const CARNE: &[Punto] = &[
+    Punto(0.0, [0.9, 120.0, 0.25, 200.0]),
+    Punto(30.0, [0.7, 85.0, 0.05, 170.0]),
+    Punto(110.0, [0.0, 60.0, 0.0, 150.0]),
+];
+/// Un chasquido y la chapa que queda sonando.
+const METAL: &[Punto] = &[
+    Punto(0.0, [0.5, 200.0, 1.0, 520.0]),
+    Punto(15.0, [0.2, 180.0, 0.6, 480.0]),
+    Punto(60.0, [0.05, 170.0, 0.35, 470.0]),
+    Punto(190.0, [0.0, 160.0, 0.0, 450.0]),
+];
+/// Seco: todo junto y nada después.
+const PARED: &[Punto] = &[
+    Punto(0.0, [1.0, 170.0, 0.8, 300.0]),
+    Punto(18.0, [0.6, 150.0, 0.2, 260.0]),
+    Punto(50.0, [0.0, 130.0, 0.0, 220.0]),
 ];
 /// Pega, retumba y se va apagando.
 const EXPLOSION: &[Punto] = &[
@@ -137,6 +166,14 @@ impl Suceso {
             Self::Dolor => (1, DOLOR, [0.7; 2], 1.0),
             Self::Acierto { parado: false } => (2, ACIERTO, [0.15, 0.75], 1.0),
             Self::Acierto { parado: true } => (2, PARADO, [0.2, 0.8], 1.0),
+            Self::Choque(material) => {
+                let puntos = match material {
+                    Material::Carne => CARNE,
+                    Material::Metal => METAL,
+                    Material::Pared => PARED,
+                };
+                (2, puntos, [0.15, 0.75], 1.0)
+            }
             Self::Explosion { fuerza } => {
                 let fuerza = entre(fuerza, 0.2, 1.0);
                 (3, EXPLOSION, [fuerza; 2], 0.6 + 0.6 * fuerza)
@@ -145,6 +182,15 @@ impl Suceso {
             Self::Horquilla => (4, HORQUILLA, [0.9, 0.25], 1.0),
         };
         (canal, Efecto { puntos, fuerza, largo, lleva: 0.0 })
+    }
+
+    /// Lo que se siente sin «Material al golpear».
+    fn sin_material(self) -> Option<Self> {
+        match self {
+            Self::Choque(Material::Pared) => None,
+            Self::Choque(_) => Some(Self::Acierto { parado: false }),
+            otro => Some(otro),
+        }
     }
 
     /// Los que el juego repite mientras duran: el que suena termina antes de empezar otro.
@@ -226,9 +272,14 @@ pub fn callar() {
 
 /// Avisa lo que pasó. `false` si nadie lo va a sentir, y entonces vale la vibración del juego.
 pub fn sentir(suceso: Suceso) -> bool {
-    if !LISTA.load(Relaxed) || !crate::opciones::vigentes().vibracion {
+    let ajustes = crate::opciones::vigentes();
+    if !LISTA.load(Relaxed) || !ajustes.vibracion {
         return false;
     }
+    let suceso = if ajustes.materiales { Some(suceso) } else { suceso.sin_material() };
+    let Some(suceso) = suceso else {
+        return false;
+    };
     let mut mezcla = MEZCLA.lock().unwrap_or_else(PoisonError::into_inner);
     // Pudo irse el mando mientras se esperaba.
     if !LISTA.load(Relaxed) {
@@ -256,13 +307,16 @@ pub fn paso(ms: f32, nivel: u8) -> Option<[Mano; 2]> {
 mod pruebas {
     use super::*;
 
-    const TODOS: [Suceso; 9] = [
+    const TODOS: [Suceso; 12] = [
         Suceso::Disparo { fuerza: 1.0, ms: 330.0, larga: true },
         Suceso::Golpe { fuerza: 1.0, lado: -1.0 },
         Suceso::Parado { lado: 0.0 },
         Suceso::Dolor,
         Suceso::Acierto { parado: false },
         Suceso::Acierto { parado: true },
+        Suceso::Choque(Material::Carne),
+        Suceso::Choque(Material::Metal),
+        Suceso::Choque(Material::Pared),
         Suceso::Explosion { fuerza: 1.0 },
         Suceso::Cerradura,
         Suceso::Horquilla,
@@ -288,6 +342,13 @@ mod pruebas {
             assert!(ultima.iter().all(|m| m[0] < 0.1 && m[2] < 0.1), "{suceso:?} {ultima:?}");
             assert!(mezcla.paso(5.0).is_none());
         }
+    }
+
+    #[test]
+    fn sin_la_opcion_el_golpe_es_el_de_siempre() {
+        assert_eq!(Suceso::Choque(Material::Metal).sin_material(), Some(Suceso::Acierto { parado: false }));
+        assert_eq!(Suceso::Choque(Material::Pared).sin_material(), None);
+        assert_eq!(Suceso::Dolor.sin_material(), Some(Suceso::Dolor));
     }
 
     #[test]

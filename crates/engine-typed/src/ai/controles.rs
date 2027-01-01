@@ -9,6 +9,7 @@ use engine_core::ptr::Ptr;
 use engine_core::{args, typed_call, Engine};
 use mando_mano::atajos;
 use mando_mano::controles::{self, Anterior, Carrera, Controles, Cuadro};
+use mando_mano::maneras::{self, Funda};
 use mando_mano::opciones::{self, Flecha};
 use mando_mano::rueda;
 use std::sync::{Mutex, PoisonError};
@@ -41,6 +42,8 @@ struct Estado {
     anterior: Anterior,
     /// De las dos últimas armas: la ficha, y cuál de las iguales era, con su salud.
     armas: [(u32, u32, f32); 2],
+    /// La última de cada funda, igual: la corta de la cadera y la larga del hombro.
+    fundas: [(u32, u32, f32); 2],
     /// Por cuánto se corre, en el cuadro anterior.
     rapidez: Option<f32>,
 }
@@ -50,6 +53,7 @@ static ESTADO: Mutex<Estado> = Mutex::new(Estado {
     carrera: Carrera::nueva(),
     anterior: Anterior::nueva(),
     armas: [(0, 0, 0.0); 2],
+    fundas: [(0, 0, 0.0); 2],
     rapidez: None,
 });
 
@@ -169,10 +173,60 @@ pub(super) fn velocidad(e: &Engine, actor: u32, velocidad: f32) -> f32 {
     }
 }
 
+/// En qué funda va un arma: los puños no tienen, lo que se tira tampoco.
+fn funda_de(clase: i32) -> Option<Funda> {
+    match clase {
+        1 | 3 | 4 => Some(Funda::Cadera),
+        2 | 5..=9 => Some(Funda::Hombro),
+        _ => None,
+    }
+}
+
+/// Recuerda la última arma corta y la última larga, y saca o guarda la de la funda a la que fue la mano.
+fn fundas(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let jugador = this.addr();
+    let en_mano = arma_en_uso(e, this);
+    let suya = if en_mano == 0 { None } else { funda_de(tipo(e, en_mano)) };
+    if let Some(funda) = suya.filter(|_| !atajos_en_camino()) {
+        let mut s = ESTADO.lock().unwrap_or_else(PoisonError::into_inner);
+        let lugar = &mut s.fundas[funda as usize - 1];
+        if lugar.0 != en_mano {
+            let lista = lista_en_mano(e, jugador);
+            let salud = if lista != 0 { salud_de(e, lista) } else { 0.0 };
+            *lugar = (en_mano, lista, salud);
+        }
+    }
+    let Some(pedida) = maneras::tomar_funda() else {
+        return;
+    };
+    if atajos_en_camino() || !se_puede(e, this) || !quieto(e, jugador) {
+        return;
+    }
+    if suya == Some(pedida) {
+        // Ya es ésa: la guarda, o la saca.
+        cambiar_municion_o_guardar(e, this, true);
+        return;
+    }
+    let (ficha, lista, salud) =
+        ESTADO.lock().unwrap_or_else(PoisonError::into_inner).fundas[pedida as usize - 1];
+    if ficha == 0 || cuantos(e, jugador, ficha) <= 0 {
+        return;
+    }
+    let lista = la_misma(e, jugador, ficha, lista, salud);
+    let afuera = arma_afuera(e, jugador);
+    poner(e, jugador, ficha, lista, false);
+    if !afuera {
+        cambiar_municion_o_guardar(e, this, true);
+    }
+}
+
 /// El jugador, en cada cuadro.
 pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>, segundos: f32) {
     let volvio = controles::empezar();
     let opciones = opciones::vigentes();
+    if opciones.fundas {
+        fundas(e, this);
+    }
     let mando = e.mem.u32(CONTROLES);
     let con_mando = mando != 0 && e.mem.u8(MANDO_ACTIVO) != 0;
     let (con_rueda, con_correr) = (opciones.rueda && con_mando, opciones.correr && con_mando);

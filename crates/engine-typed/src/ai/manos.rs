@@ -12,6 +12,7 @@ use mando_mano::brazo::{Brazo, Llegada};
 use mando_mano::dedos::{self, Cierre, Pose, Seguido};
 use mando_mano::gestos::{self, Arma, Fuerza};
 use mando_mano::hoja::{self, Cuerpo, Hoja};
+use mando_mano::maneras;
 use mando_mano::opciones::Cuando;
 use mando_mano::recorte;
 use mando_mano::{Angulos, Mat3, Vec3};
@@ -44,6 +45,8 @@ const ANTES_DE_SOLTAR: f64 = 0.1;
 /// En `ucControlsDisabled`: un guion no deja pelear, o no deja abrir el Pip-Boy.
 pub(super) const PELEAR: u32 = 8;
 const PIPBOY: u32 = 4;
+/// La vida, entre los valores de un personaje.
+const VIDA: u32 = 0x10;
 /// En las banderas del movimiento: ahora no se puede sacar el arma.
 const SIN_ARMA: u32 = 0x800;
 /// `Actor::pCurrentProcess`.
@@ -173,6 +176,8 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
     golpear(e, this, arma);
     derribar(e, this);
+    pesar(e, this);
+    culatazo(e, this, arma);
     if mando_mano::posturas::tomar_estimulante() {
         curarse(e, this);
     }
@@ -643,6 +648,69 @@ fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
             super::actor_p7::attack_alarm(e, Ptr::new(otro), crate::word_as(this), true, 1)
         );
     }
+}
+
+/// Lo que pesa el arma, con sus mejoras.
+fn peso_de(e: &mut Engine, arma: u32) -> f32 {
+    if arma == 0 {
+        return 0.0;
+    }
+    typed_call!(
+        crate::forms::FAMILY,
+        0x004b_e380,
+        crate::forms::inventory_updates::tes_object_weap_get_form_weight(
+            e,
+            crate::word_as(arma),
+            crate::word_as(1u32)
+        )
+    )
+}
+
+/// Con «Peso del arma», le cuenta al mando cuánto pesa la que se lleva.
+fn pesar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    if mando_mano::opciones::vigentes().peso {
+        let arma = arma_en_uso(e, this);
+        maneras::publicar_peso(peso_de(e, arma));
+    }
+}
+
+/// El daño de un culatazo: lo que lastima cualquiera, lo que suma cada libra y como mucho.
+const CULATAZO: [f32; 3] = [8.0, 1.5, 30.0];
+
+/// Un empujón con el arma de fuego le pega al enemigo que está enfrente. A los demás no: el gesto se puede escapar.
+fn culatazo(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
+    if !maneras::tomar_culatazo()
+        || !mando_mano::opciones::vigentes().culatazo
+        || arma.guardada
+        || arma.de_golpe
+        || e.mem.u32(VATS_MODE) != 0
+        || typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PELEAR)
+        )
+        || typed_call!(FAMILY, 0x008a_7570, super::actor_steps::anim_action(e, crate::word_as(this))) != -1
+    {
+        return;
+    }
+    let otro = typed_call!(
+        FAMILY,
+        0x009a_60e0,
+        super::run_009a6050::fn_009a60e0(e, crate::word_as(this), crate::word_as(AL_ALCANCE))
+    );
+    if otro == 0
+        || otro == this.addr()
+        || e.vcall(otro, 0x22c, &args![0u32]).bool()
+        || !es_enemigo(e, this, otro)
+    {
+        return;
+    }
+    let ficha = arma_en_uso(e, this);
+    let [base, por_libra, tope] = CULATAZO;
+    let golpe = (base + peso_de(e, ficha).max(0.0) * por_libra).min(tope);
+    let choque = super::vibracion::choque_con(e, otro);
+    super::vibracion::sentir(e, choque);
+    e.vcall(otro, 0x3ac, &args![VIDA, -golpe, this.addr()]);
 }
 
 /// Lo que hay que recordar de una pieza antes de guardarla: su ficha y las iguales que ya había.

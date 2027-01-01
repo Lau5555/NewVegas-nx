@@ -18,6 +18,7 @@ pub mod cambio;
 pub mod controles;
 pub mod dedos;
 pub mod gestos;
+pub mod maneras;
 pub mod opciones;
 pub mod posturas;
 pub mod recorte;

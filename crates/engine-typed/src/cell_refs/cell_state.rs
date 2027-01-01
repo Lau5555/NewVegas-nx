@@ -4375,6 +4375,7 @@ pub fn tes_object_cell_update_morph_controllers_only(e: &mut Engine, node: Ptr) 
 
 // Typed from 00552970
 pub fn tes_object_cell_attach_to_world(e: &mut Engine, this: Ptr<TESObjectCELL>, parent: Ptr) {
+    crate::quietos::vaciar();
     engine_core::hitch::one(engine_core::hitch::Count::CellsAttached);
     let _timed = engine_core::hitch::Timed::main(engine_core::hitch::Count::CellAttachNs);
     with_scope_guard(e, 0x1a, 0x395d, |e| {
@@ -4583,6 +4584,7 @@ pub fn tes_object_cell_attach_to_world(e: &mut Engine, this: Ptr<TESObjectCELL>,
 
 // Typed from 00552bd0
 pub fn tes_object_cell_detach(e: &mut Engine, this: Ptr<TESObjectCELL>, detach_havok: bool) {
+    crate::quietos::vaciar();
     engine_core::hitch::one(engine_core::hitch::Count::CellsDetached);
     let _timed = engine_core::hitch::Timed::main(engine_core::hitch::Count::CellDetachNs);
     engine_core::typed_call!(

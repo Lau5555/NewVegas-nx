@@ -60,7 +60,9 @@ pub fn update_world_transform(e: &mut Engine, this: Ptr<NiAVObject>) {
         && dispatch::math::compose_direct(e)
     {
         e.typed_slice_step(0x0062_c250);
-        dispatch::math::compose_registers(e, parent_world, world, local);
+        crate::quietos::producto(e, this.addr(), parent.addr(), |e| {
+            dispatch::math::compose_registers(e, parent_world, world, local);
+        });
         return;
     }
     e.with_stack(0x34, |e, product| {

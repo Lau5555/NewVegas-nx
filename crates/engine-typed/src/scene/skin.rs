@@ -32,6 +32,10 @@ const WORLD_SCALE: u32 = 0x98;
 /// root parent's inverse world transform (`008b42e0`) times the data's root-parent-to-skin transform
 /// (`0062c250`). The locals are the exe's: a bound (0x10) and two transforms (0x68).
 pub fn skin_bound(e: &mut Engine, this: Ptr, bound: Ptr) {
+    crate::quietos::caja(e, this.addr(), bound.addr(), |e| calcular_caja(e, this, bound));
+}
+
+fn calcular_caja(e: &mut Engine, this: Ptr, bound: Ptr) {
     let base = this.addr();
     let bones = e.mem.u32(base + BONES);
     let data = e.mem.u32(base + SKIN_DATA);

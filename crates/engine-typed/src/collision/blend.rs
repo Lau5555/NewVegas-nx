@@ -212,7 +212,11 @@ pub fn hk_to_ni(e: &mut Engine, this: Ptr) {
     match mode {
         0 => blend_into_node(e, me, node, hk, flag, source),
         1 => {
-            e.call(COLLISION_HK_TO_NI, &args![this]);
+            if !changed && first == 0.0 {
+                crate::quietos::pasar(e, me, node, hk, COLLISION_HK_TO_NI);
+            } else {
+                e.call(COLLISION_HK_TO_NI, &args![this]);
+            }
         }
         2 => {
             e.vcall(me, SLOT_MOTION, &args![]);

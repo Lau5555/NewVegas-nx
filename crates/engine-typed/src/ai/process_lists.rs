@@ -1688,6 +1688,7 @@ pub fn print_lists(_e: &mut Engine, _this: Ptr, _unused_0: u32, _unused_1: u32) 
 /// (`bUpdateLighting`) and the update reported a change, updates the object lighting of its 3D
 /// node.
 pub fn update_animation_scenegraph(e: &mut Engine, this: Ptr) {
+    crate::quietos::cuadro();
     let mut index = level_start(e, this, 0);
     while index < level_end(e, this, 1) {
         let actor = object_at(e, this, index);
@@ -1695,14 +1696,16 @@ pub fn update_animation_scenegraph(e: &mut Engine, this: Ptr) {
             let animation = e.vcall(actor, SLOT_ANIMATION, &[]).u32();
             let mut updated = false;
             if animation != 0 {
-                updated = typed_call!(
-                    crate::animation::FAMILY,
-                    0x0049_3930,
-                    crate::animation::queued::update_queued_scenegraph(
-                        e,
-                        crate::word_as(animation)
+                updated = crate::quietos::recorrer(e, actor, |e| {
+                    typed_call!(
+                        crate::animation::FAMILY,
+                        0x0049_3930,
+                        crate::animation::queued::update_queued_scenegraph(
+                            e,
+                            crate::word_as(animation)
+                        )
                     )
-                );
+                });
             }
             if typed_call!(FAMILY, 0x0096_c950, b_update_lighting(e, Ptr::new(actor))) != 0
                 && updated

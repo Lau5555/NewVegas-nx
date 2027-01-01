@@ -76,6 +76,7 @@ pub mod nimain;
 pub mod particles;
 pub mod pathing;
 pub mod process;
+mod quietos;
 pub mod refr_3d;
 pub mod render;
 pub mod save;

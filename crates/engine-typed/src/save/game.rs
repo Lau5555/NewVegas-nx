@@ -1122,6 +1122,7 @@ pub fn fn_00847d90(e: &mut Engine, file: Ptr) -> u32 {
 /// `TESForm::LoadGame`); the trailing global block, the unload pass (`008492b0`) and the closing
 /// notes follow.
 pub fn bgssaveloadgame_load_game(e: &mut Engine, this: Ptr, file: Ptr, quiet: bool) -> bool {
+    crate::quietos::vaciar();
     engine_core::hitch::one(engine_core::hitch::Count::Loads);
     engine_core::draw_thread::save_or_load(e, 0x0084_7df0);
     crate::cell_refs::tes::grid_steps_finish(e);

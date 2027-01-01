@@ -415,6 +415,7 @@ fn lighting_if_asked(e: &mut Engine, actor: u32, updated: bool) {
 /// animations, goes to the parallel task manager (`0096cb20` on each). With `NV_PAR_BONES` and the
 /// switch off, the per-actor updates go over the helpers ([`parallel`]).
 pub fn parallel_update_animation_scenegraph(e: &mut Engine, this: Ptr) {
+    crate::quietos::cuadro();
     let array = this.addr().wrapping_add(4);
     let first = level_head(e, array, 0);
     let last = level_tail(e, array, 1);
@@ -504,7 +505,9 @@ fn serial_loop(
                         )
                     );
                 } else {
-                    updated = e.call(QUEUED_SCENEGRAPH, &args![animation]).bool();
+                    updated = crate::quietos::recorrer(e, actor, |e| {
+                        e.call(QUEUED_SCENEGRAPH, &args![animation]).bool()
+                    });
                 }
                 let lighting = typed_call!(
                     crate::ai::FAMILY,

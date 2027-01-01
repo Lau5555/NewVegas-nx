@@ -14,6 +14,9 @@ use d3d9_stream::scene::{
 };
 use std::sync::Arc;
 
+mod partes;
+mod union;
+
 /// Snapshot of a resolved draw captured on first sight of a `(geometry, pass_type, shader)` key.
 pub(super) struct NativeTemplate {
     pub(super) packet: DrawPacket,
@@ -34,6 +37,7 @@ pub(super) struct NativeTemplate {
 /// Reusable scratch buffers kept on [`Device`] so `execute_native_scene` does zero per-batch
 /// heap allocations for culling and register-bank save/restore.
 pub(super) struct NativeSceneScratch {
+    partes: partes::Trabajo,
     saved_vsf: Box<[u8; 4096]>,
     saved_psf: Box<[u8; 4096]>,
 }
@@ -42,6 +46,7 @@ impl Default for NativeSceneScratch {
     fn default() -> Self {
         Self {
             saved_vsf: Box::new([0u8; 4096]),
+            partes: partes::Trabajo::default(),
             saved_psf: Box::new([0u8; 4096]),
         }
     }
@@ -489,7 +494,16 @@ impl Device {
         let mut last_tpl_id = u32::MAX;
         let mut constants = scene.pixel_constants.iter().peekable();
         let mut current_tpl: Option<Arc<NativeTemplate>> = None;
+        let unir = union::modo();
+        if unir.is_some_and(|m| m.contar) {
+            scratch.partes.informar(self.presents);
+        }
+        let mut consumido = false;
         for idx in 0..count {
+            if consumido {
+                consumido = false;
+                continue;
+            }
             let tpl_id = scene.template_ids[idx];
             if tpl_id != last_tpl_id {
                 current_tpl = self.native_templates.get(&tpl_id).cloned();
@@ -566,7 +580,14 @@ impl Device {
             if let Some(c) = &mut cuenta {
                 c.preparado();
             }
-            self.execute_draw(&tpl.packet, None, pasada, true);
+            if let Some(modo) = unir {
+                if last_tpl_id == u32::MAX {
+                    consumido = scratch.partes.intentar(self, scene, idx, &tpl.packet, &mut constants, modo);
+                }
+            }
+            if !consumido {
+                self.execute_draw(&tpl.packet, None, pasada, true);
+            }
             if let Some(c) = &mut cuenta {
                 c.dibujado(idx, tpl_id);
             }

@@ -15,6 +15,7 @@
 //! the constants sent only by a pass's first draw (fog, time) are seen.
 
 mod skin_probe;
+mod unibles;
 
 use super::moved::LightRows;
 use super::skinned::{self, SkinRegisters};
@@ -1315,11 +1316,75 @@ pub fn begin_world_first(e: &mut Engine, render_mode: u32) {
         st.frame_items = 0;
         (overflow, viejas)
     });
+    if unibles::encendida() {
+        let lineas = UNIBLES.with(|c| c.borrow_mut().empezar());
+        lineas.into_iter().flatten().for_each(engine_core::avisos::dejar);
+    }
     if need_invalidate {
         submit_op(e, &SceneOp::InvalidateTemplates);
     } else if !viejas.is_empty() {
         submit_op(e, &SceneOp::RetireTemplates(viejas));
     }
+}
+
+thread_local! {
+    static UNIBLES: RefCell<unibles::Cuenta> = RefCell::default();
+}
+
+/// Switch (b294), `NVSW_CUENTA_UNIBLES=1`: tells [`unibles`] about a pass of the world, before it is drawn. Reads only.
+pub(crate) fn contar_unible(e: &Engine, pass: Ptr<RenderPass>, pass_type: u32) {
+    if !unibles::encendida() {
+        return;
+    }
+    let geometry = e.get(pass, RenderPass::pGeometry);
+    let (at, data) = (geometry.addr(), e.get(geometry, NiGeometry::m_spModelData).addr());
+    let word = |a: u32| e.mem.u32(a);
+    let states: [u32; 7] = [0, 1, 2, 3, 4, 5, 6].map(|i| word(at + 0x9c + 4 * i));
+    let (alpha, property) = (states[0], states[3]);
+    // `m_spControllers` (+0xc) of the object, its parents and its properties.
+    let mut animado = states.iter().any(|&p| p != 0 && word(p + 0xc) != 0);
+    let mut node = at;
+    for _ in 0..32 {
+        if node == 0 || animado {
+            break;
+        }
+        animado = word(node + 0xc) != 0;
+        node = word(node + 0x18);
+    }
+    let shader = e.get(geometry, NiGeometry::m_spShader);
+    let alpha_flags = if alpha == 0 { 0 } else { word(alpha + 0x18) & 0x00ff_ffff };
+    let mut material = vec![shader, word(shader), pass_type, word(pass.addr() + 4) >> 16, alpha_flags];
+    if property != 0 {
+        material.extend([0x20, 0x24, 0x28, 0x2c].map(|o| word(property + o)));
+        if word(shader) == UNLIT_SHADER {
+            material.push(word(property + 0x60));
+        } else {
+            // The textures themselves: each property has arrays of its own.
+            let count = (word(property + PROP_TEX_COUNT_OFF) & 0xffff).min(MAX_HASHED_TEXTURES);
+            for slot in 0..PROP_TEX_ARRAY_SLOTS {
+                let array = word(property + PROP_TEX_ARRAYS_OFF + 4 * slot);
+                if array != 0 {
+                    material.extend((0..count).map(|i| word(array + 4 * i)));
+                }
+            }
+        }
+    }
+    let (lights, list) = (u32::from(e.mem.u8(pass.addr() + 9)), word(pass.addr() + 0xc));
+    let lights = if list == 0 { 0 } else { lights };
+    let place = |i: u32| unibles::bloque(f32::from_bits(word(at + 0x8c + 4 * i)));
+    let dibujo = unibles::Dibujo {
+        geometria: at,
+        malla: data,
+        vertices: if data == 0 { 0 } else { word(data + 8) & 0xffff },
+        con_piel: !e.get(geometry, NiGeometry::m_spSkinInstance).is_null(),
+        mezcla: alpha_flags & 1 != 0,
+        animado,
+        material: unibles::firma(material),
+        luces: unibles::firma((0..lights).map(|i| word(list + 4 * i))),
+        mundo: unibles::firma((0..13).map(|i| word(at + 0x68 + 4 * i))),
+        bloque: (place(0), place(1)),
+    };
+    UNIBLES.with(|c| c.borrow_mut().anotar(&dibujo));
 }
 
 /// Forgets every cached draw at once, and says it on the Switch (b286): the ones still in use are made again.

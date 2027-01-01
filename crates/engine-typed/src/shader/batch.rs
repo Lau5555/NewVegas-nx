@@ -455,6 +455,7 @@ pub fn render_pass(
     capture::set_own_at(e, RENDERING_PASS, pass.addr());
     // Switch (b210): the extracted scene takes the draw, or draws it here once to learn it.
     if crate::draw::extract::is_active() {
+        crate::draw::extract::contar_unible(e, pass, pass_type);
         let geometry = e.get(pass, RenderPass::pGeometry);
         let shader = e.get(geometry, NiGeometry::m_spShader);
         // Switch (b245): a skinned draw too, partition by partition.

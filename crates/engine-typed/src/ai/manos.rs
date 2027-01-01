@@ -8,7 +8,7 @@ use super::FAMILY;
 use engine_core::abi::RetVal;
 use engine_core::ptr::Ptr;
 use engine_core::{args, typed_call, Engine};
-use mando_mano::brazo::{Brazo, Llegada};
+use mando_mano::brazo::{self, Brazo, Llegada};
 use mando_mano::dedos::{self, Cierre, Pose, Seguido};
 use mando_mano::gestos::{self, Arma, Fuerza};
 use mando_mano::hoja::{self, Cuerpo, Hoja};
@@ -118,6 +118,10 @@ static RAIZ: AtomicU32 = AtomicU32::new(0);
 const ANTES_DEL_CENTRO: f32 = 8.0;
 /// Del medio de una persona a su ropa.
 const HASTA_EL_PECHO: f32 = 18.0;
+/// Si lo agarrado quedó a más que esto de donde el juego lo sostiene (trabado en una pared), la mano no lo sigue.
+const SE_QUEDO: f32 = 80.0;
+/// De unidades de la física a las del juego.
+const ESCALA_DE_LA_FISICA: u32 = 0x011c_3d18;
 
 /// Lo que lleva el arma en la mano.
 const NODO_DEL_ARMA: &[u8] = b"Weapon\0";
@@ -181,7 +185,8 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     mirar_el_esqueleto(e, this);
     let arma = lleva(e, this);
     gestos::publicar_arma(arma);
-    if arma.guardada {
+    // Con el arma guardada sólo se mueve la izquierda, mientras lleva algo o vuelve.
+    if arma.guardada && (puesto().arma.is_some() || !llegada().en_marcha(Instant::now())) {
         soltar(e, this);
     }
     golpear(e, this, arma);
@@ -1279,30 +1284,75 @@ fn soltar_hueso(e: &mut Engine, raiz: u32, nombre: &[u8]) {
     }
 }
 
-/// A qué distancia del ojo sostiene el juego lo agarrado.
-fn lo_agarrado(e: &Engine, this: Ptr<PlayerCharacter>) -> Option<f32> {
+/// Dónde va la mano que lleva algo: desde el ojo y en los ejes de la vista. `None` si no lleva nada.
+fn lo_agarrado(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<Vec3> {
     let jugador: Ptr<JugadorQueAgarra> = crate::word_as(this);
     if !gestos::agarrando() {
         return None;
     }
-    if let Mano::Sujeta { lejos, .. } = sujeto() {
-        return Some((lejos + gestos::avance()[1] - HASTA_EL_PECHO).max(0.0));
-    }
-    if e.get(jugador, JugadorQueAgarra::pGrabbedObject).addr() == 0 {
-        return None;
-    }
-    Some((e.get(jugador, JugadorQueAgarra::fGrabDistance) - ANTES_DEL_CENTRO).max(0.0))
+    let (lejos, antes, lugar) = match sujeto() {
+        Mano::Sujeta { quien, lejos } => (lejos + gestos::avance()[1], HASTA_EL_PECHO, pecho_de(e, quien)),
+        _ if e.get(jugador, JugadorQueAgarra::pGrabbedObject).addr() == 0 => return None,
+        _ => (e.get(jugador, JugadorQueAgarra::fGrabDistance), ANTES_DEL_CENTRO, punto_de_agarre(e, jugador)),
+    };
+    let (ojo, vista) = el_ojo_y_la_vista(e, this)?;
+    let lugar = lugar
+        .map(|lugar| mando_mano::traer(vista, resta(lugar, ojo)))
+        .filter(|v| v[0].hypot(v[1]).hypot(v[2]) <= lejos + SE_QUEDO)
+        .unwrap_or([0.0, lejos, 0.0]);
+    let angulos = [JugadorQueAgarra::f1stPersonFOV, JugadorQueAgarra::fWorldFOV].map(|cual| e.get(jugador, cual));
+    brazo::sobre_lo_agarrado(lugar, antes, angulos)
 }
 
-fn delante_del_ojo(e: &mut Engine, this: Ptr<PlayerCharacter>, lejos: f32) -> Option<Vec3> {
-    let vista = primera_persona(e, this);
-    let ojo = buscar(e, vista, OJO);
-    if ojo == 0 {
+/// De dónde tira el juego de lo agarrado, en el mundo: el resorte guarda el cuerpo y el punto en sus ejes. Un
+/// cadáver cuelga de ahí. `None` si no lo lleva con un resorte.
+fn punto_de_agarre(e: &Engine, jugador: Ptr<JugadorQueAgarra>) -> Option<Vec3> {
+    let seguir = |en: u32| Some(e.mem.u32(en)).filter(|&otro| otro != 0);
+    let resorte = seguir(jugador.at(JugadorQueAgarra::spGrabSpring).addr())?;
+    let accion = seguir(resorte + 8)?;
+    let cuerpo = seguir(accion + 0x18)?;
+    let vector = |en: u32| -> Vec3 { [0u32, 4, 8].map(|i| e.mem.f32(en + i)) };
+    let (propio, centro) = (vector(accion + 0x20), vector(cuerpo + 0x120));
+    // La física guarda la rotación por columnas.
+    let ejes = [0xf0u32, 0x100, 0x110].map(|i| vector(cuerpo + i));
+    let escala = e.global::<f32>(ESCALA_DE_LA_FISICA);
+    Some(std::array::from_fn(|i| {
+        let girado: f32 = (0..3).map(|eje| ejes[eje][i] * propio[eje]).sum();
+        (girado + centro[i]) * escala
+    }))
+}
+
+/// Dónde está ahora el pecho de la persona sujeta.
+fn pecho_de(e: &mut Engine, quien: u32) -> Option<Vec3> {
+    let otro = typed_call!(
+        crate::forms::FAMILY,
+        0x0048_39c0,
+        crate::forms::tesform::form_by_id(e, quien)
+    );
+    if otro == 0 {
         return None;
     }
-    let ojo = lugar_de(e, ojo);
-    let adelante = leer(e, vista + 0x68).map(|f| f[1]);
-    Some(std::array::from_fn(|i| ojo[i] + adelante[i] * lejos))
+    let cuerpo = e.vcall(otro, 0x1d0, &args![]).u32();
+    let pecho = buscar(e, cuerpo, HUESO_DEL_ARMA);
+    (pecho != 0).then(|| lugar_de(e, pecho))
+}
+
+fn el_ojo_y_la_vista(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<(Vec3, Mat3)> {
+    let vista = primera_persona(e, this);
+    let ojo = buscar(e, vista, OJO);
+    (ojo != 0).then(|| (lugar_de(e, ojo), leer(e, vista + 0x68)))
+}
+
+/// El lugar en el mundo al que va la mano y cuánto del camino lleva. Al soltar vuelve desde el último.
+fn hacia_lo_agarrado(
+    e: &mut Engine,
+    this: Ptr<PlayerCharacter>,
+    lugar: Option<Vec3>,
+) -> Option<(Vec3, f32)> {
+    let (lugar, parte) = llegada().paso(lugar, Instant::now())?;
+    let (ojo, vista) = el_ojo_y_la_vista(e, this)?;
+    let desde_el_ojo = mando_mano::llevar(vista, lugar);
+    Some((std::array::from_fn(|i| ojo[i] + desde_el_ojo[i]), parte))
 }
 
 /// Lo que hay que correr el hueso ladeado para que gire en su lugar: sobre la mano que lleva el arma
@@ -1359,7 +1409,11 @@ fn sueltos(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> bool {
 /// Después del pulso del arma: los puños y las armas de golpe, que el juego no mueve, y el otro brazo.
 pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     let arma = gestos::arma();
-    if !mando_mano::activa() || arma.guardada {
+    if !mando_mano::activa() {
+        return;
+    }
+    if arma.guardada {
+        solo_la_izquierda(e, this);
         return;
     }
     if mando_mano::aplicada().is_none() && arma.de_golpe {
@@ -1381,10 +1435,9 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         .or(arma.una_mano.then_some([0.0; 2]));
     let estira = mando_mano::opciones::vigentes().estirar;
     let mut codos = [false; 2];
+    let lugar = lo_agarrado(e, this);
     let agarrado = if estira {
-        let lejos = lo_agarrado(e, this);
-        let llegada = llegada().paso(lejos, Instant::now());
-        llegada.and_then(|(lejos, parte)| Some((delante_del_ojo(e, this, lejos)?, parte)))
+        hacia_lo_agarrado(e, this, lugar)
     } else {
         *llegada() = Llegada::NADA;
         None
@@ -1455,14 +1508,33 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         }
     }
     let brazo = izquierda.is_some() || codos[1];
-    let dedos = cerrar_la_mano(e, this, antes.dedos);
-    recortar(e, this);
+    let dedos = cerrar_la_mano(e, this, lugar.is_some(), antes.dedos);
+    recortar(e, this, codos[1] && agarrado.is_some());
     anotar(Puesto { arma: Some(derecha), brazo, derecho, codos, dedos });
 }
 
+/// Con el arma guardada el juego mueve los brazos solo: se le cambia nada más que la mano que lleva algo.
+fn solo_la_izquierda(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+    let lugar = lo_agarrado(e, this).filter(|_| mando_mano::opciones::vigentes().estirar);
+    let mut estirado = false;
+    if let Some(agarrado) = hacia_lo_agarrado(e, this, lugar) {
+        if let Some(miembro) = miembro(e, this, IZQUIERDO) {
+            let ladeo = gestos::ladeo()[1];
+            let alcance = Alcance { hacia: [0.0; 2], avance: 0.0, agarrado: Some(agarrado), ladeo };
+            estirado = estirar(e, IZQUIERDO, &miembro, None, &alcance);
+        }
+    }
+    if !estirado {
+        soltar(e, this);
+        return;
+    }
+    let dedos = cerrar_la_mano(e, this, lugar.is_some(), puesto().dedos);
+    recortar(e, this, true);
+    anotar(Puesto { brazo: true, codos: [false, true], dedos, ..Puesto::default() });
+}
+
 /// Cierra los dedos de la izquierda mientras agarra, y los abre de a poco al soltar. Dice si quedó algo puesto.
-fn cerrar_la_mano(e: &mut Engine, this: Ptr<PlayerCharacter>, antes: bool) -> bool {
-    let lleva = lo_agarrado(e, this).is_some();
+fn cerrar_la_mano(e: &mut Engine, this: Ptr<PlayerCharacter>, lleva: bool, antes: bool) -> bool {
     let cierra = gestos::agarrando() && mando_mano::opciones::vigentes().cerrar_mano;
     let cierre = CIERRE
         .lock()
@@ -1491,8 +1563,8 @@ fn abrir_los_dedos(e: &mut Engine, raiz: u32) {
     }
 }
 
-/// Le dice al dibujo qué huesos no van, según «Brazos a la vista».
-fn recortar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
+/// Le dice al dibujo qué huesos no van, según «Brazos a la vista». `estirado`: la izquierda llega a lo agarrado.
+fn recortar(e: &mut Engine, this: Ptr<PlayerCharacter>, estirado: bool) {
     let modo = mando_mano::opciones::vigentes().recortar;
     if modo != recorte::ENTEROS && !recorte::anotado() {
         let raiz = primera_persona(e, this);
@@ -1500,7 +1572,7 @@ fn recortar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         let manos = [MANO_DERECHA, MANO_IZQUIERDA].map(|nombre| buscar(e, raiz, nombre));
         recorte::publicar(nodos, manos);
     }
-    recorte::prender(modo);
+    recorte::prender(modo, estirado);
 }
 
 /// El giro propio del brazo para que su mano se ladee sin cambiar de lugar.
@@ -1608,7 +1680,7 @@ fn olvidar() {
     *EJES.lock().unwrap_or_else(|v| v.into_inner()) = [None; 2];
     *CIERRE.lock().unwrap_or_else(|v| v.into_inner()) = Cierre::ABIERTA;
     *seguidos() = [Seguido::QUIETO; 2];
-    recorte::prender(recorte::ENTEROS);
+    recorte::prender(recorte::ENTEROS, false);
     anotar(Puesto::default());
 }
 

@@ -106,35 +106,64 @@ fn eje_del_codo(al_hombro: Vec3, a_la_mano: Vec3, antes: Option<Vec3>) -> Vec3 {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Llegada {
     parte: f32,
-    /// A qué distancia del ojo está, o estaba, lo agarrado.
-    lejos: f32,
+    /// Dónde está, o estaba, lo agarrado: desde el ojo y en los ejes de la vista.
+    lugar: Vec3,
     antes: Option<Instant>,
 }
 
 const LLEGA: Duration = Duration::from_millis(150);
 /// Tras una pausa no se saltea el movimiento.
 const CUADRO_LARGO: Duration = Duration::from_millis(50);
+/// Sin un cuadro de la mano en este tiempo, el juego dejó de mover los brazos.
+const OLVIDADA: Duration = Duration::from_millis(300);
 
 impl Llegada {
-    pub const NADA: Self = Self { parte: 0.0, lejos: 0.0, antes: None };
+    pub const NADA: Self = Self { parte: 0.0, lugar: [0.0; 3], antes: None };
 
-    /// La distancia a la que va la mano y cuánto del camino lleva, suave en las dos puntas. `lejos` es la de lo
-    /// agarrado; al soltarlo la mano vuelve desde la última, y con `None` ya volvió.
-    pub fn paso(&mut self, lejos: Option<f32>, ahora: Instant) -> Option<(f32, f32)> {
+    /// El lugar al que va la mano y cuánto del camino lleva, suave en las dos puntas. `lugar` es el de lo
+    /// agarrado; al soltarlo la mano vuelve desde el último, y con `None` ya volvió.
+    pub fn paso(&mut self, lugar: Option<Vec3>, ahora: Instant) -> Option<(Vec3, f32)> {
         let pasado = self.antes.map_or(Duration::ZERO, |antes| ahora.saturating_duration_since(antes));
         self.antes = Some(ahora);
         let cuanto = pasado.min(CUADRO_LARGO).as_secs_f32() / LLEGA.as_secs_f32();
-        self.parte = (self.parte + if lejos.is_some() { cuanto } else { -cuanto }).clamp(0.0, 1.0);
-        self.lejos = lejos.unwrap_or(self.lejos);
+        self.parte = (self.parte + if lugar.is_some() { cuanto } else { -cuanto }).clamp(0.0, 1.0);
+        self.lugar = lugar.unwrap_or(self.lugar);
         let suave = self.parte * self.parte * (3.0 - 2.0 * self.parte);
-        (lejos.is_some() || suave > 0.0).then_some((self.lejos, suave))
+        (lugar.is_some() || suave > 0.0).then_some((self.lugar, suave))
     }
+
+    /// Si la mano está yendo, sosteniendo o volviendo.
+    pub fn en_marcha(&self, ahora: Instant) -> bool {
+        self.antes.is_some_and(|antes| ahora.saturating_duration_since(antes) < OLVIDADA)
+    }
+}
+
+/// Lo más cerca del ojo que va la mano.
+const DELANTE: f32 = 10.0;
+
+/// Dónde poner la mano para que se vea sobre `lugar` (desde el ojo y en los ejes de la vista: a la derecha,
+/// adelante y arriba), `antes` más cerca. Los brazos se dibujan con otro ángulo de cámara que el mundo: el mismo
+/// punto no cae en el mismo lugar de la pantalla. `angulos`: el de los brazos y el del mundo, en grados.
+pub fn sobre_lo_agarrado(lugar: Vec3, antes: f32, angulos: [f32; 2]) -> Option<Vec3> {
+    let lejos = punto(lugar, lugar).sqrt();
+    if !lejos.is_finite() || lejos < 1e-3 {
+        return None;
+    }
+    let [brazos, mundo] = angulos.map(|grados| (grados.to_radians() / 2.0).tan());
+    let parte = brazos / mundo;
+    let sano = angulos.iter().all(|grados| (10.0..=170.0).contains(grados));
+    let parte = if sano { parte } else { 1.0 };
+    let cerca = ((lejos - antes) / lejos).max(0.0);
+    let [x, y, z] = lugar.map(|v| v * cerca);
+    Some([x * parte, y.max(DELANTE), z * parte])
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
     use crate::rotacion;
+
+    const AHI: Vec3 = [5.0, 60.0, -12.0];
 
     fn brazo() -> Brazo {
         Brazo {
@@ -206,15 +235,15 @@ mod pruebas {
     fn llega_de_a_poco_y_vuelve() {
         let (mut l, t) = (Llegada::NADA, Instant::now());
         let en = |ms: u64| t + Duration::from_millis(ms);
-        assert_eq!(l.paso(Some(60.0), en(0)), Some((60.0, 0.0)));
-        let medio = l.paso(Some(60.0), en(40)).unwrap().1;
+        assert_eq!(l.paso(Some(AHI), en(0)), Some((AHI, 0.0)));
+        let medio = l.paso(Some(AHI), en(40)).unwrap().1;
         assert!(medio > 0.0 && medio < 0.5);
         // Un cuadro larguísimo cuenta como uno de 50 ms.
-        assert!(l.paso(Some(60.0), en(5000)).unwrap().1 < 1.0);
+        assert!(l.paso(Some(AHI), en(5000)).unwrap().1 < 1.0);
         for i in 1..5 {
-            l.paso(Some(60.0), en(5000 + 40 * i));
+            l.paso(Some(AHI), en(5000 + 40 * i));
         }
-        assert_eq!(l.paso(Some(60.0), en(5200)), Some((60.0, 1.0)));
+        assert_eq!(l.paso(Some(AHI), en(5200)), Some((AHI, 1.0)));
         for i in 1..6 {
             l.paso(None, en(5200 + 40 * i));
         }
@@ -228,11 +257,33 @@ mod pruebas {
         let en = |ms| inicio + Duration::from_millis(ms);
         let mut l = Llegada::NADA;
         for i in 0..=5 {
-            l.paso(Some(80.0), en(40 * i));
+            l.paso(Some(AHI), en(40 * i));
         }
-        let (lejos, parte) = l.paso(None, en(210)).unwrap();
-        assert_eq!(lejos, 80.0);
+        let (lugar, parte) = l.paso(None, en(210)).unwrap();
+        assert_eq!(lugar, AHI);
         assert!(parte > 0.9 && parte < 1.0, "{parte}");
+        assert!(l.en_marcha(en(400)) && !l.en_marcha(en(600)) && !Llegada::NADA.en_marcha(en(0)));
+    }
+
+    #[test]
+    fn la_mano_se_ve_sobre_lo_agarrado() {
+        let lugar = [20.0, 60.0, -25.0];
+        let en_pantalla = |p: Vec3, grados: f32| {
+            let t = (grados.to_radians() / 2.0).tan();
+            [p[0] / (p[1] * t), p[2] / (p[1] * t)]
+        };
+        for (brazos, mundo) in [(55.0, 75.0), (75.0, 75.0), (90.0, 60.0)] {
+            let mano = sobre_lo_agarrado(lugar, 8.0, [brazos, mundo]).unwrap();
+            let (a, b) = (en_pantalla(mano, brazos), en_pantalla(lugar, mundo));
+            assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4, "{a:?} {b:?}");
+            assert!(mano[1] < lugar[1]);
+        }
+        // Un ángulo que no sirve no la mueve de costado, y nunca queda pegada al ojo ni detrás.
+        let igual = sobre_lo_agarrado(lugar, 0.0, [0.0, f32::NAN]).unwrap();
+        assert!(lejos(igual, lugar) < 1e-3);
+        assert_eq!(sobre_lo_agarrado([3.0, -5.0, 0.0], 8.0, [55.0, 75.0]).unwrap()[1], DELANTE);
+        assert!(sobre_lo_agarrado([f32::NAN; 3], 8.0, [55.0, 75.0]).is_none());
+        assert!(sobre_lo_agarrado([0.0; 3], 8.0, [55.0, 75.0]).is_none());
     }
 
     /// Si la animación pasa por el brazo recto, el codo sigue doblando para el mismo lado.

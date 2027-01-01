@@ -120,35 +120,40 @@ fn dicho(e: &mut Engine, ajuste: u32) -> Vec<u8> {
     }
 }
 
-/// La rueda del juego, recién mostrada: se ve un dibujo o el otro. El nuestro se arma la primera vez.
+/// Cuelga el dibujo, escondido, al crearse la pantalla de juego. Leer un dibujo pide el candado del
+/// renderizador: al abrir la rueda, desde el hilo de los personajes, lo tiene tomado el principal, que
+/// espera a ese hilo, y el juego queda congelado.
+pub(super) fn armar(e: &mut Engine, padre: u32) {
+    if padre == 0 || hijo(e, padre, NOMBRE) != 0 {
+        return;
+    }
+    // Los rasgos propios, antes de que se lean.
+    for n in 0..LUGARES {
+        for nombre in [format!("_nv_ico{n}"), format!("_nv_hay{n}")] {
+            registrar(e, &nombre);
+        }
+    }
+    for nombre in ["_nv_px", "_nv_py", "_nv_gajo"] {
+        registrar(e, nombre);
+    }
+    let dibujo = con_texto(e, NOMBRE.as_bytes(), |e, nombre| {
+        let texto = texto();
+        crate::dispatch::tile_graph::read_text(e, Ptr::new(padre), Ptr::new(nombre), texto.as_bytes()).addr()
+    });
+    if dibujo != 0 {
+        set_trait_from_int(e, dibujo, TRAIT_VISIBLE, 0);
+    }
+}
+
+/// La rueda del juego, recién mostrada: se ve un dibujo o el otro. Acá no se arma nada: ver [`armar`].
 pub(super) fn vestir(e: &mut Engine, wheel: Ptr) {
     let padre = e.mem.u32(wheel.addr() + P_WHEEL);
     if padre == 0 {
         return;
     }
-    let mut dibujo = hijo(e, padre, NOMBRE);
-    let mut nuestra = rueda::nuestra();
-    if dibujo == 0 {
-        if !nuestra {
-            return;
-        }
-        // Los rasgos propios, antes de que se lean.
-        for n in 0..LUGARES {
-            for nombre in [format!("_nv_ico{n}"), format!("_nv_hay{n}")] {
-                registrar(e, &nombre);
-            }
-        }
-        for nombre in ["_nv_px", "_nv_py", "_nv_gajo"] {
-            registrar(e, nombre);
-        }
-        dibujo = con_texto(e, NOMBRE.as_bytes(), |e, nombre| {
-            let texto = texto();
-            crate::dispatch::tile_graph::read_text(e, Ptr::new(padre), Ptr::new(nombre), texto.as_bytes())
-                .addr()
-        });
-        // Sin dibujo, queda la del juego.
-        nuestra = dibujo != 0;
-    }
+    let dibujo = hijo(e, padre, NOMBRE);
+    // Sin dibujo, queda la del juego.
+    let nuestra = dibujo != 0 && rueda::nuestra();
     for n in 0..LUGARES as u32 {
         let suyo = if n == u32::from(MUNICION) { hijo(e, padre, "IM_AmmoSwap") } else { hotkey_tile(e, wheel, n) };
         if suyo != 0 {

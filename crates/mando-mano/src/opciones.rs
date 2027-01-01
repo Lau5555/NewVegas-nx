@@ -109,6 +109,8 @@ pub struct Ajustes {
     pub recargar: bool,
     /// La mano derecha en la cadera o en el hombro saca y guarda el arma corta o la larga.
     pub fundas: bool,
+    /// Con ZL, la persona de pie que se mira queda sujeta y sigue a la mano.
+    pub sujetar: bool,
     /// Lo lejos que llega lo lanzado con el mismo envión: 0 poco, 1 normal, 2 mucho.
     pub tiro: u8,
     /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
@@ -181,7 +183,7 @@ impl Ajustes {
         esfuerzo: 1,
         lanzar: true,
         atravesar: true,
-        derribar: true,
+        derribar: false,
         equipar: true,
         alternar: false,
         pipboy: false,
@@ -215,6 +217,7 @@ impl Ajustes {
         culatazo: false,
         recargar: false,
         fundas: false,
+        sujetar: true,
         tiro: 1,
         vibracion: true,
         sin_sangre: false,
@@ -273,6 +276,7 @@ impl Ajustes {
                 culatazo: false,
                 recargar: false,
                 fundas: false,
+                sujetar: false,
                 lanzar: false,
                 atravesar: false,
                 derribar: false,
@@ -430,7 +434,7 @@ pub fn escribir() -> String {
     let mut texto = format!(
         "apuntar={}\nsensibilidad={}\ncampo={}\nreticula={}\nreticula_al_apuntar={}\n\
          girar={}\nladeo={}\navance={}\ngolpes={}\nesfuerzo={}\nlanzar={}\n\
-         atravesar={}\nderribar={}\nequipar={}\nalternar={}\n\
+         atravesar={}\ntirar_al_piso={}\nequipar={}\nalternar={}\n\
          pipboy={}\nestimulante={}\ndos_manos={}\ndos_manos_precisa={}\nsuavizado={}\nsl_sr={}\n",
         u8::from(apuntar()),
         por_ciento(),
@@ -463,7 +467,7 @@ pub fn escribir() -> String {
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
          estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\nmazo={}\n\
-         materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\n\
+         materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\nsujetar={}\n\
          tiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
@@ -490,6 +494,7 @@ pub fn escribir() -> String {
         u8::from(a.culatazo),
         u8::from(a.recargar),
         u8::from(a.fundas),
+        u8::from(a.sujetar),
         a.tiro,
         u8::from(a.vibracion),
         u8::from(a.sin_sangre),
@@ -543,7 +548,8 @@ pub fn leer(texto: &str) {
             "esfuerzo" => cambiar_ajustes(|a| a.esfuerzo = n.min(2)),
             "lanzar" => cambiar_ajustes(|a| a.lanzar = n != 0),
             "atravesar" => cambiar_ajustes(|a| a.atravesar = n != 0),
-            "derribar" => cambiar_ajustes(|a| a.derribar = n != 0),
+            // «derribar», la de antes, quedó guardada encendida de fábrica: no se lee.
+            "tirar_al_piso" => cambiar_ajustes(|a| a.derribar = n != 0),
             "equipar" => cambiar_ajustes(|a| a.equipar = n != 0),
             "alternar" => cambiar_ajustes(|a| a.alternar = n != 0),
             "pipboy" => cambiar_ajustes(|a| a.pipboy = n != 0),
@@ -585,6 +591,7 @@ pub fn leer(texto: &str) {
             "culatazo" => cambiar_ajustes(|a| a.culatazo = n != 0),
             "recargar" => cambiar_ajustes(|a| a.recargar = n != 0),
             "fundas" => cambiar_ajustes(|a| a.fundas = n != 0),
+            "sujetar" => cambiar_ajustes(|a| a.sujetar = n != 0),
             "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),
             "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
             "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
@@ -631,7 +638,7 @@ mod pruebas {
             esfuerzo: 2,
             lanzar: false,
             atravesar: false,
-            derribar: false,
+            derribar: true,
             equipar: false,
             alternar: true,
             pipboy: true,
@@ -670,6 +677,7 @@ mod pruebas {
             culatazo: true,
             recargar: true,
             fundas: true,
+            sujetar: false,
             tiro: 2,
             vibracion: false,
             sin_sangre: true,
@@ -696,6 +704,9 @@ mod pruebas {
         assert_eq!((apuntar(), grados(), al_apuntar()), (false, None, AlApuntar::Sigue));
         leer(&texto);
         assert_eq!(escribir(), texto);
+        // El derribo que las versiones de antes guardaron encendido queda apagado.
+        leer("derribar=1\n");
+        assert!(!ajustes().derribar && ajustes().sujetar);
         // Un archivo roto o de otra versión no cambia lo que no entiende.
         leer("campo=77\nsensibilidad=0\nsensibilidad=300\nreticula=x\notra=1\nbasura\n");
         // Acoplar no vale para un toque, y no hay acción 8.

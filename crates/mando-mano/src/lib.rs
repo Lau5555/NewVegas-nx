@@ -26,6 +26,7 @@ pub mod posturas;
 pub mod recorte;
 pub mod reticula;
 pub mod rueda;
+pub mod sujetar;
 pub mod tactil;
 pub mod vibracion;
 

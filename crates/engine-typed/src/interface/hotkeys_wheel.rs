@@ -196,6 +196,10 @@ fn biped_model(e: &mut Engine, entry: u32) -> u32 {
     )
 }
 
+/// La pantalla de juego y dónde lleva su rueda.
+const HUD_MAIN_MENU: u32 = 0x011d_96c0;
+const HUD_WHEEL: u32 = 0x1c8;
+
 // Typed from 00701610
 pub fn hotkeys_wheel_initialize(e: &mut Engine, this: Ptr, parent: Ptr) {
     // The exe's frame (`SUB ESP,0x10` under the exception record, then the record link): the
@@ -254,6 +258,10 @@ pub fn hotkeys_wheel_initialize(e: &mut Engine, this: Ptr, parent: Ptr) {
         let wheel = e.mem.u32(this.addr().wrapping_add(P_WHEEL));
         let text_trait = e.mem.i32(this.addr().wrapping_add(UT_HIGHLIGHTED_TEXT));
         set_string(e, wheel, text_trait, EMPTY_STRING);
+        // No es del juego original: la rueda de la pantalla de juego ya queda con nuestro dibujo.
+        if this.addr() == e.mem.u32(HUD_MAIN_MENU).wrapping_add(HUD_WHEEL) {
+            super::rueda_dibujo::armar(e, wheel);
+        }
         typed_call!(
             crate::magic::FAMILY,
             0x0040_37d0,

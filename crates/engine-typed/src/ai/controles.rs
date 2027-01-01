@@ -155,7 +155,8 @@ fn correr(e: &mut Engine, s: &mut Estado, this: Ptr<PlayerCharacter>, mando: u32
     let puntos = if puede { e.vcall(jugador + VALORES, 0x0c, &args![PUNTOS]).f64() as f32 } else { 0.0 };
     let (corre, gasta) = s.carrera.paso(segundos, pide, puede, puntos, opciones.gasto());
     if gasta > 0.0 {
-        super::actor_p2_sight::restore_actor_value(e, Ptr::new(jugador), PUNTOS, -gasta);
+        // El de la ficha del jugador, como al atacar: «restaurar» no deja bajar los puntos.
+        e.vcall(jugador, 0x3ac, &args![PUNTOS, -gasta, 0u32]);
     }
     let rapidez = corre.then(|| opciones.rapidez());
     if rapidez != s.rapidez {

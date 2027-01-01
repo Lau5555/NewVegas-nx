@@ -64,8 +64,9 @@ const BLOQUEAR: usize = 56;
 const CULATAZO: usize = 57;
 const RECARGAR: usize = 58;
 const FUNDAS: usize = 59;
+const SUJETAR: usize = 60;
 /// Cuántas filas hay.
-const FILAS: usize = 60;
+const FILAS: usize = 61;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
@@ -74,7 +75,7 @@ const GRUPOS: [&[usize]; 12] = [
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
     &[
         LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR,
-        DERRIBAR, RECARGAR, FUNDAS,
+        SUJETAR, DERRIBAR, RECARGAR, FUNDAS,
     ],
     &[GOLPES, GOLPE_VISIBLE, ESFUERZO, HOJA, ATRAVESAR, MAZO, PESO, BLOQUEAR, CULATAZO, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
@@ -224,6 +225,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Culatazo al empujar",
                 "Recargar con la izquierda",
                 "Fundas: cadera y hombro",
+                "Sujetar personas con ZL",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -325,6 +327,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Coup de crosse en poussant",
                 "Recharger main gauche",
                 "Étuis : hanche et épaule",
+                "Retenir quelqu'un avec ZL",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -426,6 +429,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Colpo col calcio dell'arma",
                 "Ricarica con la sinistra",
                 "Fondine: fianco e spalla",
+                "Trattieni persone con ZL",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -527,6 +531,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Kolbenstoß beim Vorstoßen",
                 "Nachladen mit links",
                 "Holster: Hüfte, Schulter",
+                "Personen mit ZL festhalten",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -628,6 +633,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Gun Bash by Thrusting",
                 "Reload with Left Hand",
                 "Hip and Shoulder Holsters",
+                "Hold people with ZL",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -769,6 +775,7 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         CULATAZO => a.culatazo.into(),
         RECARGAR => a.recargar.into(),
         FUNDAS => a.fundas.into(),
+        SUJETAR => a.sujetar.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -845,6 +852,7 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         CULATAZO => ajuste(|a, n| a.culatazo = n != 0),
         RECARGAR => ajuste(|a, n| a.recargar = n != 0),
         FUNDAS => ajuste(|a, n| a.fundas = n != 0),
+        SUJETAR => ajuste(|a, n| a.sujetar = n != 0),
         _ => {}
     }
 }

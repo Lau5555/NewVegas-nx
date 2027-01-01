@@ -6,6 +6,7 @@ use super::acople::Acople;
 use super::{Angulos, Mano, Muestra, GRADO, HUECO_MS};
 use crate::maneras::{self, Cruce, Culata, Pesada};
 use crate::opciones::Ajustes;
+use crate::sujetar::hay_persona;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -717,7 +718,7 @@ impl Izquierda {
             _ if arma.guardada => Zl::Agarra,
             // Apuntaba o se cubría, y con el tirón derribó a alguien: ahora lo lleva.
             Zl::DelJuego if arma.otra_libre && derribo() => Zl::Agarra,
-            Zl::Suelto if arma.otra_libre && AGARRABLE.load(Relaxed) => Zl::Agarra,
+            Zl::Suelto if arma.otra_libre && (AGARRABLE.load(Relaxed) || hay_persona()) => Zl::Agarra,
             _ => Zl::DelJuego,
         };
         self.zl == Zl::Agarra
@@ -1359,6 +1360,21 @@ mod pruebas {
         assert!(!tira(&mut i, 4.0, true, guardada), "la misma sacudida no cuenta dos veces");
         let mut i = Izquierda::default();
         assert!(!tira(&mut i, 4.0, true, Arma::default()), "un rifle ocupa las dos manos");
+    }
+
+    #[test]
+    fn con_una_persona_enfrente_zl_la_sujeta_y_sin_nadie_apunta() {
+        let _turno = de_a_una();
+        let pistola = Arma { otra_libre: true, ..Arma::default() };
+        let mut i = Izquierda::default();
+        crate::sujetar::publicar_persona(true);
+        assert!(i.agarra(true, pistola) && i.usa_zl());
+        crate::sujetar::publicar_persona(false);
+        assert!(i.agarra(true, pistola), "ya decidido, no cambia en el medio");
+        assert!(!i.agarra(false, pistola) && !i.agarra(true, pistola), "sin nadie, ZL es del juego");
+        crate::sujetar::publicar_persona(true);
+        assert!(!Izquierda::default().agarra(true, Arma::default()), "un rifle ocupa las dos manos");
+        crate::sujetar::publicar_persona(false);
     }
 
     #[test]

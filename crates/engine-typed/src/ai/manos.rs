@@ -15,6 +15,7 @@ use mando_mano::hoja::{self, Cuerpo, Hoja};
 use mando_mano::maneras;
 use mando_mano::opciones::Cuando;
 use mando_mano::recorte;
+use mando_mano::sujetar::{self, Mano};
 use mando_mano::{Angulos, Mat3, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -57,6 +58,11 @@ const ESTIMULANTE: u32 = 0;
 const ATRAVIESA: f32 = 75.0;
 /// Hasta dónde llega la mano para derribar a alguien de un tirón.
 const AL_ALCANCE: f32 = 150.0;
+/// Hacia dónde mira alguien, en radianes.
+const RUMBO: u32 = 0x2c;
+/// `bhkCharacterController::SetVelocityModifier`, y un tiempo que alcanza para un solo paso de la física.
+const EMPUJAR: u32 = 0x00c6_d4d0;
+const UN_PASO: f32 = 0.01;
 /// Lo que pesa el tirón para el juego, en daño: lo mismo que usa al derribar de un golpe.
 const FUERZA_DEL_TIRON: i32 = 5;
 /// El tipo de ficha de una persona; las criaturas tienen otro.
@@ -94,6 +100,8 @@ struct Puesto {
 }
 static PUESTO: Mutex<Puesto> =
     Mutex::new(Puesto { arma: None, brazo: false, derecho: false, codos: [false; 2], dedos: false });
+/// A quién sujeta la izquierda.
+static SUJETO: Mutex<Mano> = Mutex::new(Mano::Abierta);
 /// Cuánto está cerrada la mano izquierda.
 static CIERRE: Mutex<Cierre> = Mutex::new(Cierre::ABIERTA);
 /// Cada brazo suelto siguiendo a su mano, el derecho y el izquierdo.
@@ -108,6 +116,8 @@ static EJES: Mutex<[Option<Vec3>; 2]> = Mutex::new([None; 2]);
 static RAIZ: AtomicU32 = AtomicU32::new(0);
 /// Lo agarrado se toma por adelante: la mano queda un poco antes de su centro.
 const ANTES_DEL_CENTRO: f32 = 8.0;
+/// Del medio de una persona a su ropa.
+const HASTA_EL_PECHO: f32 = 18.0;
 
 /// Lo que lleva el arma en la mano.
 const NODO_DEL_ARMA: &[u8] = b"Weapon\0";
@@ -176,6 +186,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     }
     golpear(e, this, arma);
     derribar(e, this);
+    sujetar(e, this, arma);
     pesar(e, this);
     culatazo(e, this, arma);
     if mando_mano::posturas::tomar_estimulante() {
@@ -594,6 +605,104 @@ pub(super) fn cambiar_municion_o_guardar(e: &mut Engine, this: Ptr<PlayerCharact
     }
 }
 
+/// La persona de pie que se mira, al alcance de la mano: quién, dónde está, hacia dónde y a cuánto.
+fn persona_enfrente(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<(u32, Vec3, Vec3, f32)> {
+    let mirada = typed_call!(
+        crate::interface::FAMILY,
+        0x0070_3350,
+        crate::interface::interface_cpp::fn_00703350(e)
+    );
+    // Peleando o apuntando, el juego puede no marcar a nadie en el centro: vale el que está enfrente.
+    let otro = if mirada == 0 || !se_puede_derribar(e, mirada) {
+        typed_call!(
+            FAMILY,
+            0x009a_60e0,
+            super::run_009a6050::fn_009a60e0(e, crate::word_as(this), crate::word_as(AL_ALCANCE))
+        )
+    } else {
+        mirada
+    };
+    if otro == 0 || otro == this.addr() || otro != mirada && !se_puede_derribar(e, otro) {
+        return None;
+    }
+    let suyo = lugar(e, otro);
+    let hacia = resta(suyo, lugar(e, this.addr()));
+    let lejos = hacia[0].hypot(hacia[1]);
+    (1.0..=AL_ALCANCE).contains(&lejos).then_some((otro, suyo, hacia, lejos))
+}
+
+/// Con ZL, la persona de pie que se mira queda sujeta: sigue de pie y va adonde la lleva la mano. Es un
+/// empujón por cuadro a su cuerpo, así no atraviesa paredes y en la partida no queda nada guardado.
+fn sujetar(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
+    let puede = mando_mano::opciones::vigentes().sujetar
+        && (arma.guardada || arma.otra_libre)
+        && e.mem.u32(VATS_MODE) == 0
+        && !typed_call!(
+            crate::game_update::FAMILY,
+            0x005a_03f0,
+            crate::game_update::readers::controls_disabled(e, crate::word_as(this), PELEAR)
+        );
+    let jugador: Ptr<JugadorQueAgarra> = crate::word_as(this);
+    let ocupada = e.get(jugador, JugadorQueAgarra::pGrabbedObject).addr() != 0;
+    let mut mano = sujeto().paso(puede && gestos::agarrando(), ocupada);
+    let mut hay = false;
+    if puede && !ocupada && (mano == Mano::Busca || mano == Mano::Abierta && !arma.guardada) {
+        if let Some((otro, _, _, lejos)) = persona_enfrente(e, this) {
+            // Con un arma de mano, delante de un enemigo ZL sigue siendo para cubrirse.
+            hay = arma.guardada || !arma.de_golpe || !es_enemigo(e, this, otro);
+            if mano == Mano::Busca && hay {
+                mano = Mano::tomar(e.mem.u32(otro + 0xc), lejos, gestos::avance()[1]);
+                // Deja de caminar una vez: pedirlo en cada cuadro le haría buscar camino de nuevo.
+                super::actor_p2_speed::stop_moving(e, Ptr::new(otro));
+            }
+        }
+    }
+    sujetar::publicar_persona(hay);
+    if let Mano::Sujeta { quien, lejos } = mano {
+        if !llevar(e, this, quien, lejos + gestos::avance()[1]) {
+            mano = Mano::Vacia;
+        }
+    }
+    *SUJETO.lock().unwrap_or_else(|v| v.into_inner()) = mano;
+}
+
+fn sujeto() -> Mano {
+    *SUJETO.lock().unwrap_or_else(|v| v.into_inner())
+}
+
+/// Empuja a la persona sujeta adonde va la mano. `false` si ya no se la puede sujetar.
+fn llevar(e: &mut Engine, this: Ptr<PlayerCharacter>, quien: u32, lejos: f32) -> bool {
+    // Por su ficha: entre un cuadro y otro el juego pudo borrarla.
+    let otro = typed_call!(
+        crate::forms::FAMILY,
+        0x0048_39c0,
+        crate::forms::tesform::form_by_id(e, quien)
+    );
+    if otro == 0 || !se_puede_derribar(e, otro) {
+        return false;
+    }
+    let rumbo = e.mem.f32(this.addr() + RUMBO);
+    let (mio, suyo) = (lugar(e, this.addr()), lugar(e, otro));
+    let Some(velocidad) = sujetar::velocidad(mio, suyo, rumbo, lejos) else {
+        return false;
+    };
+    let cuerpo = typed_call!(
+        FAMILY,
+        0x0093_06d0,
+        super::mobile_object::char_controller(e, Ptr::new(otro))
+    );
+    if cuerpo == 0 {
+        return false;
+    }
+    e.with_stack(0x10, |e, empuje| {
+        for (i, v) in velocidad.into_iter().enumerate() {
+            e.mem.set_f32(empuje.addr() + 4 * i as u32, v);
+        }
+        e.call(EMPUJAR, &args![cuerpo, empuje, UN_PASO]);
+    });
+    true
+}
+
 /// Con ZL apretado y un tirón de la izquierda, la persona de pie que se mira se cae hacia el
 /// jugador; ya caída, la mano la agarra como a un cuerpo.
 fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
@@ -608,31 +717,9 @@ fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
     {
         return;
     }
-    let otro = typed_call!(
-        crate::interface::FAMILY,
-        0x0070_3350,
-        crate::interface::interface_cpp::fn_00703350(e)
-    );
-    // Peleando o apuntando, el juego puede no marcar a nadie en el centro: vale el que está enfrente.
-    let otro = if otro == 0 || !se_puede_derribar(e, otro) {
-        typed_call!(
-            FAMILY,
-            0x009a_60e0,
-            super::run_009a6050::fn_009a60e0(e, crate::word_as(this), crate::word_as(AL_ALCANCE))
-        )
-    } else {
-        otro
+    let Some((otro, suyo, [x, y, _], lejos)) = persona_enfrente(e, this) else {
+        return;
     };
-    if otro == 0 || otro == this.addr() || !se_puede_derribar(e, otro) {
-        return;
-    }
-    let mio = lugar(e, this.addr());
-    let suyo = lugar(e, otro);
-    let [x, y, _] = resta(suyo, mio);
-    let lejos = x.hypot(y);
-    if !(1.0..=AL_ALCANCE).contains(&lejos) {
-        return;
-    }
     let enemigo = es_enemigo(e, this, otro);
     // El empuje sale de detrás de la persona: cae hacia el jugador.
     let desde = [suyo[0] + x / lejos * 50.0, suyo[1] + y / lejos * 50.0, suyo[2]];
@@ -1195,7 +1282,13 @@ fn soltar_hueso(e: &mut Engine, raiz: u32, nombre: &[u8]) {
 /// A qué distancia del ojo sostiene el juego lo agarrado.
 fn lo_agarrado(e: &Engine, this: Ptr<PlayerCharacter>) -> Option<f32> {
     let jugador: Ptr<JugadorQueAgarra> = crate::word_as(this);
-    if !gestos::agarrando() || e.get(jugador, JugadorQueAgarra::pGrabbedObject).addr() == 0 {
+    if !gestos::agarrando() {
+        return None;
+    }
+    if let Mano::Sujeta { lejos, .. } = sujeto() {
+        return Some((lejos + gestos::avance()[1] - HASTA_EL_PECHO).max(0.0));
+    }
+    if e.get(jugador, JugadorQueAgarra::pGrabbedObject).addr() == 0 {
         return None;
     }
     Some((e.get(jugador, JugadorQueAgarra::fGrabDistance) - ANTES_DEL_CENTRO).max(0.0))

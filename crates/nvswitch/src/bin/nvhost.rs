@@ -2227,6 +2227,11 @@ fn main() {
             std::env::set_var(clave, valor);
             log(&format!("[experimentos] {clave}={valor}"));
         }
+        // b290: el control del HDR de wgpu relee las texturas de luz uno de cada cuatro cuadros y sólo escribe en el
+        // registro. Apagado, salvo que `entorno.txt` lo pida (`NV_D3D9_HDR_WATCH=on`) o esté el rastro del HDR.
+        if std::env::var_os("NV_D3D9_HDR_WATCH").is_none() && std::env::var("NVSW_RASTRO_HDR").as_deref() != Ok("1") {
+            std::env::set_var("NV_D3D9_HDR_WATCH", "off");
+        }
         // Después de leer `entorno.txt`, que es donde se pide.
         #[cfg(target_os = "horizon")]
         if std::env::var("NVSW_CANDADOS").as_deref() == Ok("1") {

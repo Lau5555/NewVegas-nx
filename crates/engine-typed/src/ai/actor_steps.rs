@@ -430,6 +430,7 @@ pub fn radiation_step(e: &mut Engine, this: Ptr) {
     let total = x87_store32(x87_add(rest, water));
     let total = x87_quiet_bits(total);
     let magic = x87_store32(e.vcall(third, 0x75c, &[]).f64());
+    mando_mano::comodidad::publicar_radiacion(f32::from_bits(total) + f32::from_bits(magic));
     engine_core::typed_call!(
         crate::interface::FAMILY,
         0x0077_38c0,

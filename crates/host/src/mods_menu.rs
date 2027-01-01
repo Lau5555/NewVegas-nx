@@ -111,6 +111,12 @@ fn install(e: &mut Engine) {
         e.register(menu_mods::CAMBIAR_JUGABILIDAD, f);
         menu_mods::leer_jugabilidad(&panel::controls(0).unwrap_or_default());
     }
+    if !e.is_registered(menu_mods::ABRIR_COMODIDAD) {
+        let (_, f) = engine::entry!(0x7ff0_0e50, open_comfort());
+        e.register(menu_mods::ABRIR_COMODIDAD, f);
+        let (_, f) = engine::entry!(0x7ff0_0e60, change_comfort(Ptr));
+        e.register(menu_mods::CAMBIAR_COMODIDAD, f);
+    }
     if !e.is_registered(menu_mods::ALTERNAR_INMERSIVO) {
         let (_, f) = engine::entry!(0x7ff0_0dc0, toggle_immersive());
         e.register(menu_mods::ALTERNAR_INMERSIVO, f);
@@ -121,6 +127,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
     menu_mods::antes_de_crear(e, in_game == 0);
     menu_mods::antes_de_graficos(&GRAPHICS);
     menu_mods::antes_de_graficos(&GAMEPLAY);
+    menu_mods::antes_de_graficos(&COMFORT);
     menu_mods::elegir_personaje(e, in_game == 0, &SAVES);
     start_menu_create_inner(e, this, in_game, flag_b);
     menu_mods::habilitar_personajes(e, this.addr(), in_game == 0);
@@ -129,6 +136,7 @@ fn create_inner(e: &mut Engine, this: Ptr<StartMenu>, in_game: u8, flag_b: u8) {
 
 fn create_menu_elements(e: &mut Engine) {
     start_menu_create_menu_elements(e);
+    menu_mods::agregar_graficos(e, &COMFORT);
     menu_mods::agregar_graficos(e, &GAMEPLAY);
     menu_mods::agregar_graficos(e, &GRAPHICS);
     menu_mods::agregar_opcion(e);
@@ -140,6 +148,7 @@ fn do_click(e: &mut Engine, this: Ptr<StartMenu>, code: i32, tile: Ptr) {
     if !menu_mods::clic(e, this.addr(), code, tile.addr())
         && !menu_mods::clic_graficos(e, this.addr(), code, &GRAPHICS)
         && !menu_mods::clic_graficos(e, this.addr(), code, &GAMEPLAY)
+        && !menu_mods::clic_graficos(e, this.addr(), code, &COMFORT)
     {
         start_menu_do_click(e, this, code, tile);
     }
@@ -168,6 +177,7 @@ fn do_idle(e: &mut Engine, this: Ptr<StartMenu>) {
     menu_mods::cuadro(e);
     menu_mods::cuadro_graficos(e, &GRAPHICS);
     menu_mods::cuadro_graficos(e, &GAMEPLAY);
+    menu_mods::cuadro_graficos(e, &COMFORT);
     menu_mods::cuadro_controles(e);
     menu_mods::cuadro_inmersivo(e);
     menu_mods::cuadro_personajes(e, &SAVES);
@@ -260,6 +270,24 @@ const GAMEPLAY: menu_mods::Panel = menu_mods::Panel {
         save_gameplay()
     },
     a_la_vista: |_| {},
+};
+
+fn open_comfort(e: &mut Engine) {
+    menu_mods::abrir_graficos(e, &COMFORT);
+}
+
+fn change_comfort(e: &mut Engine, option: Ptr) {
+    menu_mods::cambiar_graficos(e, option.addr(), &COMFORT);
+}
+
+/// The Comfort page: kept in the same file as the Tweaks.
+const COMFORT: menu_mods::Panel = menu_mods::Panel {
+    pagina: menu_mods::PaginaPropia::Comodidad,
+    disponible: || cfg!(target_os = "horizon"),
+    filas: |_| menu_mods::filas_de_comodidad(),
+    estado: menu_mods::estado_de_comodidad,
+    elegir: menu_mods::elegir_comodidad,
+    ..GAMEPLAY
 };
 
 fn save_gameplay() -> Result<(), String> {

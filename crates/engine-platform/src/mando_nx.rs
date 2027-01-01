@@ -58,6 +58,11 @@ impl Perfil {
         bits
     }
 
+    /// El botón físico que el juego recibe como «volver».
+    pub fn volver(&self) -> u64 {
+        self.mapa.map_or(1, |mapa| 1 << mapa[1])
+    }
+
     // Al volver, una pulsación previa sólo se rearma al soltarla.
     pub fn filtrar(&mut self, origen: u32, pausa: bool, bits: u64) -> (bool, u64) {
         let cambio = self.anterior.replace(origen).is_some_and(|v| v != origen);

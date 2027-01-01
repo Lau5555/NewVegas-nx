@@ -14,6 +14,7 @@
 
 use super::*;
 use d3d9_wgpu::GameWindow;
+use mando_mano::comodidad::{puesta, Opcion};
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, HorizonDisplayHandle,
     HorizonWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
@@ -335,6 +336,12 @@ const PAD_LOOK: f64 = 2.0;
 /// Cuánto sigue pulsada una tecla del mando aunque la pulsación durara una sola lectura (10 ms):
 /// 80 ms son 2–3 frames a 30 FPS, así el sondeo del juego la ve siempre (bloque 61).
 const HOLD_KEY_MS: f64 = 80.0;
+/// Cuánto se suelta una dirección mantenida para que el juego vea otra pulsación: lo que dura estirada y un cuadro.
+const SUELTO_MS: f32 = 120.0;
+const CRUCETA: u64 = NPAD_DPAD_LEFT | NPAD_DPAD_UP | NPAD_DPAD_RIGHT | NPAD_DPAD_DOWN;
+/// Los botones que tienen su par del otro lado, en el bit siguiente: clic de palanca, L y ZL.
+const LADOS_IZQ: u64 = NPAD_STICK_L | NPAD_L | NPAD_ZL;
+const LADOS: u64 = LADOS_IZQ | NPAD_STICK_R | NPAD_R | NPAD_ZR;
 /// Lo mismo para el clic izquierdo del ratón: 3 frames (100 ms).
 const HOLD_CLICK_MS: f64 = 100.0;
 
@@ -858,6 +865,9 @@ fn pad_loop(mut pad: PadState) {
     let mut mano: Option<crate::mano_nx::Sensor> = None;
     let mut mano_pedida = false;
     let mut vigia = mando_mano::cambio::Vigia::default();
+    let mut tactil = super::tactil::Tactil::default();
+    let mut repetidor = mando_mano::comodidad::Repetidor::default();
+    let (mut zurdo, mut volvio) = (false, false);
     let mut origen_visto = None;
     // `NVSW_CAMBIO_MANDO=0` deja los mandos como hasta la b284.
     let cambio = !kbm_activo() && std::env::var("NVSW_CAMBIO_MANDO").as_deref() != Ok("0");
@@ -899,7 +909,12 @@ fn pad_loop(mut pad: PadState) {
             botones = b;
             ruta = true;
         }
-        let foco = !(vibracion || cambio || feed.perfil.retorno) || unsafe { appletGetFocusState() } == 1;
+        let con_tactil = puesta(Opcion::Tactil);
+        let foco = !(vibracion || cambio || feed.perfil.retorno || con_tactil)
+            || unsafe { appletGetFocusState() } == 1;
+        let panel = d3d9_wgpu::frame_rate::panel::open();
+        let en_menu = !ruta && foco && !panel && !in_play();
+        let (volver, callar) = tactil.leer(con_tactil && en_menu, botones, &sticks, ms);
         if vibracion {
             let habilitado = foco && !d3d9_wgpu::frame_rate::panel::open() && ms <= 1000.0;
             crate::vibracion_nx::mando(
@@ -910,7 +925,7 @@ fn pad_loop(mut pad: PadState) {
         if cambio {
             // Con la ruta de medición la entrada no sale de ningún mando.
             let vale = foco && ms <= 1000.0 && !ruta;
-            let jugando = in_play() && !d3d9_wgpu::frame_rate::panel::open();
+            let jugando = in_play() && !panel && puesta(Opcion::PausaMando);
             let perdido = vigia.mirar(conectados, ms, vale, jugando);
             if perdido {
                 engine_core::inmersivo::pedir_aviso();
@@ -921,6 +936,14 @@ fn pad_loop(mut pad: PadState) {
             if vigia.apretar(ms) {
                 feed.step(NPAD_PLUS, [[0; 2]; 2], ms);
                 continue;
+            }
+            // Más de un segundo sin leer: la consola estuvo en reposo o en HOME.
+            volvio |= ms > 1000.0 && !ruta && puesta(Opcion::PausaReposo);
+            if volvio && foco {
+                volvio = false;
+                if in_play() && !panel {
+                    vigia.pausar();
+                }
             }
         }
         if feed.perfil.retorno || (cambio && !ruta) {
@@ -944,6 +967,23 @@ fn pad_loop(mut pad: PadState) {
                     crate::teclado_nx::pedir();
                 }
             }
+        }
+        if callar {
+            botones = 0;
+        }
+        if volver {
+            botones |= feed.perfil.volver();
+        }
+        if en_menu && puesta(Opcion::Repetir) {
+            botones = repetidor.paso(botones, CRUCETA, ms as f32, SUELTO_MS);
+        }
+        // Sólo jugando, y sin dar vuelta un botón que ya está apretado.
+        if botones & LADOS == 0 {
+            zurdo = !ruta && in_play() && !panel && puesta(Opcion::Zurdos);
+        }
+        if zurdo {
+            sticks.swap(0, 1);
+            botones = (botones & !LADOS) | ((botones & LADOS_IZQ) << 1) | ((botones >> 1) & LADOS_IZQ);
         }
         // Con la rueda de objetos abierta, la palanca derecha y su clic son de ella.
         if mando_mano::rueda::leer(sticks[1], botones & NPAD_STICK_R != 0) {

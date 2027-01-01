@@ -37,6 +37,10 @@ pub enum Suceso {
     Cerradura,
     /// Forzar la horquilla, con la izquierda.
     Horquilla,
+    /// El corazón con poca vida.
+    Latido { fuerza: f32 },
+    /// Un golpecito del contador de radiación.
+    Geiger,
 }
 
 /// Un punto de un efecto: cuándo, y la fuerza y el tono de cada motor. Entre dos puntos se va de a poco.
@@ -61,6 +65,15 @@ const PARADO: &[Punto] = &[
     Punto(35.0, [0.2, 160.0, 0.6, 380.0]),
     Punto(80.0, [0.0, 140.0, 0.0, 320.0]),
 ];
+/// Dos golpes sordos.
+const LATIDO: &[Punto] = &[
+    Punto(0.0, [0.8, 70.0, 0.0, 160.0]),
+    Punto(60.0, [0.0, 60.0, 0.0, 160.0]),
+    Punto(170.0, [0.0, 60.0, 0.0, 160.0]),
+    Punto(180.0, [0.55, 65.0, 0.0, 160.0]),
+    Punto(250.0, [0.0, 55.0, 0.0, 160.0]),
+];
+const TIC: &[Punto] = &[Punto(0.0, [0.0, 160.0, 0.5, 420.0]), Punto(12.0, [0.0, 160.0, 0.0, 420.0])];
 const DOLOR: &[Punto] = &[
     Punto(0.0, [0.5, 120.0, 0.1, 200.0]),
     Punto(60.0, [0.35, 90.0, 0.0, 180.0]),
@@ -114,7 +127,7 @@ const HORQUILLA: &[Punto] = &[
 ];
 
 /// Lo que puede sonar a la vez: el arma, el cuerpo, el golpe de uno, una explosión y la cerradura.
-const CANALES: usize = 5;
+const CANALES: usize = 6;
 
 #[derive(Clone, Copy)]
 struct Efecto {
@@ -180,6 +193,8 @@ impl Suceso {
             }
             Self::Cerradura => (4, CERRADURA, [0.15, 0.8], 1.0),
             Self::Horquilla => (4, HORQUILLA, [0.9, 0.25], 1.0),
+            Self::Latido { fuerza } => (5, LATIDO, [entre(fuerza, 0.3, 1.0); 2], 1.0),
+            Self::Geiger => (5, TIC, [0.9, 0.3], 1.0),
         };
         (canal, Efecto { puntos, fuerza, largo, lleva: 0.0 })
     }
@@ -195,7 +210,7 @@ impl Suceso {
 
     /// Los que el juego repite mientras duran: el que suena termina antes de empezar otro.
     fn espera(self) -> bool {
-        matches!(self, Self::Cerradura | Self::Horquilla | Self::Dolor)
+        matches!(self, Self::Cerradura | Self::Horquilla | Self::Dolor | Self::Geiger)
     }
 }
 
@@ -273,7 +288,9 @@ pub fn callar() {
 /// Avisa lo que pasó. `false` si nadie lo va a sentir, y entonces vale la vibración del juego.
 pub fn sentir(suceso: Suceso) -> bool {
     let ajustes = crate::opciones::vigentes();
-    if !LISTA.load(Relaxed) || !ajustes.vibracion {
+    // El latido y el contador tienen su propia opción.
+    let propio = matches!(suceso, Suceso::Latido { .. } | Suceso::Geiger);
+    if !LISTA.load(Relaxed) || !(ajustes.vibracion || propio) {
         return false;
     }
     let suceso = if ajustes.materiales { Some(suceso) } else { suceso.sin_material() };
@@ -307,7 +324,7 @@ pub fn paso(ms: f32, nivel: u8) -> Option<[Mano; 2]> {
 mod pruebas {
     use super::*;
 
-    const TODOS: [Suceso; 12] = [
+    const TODOS: [Suceso; 14] = [
         Suceso::Disparo { fuerza: 1.0, ms: 330.0, larga: true },
         Suceso::Golpe { fuerza: 1.0, lado: -1.0 },
         Suceso::Parado { lado: 0.0 },
@@ -320,6 +337,8 @@ mod pruebas {
         Suceso::Explosion { fuerza: 1.0 },
         Suceso::Cerradura,
         Suceso::Horquilla,
+        Suceso::Latido { fuerza: 1.0 },
+        Suceso::Geiger,
     ];
 
     #[test]

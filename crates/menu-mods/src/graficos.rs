@@ -17,20 +17,23 @@ pub const ABRIR_GRAFICOS: u32 = 0x7ff0_0e10;
 pub const CAMBIAR_GRAFICOS: u32 = 0x7ff0_0e20;
 pub const ABRIR_JUGABILIDAD: u32 = 0x7ff0_0e30;
 pub const CAMBIAR_JUGABILIDAD: u32 = 0x7ff0_0e40;
+pub const ABRIR_COMODIDAD: u32 = 0x7ff0_0e50;
+pub const CAMBIAR_COMODIDAD: u32 = 0x7ff0_0e60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaginaPropia {
     Graficos,
     Jugabilidad,
+    Comodidad,
 }
 
 impl PaginaPropia {
     fn abrir(self) -> u32 {
-        [ABRIR_GRAFICOS, ABRIR_JUGABILIDAD][self as usize]
+        [ABRIR_GRAFICOS, ABRIR_JUGABILIDAD, ABRIR_COMODIDAD][self as usize]
     }
 
     fn cambiar(self) -> u32 {
-        [CAMBIAR_GRAFICOS, CAMBIAR_JUGABILIDAD][self as usize]
+        [CAMBIAR_GRAFICOS, CAMBIAR_JUGABILIDAD, CAMBIAR_COMODIDAD][self as usize]
     }
 }
 
@@ -104,7 +107,15 @@ fn frases(pagina: PaginaPropia, lengua: Option<Lengua>) -> Frases {
         }
         _ => "The options could not be saved. Check the free space on the SD card.",
     };
-    Frases { opcion: "Tweaks", fallo, ..f }
+    let opcion = match (pagina, lengua) {
+        (PaginaPropia::Comodidad, Some(Lengua::Espanol)) => "Comodidad",
+        (PaginaPropia::Comodidad, Some(Lengua::Frances)) => "Confort",
+        (PaginaPropia::Comodidad, Some(Lengua::Italiano)) => "Comodità",
+        (PaginaPropia::Comodidad, Some(Lengua::Aleman)) => "Komfort",
+        (PaginaPropia::Comodidad, _) => "Comfort",
+        _ => "Tweaks",
+    };
+    Frases { opcion, fallo, ..f }
 }
 
 fn frases_de_graficos(lengua: Option<Lengua>) -> &'static Frases {

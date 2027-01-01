@@ -1958,6 +1958,11 @@ pub mod panel {
         BATTERY.store(percent.map_or(u32::MAX, |p| p.min(100)), Ordering::Relaxed);
     }
 
+    /// La última carga que se supo, en %.
+    pub fn battery() -> Option<u32> {
+        Some(BATTERY.load(Ordering::Relaxed)).filter(|&p| p <= 100)
+    }
+
     /// Lo que va a la derecha del título: vacío si no se sabe la carga.
     fn battery_text(percent: u32) -> String {
         if percent > 100 { String::new() } else { format!("{} {percent}%", tr("Bateria", "Battery")) }

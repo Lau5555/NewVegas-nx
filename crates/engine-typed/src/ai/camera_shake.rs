@@ -29,6 +29,10 @@ fn motor(e: &mut Engine) -> u32 {
 // Typed from 008d1960
 /// The model still shakes in menus. Only the rumble depends on menu mode.
 pub fn shake(e: &mut Engine, mut strength: f32, source: u32) {
+    let parte = mando_mano::comodidad::sacudida();
+    if parte != 1.0 {
+        strength *= parte;
+    }
     let zero = e.global::<f64>(0x0101_2060);
     if e.global::<u32>(0x011d_fecc) == 0 || strength.is_nan() || f64::from(strength) <= zero {
         return;

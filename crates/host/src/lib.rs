@@ -69,6 +69,8 @@ pub mod quit_audio_stop;
 pub mod report_place;
 pub mod save_out;
 #[cfg(target_os = "horizon")]
+mod comodidad;
+#[cfg(target_os = "horizon")]
 mod teclado;
 pub mod scene_light;
 #[cfg(test)]

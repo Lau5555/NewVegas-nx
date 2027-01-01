@@ -495,6 +495,7 @@ pub fn escribir() -> String {
         u8::from(a.sin_sangre),
         u8::from(a.ropa)
     );
+    texto.push_str(&crate::comodidad::escribir());
     texto
 }
 
@@ -506,6 +507,7 @@ pub fn de_fabrica() {
     poner_adaptable(false);
     poner_al_apuntar(AlApuntar::Sigue as u8);
     cambiar_ajustes(|a| *a = Ajustes::DE_FABRICA);
+    crate::comodidad::de_fabrica();
 }
 
 /// Pone lo guardado. Lo que falte o no se entienda queda como venía.
@@ -592,6 +594,8 @@ pub fn leer(texto: &str) {
                     if let Some(&accion) = Accion::elegibles(forma).get(usize::from(n)) {
                         cambiar_ajustes(|a| a.botones[cual][forma] = accion);
                     }
+                } else {
+                    crate::comodidad::poner(clave, n);
                 }
             }
         }
@@ -612,6 +616,7 @@ mod pruebas {
 
     #[test]
     fn se_guarda_y_se_lee_igual() {
+        let _sola = crate::comodidad::una_sola();
         assert_eq!(por_grado(), 2.0, "de fábrica, el doble que la mano");
         // Un archivo de antes de «Tweaks» deja los gestos como estaban.
         leer("apuntar=1\nsensibilidad=170\n");

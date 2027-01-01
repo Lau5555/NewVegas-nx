@@ -68,6 +68,8 @@ use winit_window as window_layer;
 #[cfg(target_os = "horizon")]
 mod horizon_window;
 #[cfg(target_os = "horizon")]
+mod tactil;
+#[cfg(target_os = "horizon")]
 use horizon_window as window_layer;
 // The keyboard and mouse of a window layer other than Win32's, into [`Input`].
 mod input;

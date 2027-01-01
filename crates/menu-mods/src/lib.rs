@@ -17,6 +17,7 @@
 //! todo, de [`inmersivo`].
 
 mod actualizar;
+mod comodidad;
 mod controles;
 mod graficos;
 mod idioma;
@@ -26,16 +27,20 @@ mod medidas;
 mod personajes;
 
 pub use actualizar::ABRIR_ACTUALIZAR;
+pub use comodidad::{
+    aviso_de_bateria, aviso_de_peso, aviso_de_sd, elegir_comodidad, estado_de_comodidad, filas_de_comodidad,
+};
 pub use controles::{agregar_controles, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_VIBRACION};
 pub use graficos::{
     abrir_graficos, agregar_graficos, antes_de_graficos, cambiar_graficos, clic_graficos,
     cuadro_graficos, Fila, PaginaPropia, Panel, ABRIR_GRAFICOS, ABRIR_JUGABILIDAD, CAMBIAR_GRAFICOS,
-    CAMBIAR_JUGABILIDAD,
+    ABRIR_COMODIDAD, CAMBIAR_COMODIDAD, CAMBIAR_JUGABILIDAD,
 };
 pub use idioma::{
     abrir_idioma, antes_de_crear, cambiar_idioma, ABRIR_IDIOMA, CAMBIAR_TEXTOS, CAMBIAR_VOCES,
 };
 pub use idiomas::Cual;
+pub use mando_mano;
 pub use inmersivo::{agregar_inmersivo, alternar_inmersivo, cuadro_inmersivo, Inmersion, ALTERNAR_INMERSIVO};
 pub use jugabilidad::{
     deshacer_jugabilidad, elegir_jugabilidad, estado_de_jugabilidad, filas_de_jugabilidad, jugabilidad_escrita,
@@ -164,7 +169,7 @@ struct Estado {
     idioma: idioma::Idioma,
     controles: controles::Controles,
     /// Una por [`PaginaPropia`].
-    graficos: [graficos::Graficos; 2],
+    graficos: [graficos::Graficos; 3],
     inmersivo: inmersivo::Inmersivo,
     personajes: personajes::Personajes,
     medidas: medidas::Medidas,
@@ -192,7 +197,7 @@ impl Estado {
             actualizar: None,
             idioma: idioma::Idioma::nuevo(),
             controles: controles::Controles::nuevo(),
-            graficos: [graficos::Graficos::nuevo(), graficos::Graficos::nuevo()],
+            graficos: [const { graficos::Graficos::nuevo() }; 3],
             inmersivo: inmersivo::Inmersivo::nuevo(),
             personajes: personajes::Personajes::nuevo(),
             medidas: medidas::Medidas::nuevo(),

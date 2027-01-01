@@ -1954,7 +1954,9 @@ fn idle_cursor_visibility(e: &mut Engine, this: Ptr<InterfaceManager>) {
             0x0070_3d50,
             crate::interface::interface_cpp::interface_is_console_visible(e)
         ) {
-            e.set(this, InterfaceManager::bShowMouse, 0);
+            // Con el dedo en la pantalla manda el cursor, pero no se dibuja.
+            let dedo = mando_mano::tactil::lugar().is_some();
+            e.set(this, InterfaceManager::bShowMouse, u8::from(dedo));
             set_cursor_hidden(e, this, false);
         } else {
             e.set(this, InterfaceManager::bShowMouse, 1);
@@ -2520,6 +2522,9 @@ fn idle_menu_cursor_and_focus(e: &mut Engine, this: Ptr<InterfaceManager>) {
             );
             let cursor = e.get(this, InterfaceManager::pCursor);
             tile_set_int(e, cursor, 0xfa3, 1);
+            if mando_mano::tactil::lugar().is_some() {
+                set_cursor_hidden(e, this, false);
+            }
         }
     }
     typed_call!(
@@ -8124,7 +8129,12 @@ pub fn fn_007118d0(e: &mut Engine, this: Ptr<InterfaceManager>) {
             x87_div(x87_mul(width, mouse_x as f64), horizontal),
             x87_m32(speed.to_bits()),
         );
-        let moved_x = to_float(x87_add(moved, x87_m32(old[0].to_bits())));
+        // El dedo dice dónde va; el ratón, cuánto se movió.
+        let dedo = mando_mano::tactil::lugar();
+        let moved_x = match dedo {
+            Some([x, _]) => ((f64::from(x) - 0.5) * width) as f32,
+            None => to_float(x87_add(moved, x87_m32(old[0].to_bits()))),
+        };
         let half_width = clamp_edge(e, moved_x, EDGE_RIGHT, EDGE_LEFT);
         let tilt = tile_get_float(e, e.get(this, InterfaceManager::pCursor), 0xfad);
         let moved_y_part = (x87_step(tilt) * e.global::<f64>(CURSOR_TILT_SCALE)).value();
@@ -8141,7 +8151,10 @@ pub fn fn_007118d0(e: &mut Engine, this: Ptr<InterfaceManager>) {
             x87_div(x87_mul(height, mouse_y as f64), vertical),
             x87_m32(speed.to_bits()),
         );
-        let moved_z = to_float(x87_sub(x87_m32(old[2].to_bits()), moved));
+        let moved_z = match dedo {
+            Some([_, y]) => ((0.5 - f64::from(y)) * height) as f32,
+            None => to_float(x87_sub(x87_m32(old[2].to_bits()), moved)),
+        };
         let z = clamp_edge(e, moved_z, EDGE_TOP, EDGE_BOTTOM);
         let position = [half_width, to_float(moved_y_part), z];
         let cursor = e.get(this, InterfaceManager::pCursor);
@@ -8167,7 +8180,8 @@ pub fn fn_007118d0(e: &mut Engine, this: Ptr<InterfaceManager>) {
                 )
             );
         });
-        if e.mem.f32(this.addr() + 0x2c) != position[0]
+        if dedo.is_some()
+            || e.mem.f32(this.addr() + 0x2c) != position[0]
             || e.mem.f32(this.addr() + 0x34) != position[2]
         {
             for (i, v) in position.iter().enumerate() {

@@ -15,6 +15,7 @@ pub mod atajos;
 pub mod botones;
 pub mod brazo;
 pub mod cambio;
+pub mod comodidad;
 pub mod controles;
 pub mod dedos;
 pub mod gestos;
@@ -24,6 +25,7 @@ pub mod posturas;
 pub mod recorte;
 pub mod reticula;
 pub mod rueda;
+pub mod tactil;
 pub mod vibracion;
 
 pub type Vec3 = [f32; 3];

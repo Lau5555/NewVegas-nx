@@ -83,6 +83,11 @@ impl Vigia {
         std::mem::take(&mut self.falta) >= Self::ESPERA && jugando
     }
 
+    /// Pide la pausa por otro motivo: la consola volvió del reposo.
+    pub fn pausar(&mut self) {
+        self.pausa = Self::APRETADO;
+    }
+
     /// Si en esta lectura, que duró `ms`, el juego tiene que ver + apretado.
     pub fn apretar(&mut self, ms: f64) -> bool {
         let si = self.pausa > 0.0;

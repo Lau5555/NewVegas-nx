@@ -1,12 +1,16 @@
-//! Los avisos de la página «Comodidad» durante la partida: batería, tarjeta SD, peso, latidos y
-//! radiación. Cada uno se apaga en el menú; con todos apagados no se lee nada del juego.
+//! Lo de la página «Comodidad» que va por cuadro: los avisos (batería, tarjeta SD, peso, latidos y
+//! radiación), el guardado por tiempo, la hora en los menús y la imagen según dónde se ve. Cada uno se
+//! apaga en el menú; con todos apagados no se lee nada del juego.
 use crate::uncap::{screen, Screen};
 use engine_core::{args, Engine};
-use menu_mods::mando_mano::comodidad::{puesta, radiacion, valor, Geiger, Latidos, Opcion, Umbral, BATERIAS};
+use menu_mods::mando_mano::comodidad::{
+    hubo_autoguardado, imagen, puesta, radiacion, valor, Geiger, Latidos, Opcion, Reloj, Umbral, BATERIAS,
+    MINUTOS,
+};
 use menu_mods::mando_mano::vibracion::{sentir, Suceso};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const JUGADOR: u32 = 0x011d_ea3c;
 /// `ActorValueOwner` del jugador; su tabla da el valor de ahora en `0xc` y el entero en `0x14`.
@@ -26,6 +30,13 @@ const CADA_MS: f32 = 250.0;
 const ESPERA_MS: f32 = 5000.0;
 /// Con menos que esto en la SD pueden fallar las partidas guardadas.
 const SD_MINIMO: i64 = 300 << 20;
+/// El `BGSSaveLoadManager`; con este byte en 1, el juego hace su autoguardado apenas puede.
+const PARTIDAS: u32 = 0x011d_e134;
+const PIDE_AUTOGUARDADO: u32 = 0x0f;
+/// Distinto de cero mientras el jugador pelea.
+const EN_COMBATE: u32 = 0xdf0;
+/// Cada cuánto se vuelve a mirar la hora con un menú abierto.
+const HORA: Duration = Duration::from_secs(1);
 
 struct Estado {
     antes: Option<Instant>,
@@ -38,6 +49,10 @@ struct Estado {
     latidos: Latidos,
     geiger: Geiger,
     sd_mirada: bool,
+    reloj: Reloj,
+    en_menu: bool,
+    /// Cuándo se miró la hora; `None`, no se está viendo.
+    hora: Option<Instant>,
 }
 
 static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
@@ -58,9 +73,18 @@ pub(crate) fn cuadro(e: &mut Engine) {
         latidos: Latidos::default(),
         geiger: Geiger::default(),
         sd_mirada: false,
+        reloj: Reloj::default(),
+        en_menu: false,
+        hora: None,
     });
+    let donde = screen(e);
+    pantalla(s, donde);
     let jugador = e.mem.u32(JUGADOR);
-    if screen(e) != Screen::Play || jugador == 0 {
+    if jugador == 0 {
+        s.reloj.reiniciar();
+    }
+    if donde != Screen::Play || jugador == 0 {
+        s.en_menu = donde == Screen::Menu;
         s.antes = None;
         s.falta = 0.0;
         return;
@@ -75,8 +99,44 @@ pub(crate) fn cuadro(e: &mut Engine) {
         s.falta = CADA_MS;
     }
     sensaciones(e, s, jugador, ms, leer);
+    guardado(e, s, jugador, ms);
     if leer && s.jugando >= ESPERA_MS {
         avisos(e, s, jugador);
+    }
+}
+
+/// El brillo y el contraste de donde se ve la imagen, y la hora con la batería mientras hay un menú.
+fn pantalla(s: &mut Estado, donde: Screen) {
+    extern "C" {
+        /// libnx: 0 en portátil, 1 en la base. Es un valor guardado, no una pregunta al sistema.
+        fn appletGetOperationMode() -> u32;
+    }
+    // SAFETY: no recibe nada y sólo lee lo que libnx ya sabe.
+    let en_la_tele = unsafe { appletGetOperationMode() } == 1;
+    d3d9_wgpu::frame_rate::set_light(imagen(en_la_tele));
+    if donde != Screen::Menu || !puesta(Opcion::Esquina) {
+        if s.hora.take().is_some() {
+            d3d9_wgpu::frame_rate::set_corner(None);
+        }
+    } else if s.hora.map_or(true, |h| h.elapsed() >= HORA) {
+        s.hora = Some(Instant::now());
+        let bateria = d3d9_wgpu::frame_rate::panel::battery();
+        d3d9_wgpu::frame_rate::set_corner(hora_de_la_consola().map(|(h, m)| (h, m, bateria)));
+    }
+}
+
+fn guardado(e: &mut Engine, s: &mut Estado, jugador: u32, ms: f32) {
+    let sale_de_un_menu = std::mem::take(&mut s.en_menu);
+    if hubo_autoguardado() {
+        s.reloj.reiniciar();
+    }
+    let minutos = MINUTOS[usize::from(valor(Opcion::CadaTanto as usize)).min(MINUTOS.len() - 1)];
+    let combate = minutos != 0 && e.mem.u8(jugador + EN_COMBATE) != 0;
+    if s.reloj.paso(ms, minutos, sale_de_un_menu, combate) {
+        let partidas = e.mem.u32(PARTIDAS);
+        if partidas != 0 {
+            e.mem.set_u8(partidas + PIDE_AUTOGUARDADO, 1);
+        }
     }
 }
 
@@ -147,6 +207,32 @@ fn mostrar(e: &mut Engine, texto: &str) {
         e.mem.write(lugar.addr(), &bytes);
         e.call(MENSAJE, &args![lugar, 0u32, 0u32, 0u32, SEGUNDOS, 0u32]);
     });
+}
+
+fn hora_de_la_consola() -> Option<(u8, u8)> {
+    /// libnx: `TimeCalendarTime`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Calendario {
+        anio: u16,
+        mes: u8,
+        dia: u8,
+        hora: u8,
+        minuto: u8,
+        segundo: u8,
+        pad: u8,
+    }
+    extern "C" {
+        fn timeGetCurrentTime(tipo: i32, segundos: *mut u64) -> u32;
+        fn timeToCalendarTimeWithMyRule(segundos: u64, hora: *mut Calendario, zona: *mut [u32; 6]) -> u32;
+    }
+    let (mut segundos, mut c, mut zona) = (0u64, Calendario::default(), [0u32; 6]);
+    // SAFETY: las tres salidas son de este marco; `TimeCalendarAdditionalInfo` ocupa 24 bytes, los de `zona`. 0 es
+    // `TimeType_UserSystemClock`, la hora que muestra la consola.
+    let bien = unsafe {
+        timeGetCurrentTime(0, &mut segundos) == 0 && timeToCalendarTimeWithMyRule(segundos, &mut c, &mut zona) == 0
+    };
+    bien.then_some((c.hora, c.minuto))
 }
 
 fn libre_en_la_sd() -> Option<i64> {

@@ -1,5 +1,5 @@
 //! Las opciones de comodidad del port: cada una se prende y se apaga sola desde su página del menú.
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -15,10 +15,27 @@ pub enum Opcion {
     Geiger,
     Sacudida,
     Repetir,
+    /// El autoguardado usa tres partidas por turno.
+    Rotar,
+    /// Además de los del juego, uno cada tantos minutos.
+    CadaTanto,
+    /// La hora y la batería de la consola mientras hay un menú.
+    Esquina,
+    BrilloPortatil,
+    ContrastePortatil,
+    BrilloTele,
+    ContrasteTele,
+    /// De acá en adelante, órdenes: se hacen al elegirlas y no se guardan.
+    Buscar,
+    Restaurar,
+    RestaurarTweaks,
 }
 
+/// Las que se guardan; detrás van las órdenes.
+const GUARDADAS: usize = Opcion::Buscar as usize;
+
 /// Cómo se llama en el archivo, cuántos valores tiene y cuál trae de fábrica.
-const TABLA: [(&str, u8, u8); 11] = [
+const TABLA: [(&str, u8, u8); 21] = [
     ("tactil", 2, 1),
     ("pausa_reposo", 2, 1),
     ("pausa_mando", 2, 1),
@@ -30,11 +47,23 @@ const TABLA: [(&str, u8, u8); 11] = [
     ("geiger", 2, 0),
     ("sacudida", 3, 0),
     ("repetir", 2, 0),
+    ("guardado_rotando", 2, 0),
+    ("guardado_cada", 5, 0),
+    ("hora_y_bateria", 2, 0),
+    ("brillo_portatil", 5, 2),
+    ("contraste_portatil", 5, 2),
+    ("brillo_tele", 5, 2),
+    ("contraste_tele", 5, 2),
+    ("buscar_mando", 4, 0),
+    ("restaurar", 2, 0),
+    ("restaurar_tweaks", 2, 0),
 ];
 pub const CUANTAS: usize = TABLA.len();
 
 /// Con cuánta batería avisa cada valor de [`Opcion::Bateria`]; el 0 es «no».
 pub const BATERIAS: [u32; 4] = [0, 10, 15, 25];
+/// Cada cuántos minutos guarda cada valor de [`Opcion::CadaTanto`]; el 0 es «no».
+pub const MINUTOS: [u32; 5] = [0, 5, 10, 15, 30];
 /// Cuánto queda de la sacudida de la cámara con cada valor de [`Opcion::Sacudida`].
 const SACUDIDAS: [f32; 3] = [1.0, 0.5, 0.0];
 
@@ -72,7 +101,7 @@ pub fn sacudida() -> f32 {
 }
 
 pub(crate) fn escribir() -> String {
-    TABLA.iter().enumerate().map(|(i, t)| format!("{}={}\n", t.0, valor(i))).collect()
+    TABLA[..GUARDADAS].iter().enumerate().map(|(i, t)| format!("{}={}\n", t.0, valor(i))).collect()
 }
 
 pub fn de_fabrica() {
@@ -81,9 +110,79 @@ pub fn de_fabrica() {
     }
 }
 
+/// Las órdenes vuelven a «no»: se llama al abrir la página.
+pub fn soltar_ordenes() {
+    VALORES[GUARDADAS..].iter().for_each(|v| v.store(0, Relaxed));
+}
+
+/// Brillo y contraste de la imagen, de -2 a 2, según dónde se ve.
+pub fn imagen(en_la_tele: bool) -> [i8; 2] {
+    let [brillo, contraste] = if en_la_tele {
+        [Opcion::BrilloTele, Opcion::ContrasteTele]
+    } else {
+        [Opcion::BrilloPortatil, Opcion::ContrastePortatil]
+    };
+    [brillo, contraste].map(|o| valor(o as usize) as i8 - 2)
+}
+
+/// Se prende al empezar un autoguardado, también los del juego: la cuenta de los minutos vuelve a cero.
+static GUARDO: AtomicBool = AtomicBool::new(false);
+
+pub fn avisar_autoguardado() {
+    GUARDO.store(true, Relaxed);
+}
+
+pub fn hubo_autoguardado() -> bool {
+    GUARDO.swap(false, Relaxed)
+}
+
+/// Cuándo pedir el guardado por tiempo. Espera a que se cierre un menú, donde la pausa no molesta; si en
+/// [`Reloj::PACIENCIA`] no se cerró ninguno, lo pide igual. Nunca en combate.
+#[derive(Default)]
+pub struct Reloj {
+    ms: f32,
+}
+
+impl Reloj {
+    const PACIENCIA: f32 = 3.0 * 60_000.0;
+
+    pub fn paso(&mut self, ms: f32, minutos: u32, sale_de_un_menu: bool, combate: bool) -> bool {
+        if minutos == 0 {
+            self.ms = 0.0;
+            return false;
+        }
+        self.ms += ms;
+        let pasado = self.ms - minutos as f32 * 60_000.0;
+        let toca = pasado >= 0.0 && !combate && (sale_de_un_menu || pasado >= Self::PACIENCIA);
+        if toca {
+            self.ms = 0.0;
+        }
+        toca
+    }
+
+    pub fn reiniciar(&mut self) {
+        self.ms = 0.0;
+    }
+}
+
+/// Qué autoguardado toca: el que falta o el más viejo, y desde ahí por turno. `horas`: la del archivo de cada
+/// uno, `None` si no existe.
+pub fn turno(horas: [Option<u64>; 3]) -> usize {
+    (0..3).min_by_key(|&i| horas[i]).unwrap_or(0)
+}
+
+/// A cuál de los tres corresponde una partida, por su nombre con o sin extensión.
+pub fn cual_autoguardado(nombre: &[u8]) -> Option<usize> {
+    let corte = nombre.iter().position(|&c| c == b'.').unwrap_or(nombre.len());
+    AUTOGUARDADOS.iter().position(|a| a.as_bytes().eq_ignore_ascii_case(&nombre[..corte]))
+}
+
+/// El juego trata como automática toda partida que empieza con «autosave».
+pub const AUTOGUARDADOS: [&str; 3] = ["autosave", "autosave2", "autosave3"];
+
 /// `true` si la clave era de éstas.
 pub(crate) fn poner(clave: &str, n: u8) -> bool {
-    let cual = TABLA.iter().position(|t| t.0 == clave);
+    let cual = TABLA[..GUARDADAS].iter().position(|t| t.0 == clave);
     if let Some(i) = cual {
         elegir(i, n);
     }
@@ -225,7 +324,16 @@ mod pruebas {
         assert_eq!(escribir(), antes);
         assert!(puesta(Opcion::Tactil) && !puesta(Opcion::Geiger) && sacudida() == 1.0);
         assert!(TABLA.iter().all(|t| t.2 < t.1));
-        assert_eq!(Opcion::Repetir as usize, CUANTAS - 1);
+        assert_eq!(Opcion::RestaurarTweaks as usize, CUANTAS - 1);
+        elegir(Opcion::Buscar as usize, 2);
+        assert!(!escribir().contains("buscar") && !poner("restaurar", 1), "las órdenes no se guardan");
+        soltar_ordenes();
+        assert!(!puesta(Opcion::Buscar) && puesta(Opcion::Tactil));
+        assert_eq!((imagen(false), imagen(true)), ([0; 2], [0; 2]));
+        poner("brillo_tele", 4);
+        poner("contraste_tele", 0);
+        assert_eq!((imagen(false), imagen(true)), ([0; 2], [2, -2]));
+        de_fabrica();
     }
 
     #[test]
@@ -234,6 +342,29 @@ mod pruebas {
         assert!(!u.pasa(false, true) && u.pasa(true, false) && !u.pasa(true, false));
         assert!(!u.pasa(false, false) && !u.pasa(true, false), "cerca del límite no repite");
         assert!(!u.pasa(false, true) && u.pasa(true, false));
+    }
+
+    #[test]
+    fn el_guardado_por_tiempo_espera_un_menu_y_no_el_combate() {
+        let mut r = Reloj::default();
+        let minuto = 60_000.0;
+        assert!(!r.paso(100.0 * minuto, 0, true, false), "apagado");
+        assert!(!r.paso(4.0 * minuto, 5, true, false), "falta un minuto");
+        assert!(!r.paso(1.5 * minuto, 5, false, false), "espera un menú");
+        assert!(!r.paso(0.0, 5, true, true), "en combate no");
+        assert!(r.paso(0.0, 5, true, false));
+        assert!(!r.paso(7.9 * minuto, 5, false, false) && r.paso(0.2 * minuto, 5, false, false));
+    }
+
+    #[test]
+    fn el_autoguardado_pisa_el_mas_viejo() {
+        assert_eq!(turno([None; 3]), 0);
+        assert_eq!(turno([Some(9), None, None]), 1);
+        assert_eq!(turno([Some(9), Some(7), Some(8)]), 1);
+        assert_eq!(cual_autoguardado(b"AutoSave.fos"), Some(0));
+        assert_eq!(cual_autoguardado(b"autosave3"), Some(2));
+        assert_eq!(cual_autoguardado(b"autosave2 copia.fos"), None);
+        assert_eq!(cual_autoguardado(b"Save 12"), None);
     }
 
     #[test]

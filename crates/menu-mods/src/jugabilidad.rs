@@ -853,6 +853,7 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
 static AL_ABRIR: Mutex<String> = Mutex::new(String::new());
 
 pub fn recordar_jugabilidad() {
+    mando_mano::comodidad::soltar_ordenes();
     *AL_ABRIR.lock().unwrap_or_else(PoisonError::into_inner) = opciones::escribir();
 }
 

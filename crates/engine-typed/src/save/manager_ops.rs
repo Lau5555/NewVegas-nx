@@ -8,6 +8,7 @@ use super::{manager, structs, FAMILY};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::{args, entry, typed_call, Engine};
+use mando_mano::comodidad;
 
 // ---- Globals -------------------------------------------------------------
 
@@ -833,11 +834,70 @@ pub fn fn_00850a40(e: &mut Engine, this: Ptr) {
     e.mem.set_u8(this.addr() + 0x0f, 0);
     e.mem.set_u8(this.addr() + 0x0e, 0);
     update_sky_for_save(e);
-    typed_call!(
-        FAMILY,
-        0x0085_03b0,
-        bgssaveloadmanager_save_game(e, this, Ptr::new(AUTOSAVE_NAME), u32::MAX, false)
-    );
+    comodidad::avisar_autoguardado();
+    if !comodidad::puesta(comodidad::Opcion::Rotar) {
+        typed_call!(
+            FAMILY,
+            0x0085_03b0,
+            bgssaveloadmanager_save_game(e, this, Ptr::new(AUTOSAVE_NAME), u32::MAX, false)
+        );
+        return;
+    }
+    let cual = autoguardado_que_toca(e, this);
+    e.with_stack(16, |e, lugar| {
+        let nombre = comodidad::AUTOGUARDADOS[cual];
+        e.mem.write(lugar.addr(), nombre.as_bytes());
+        e.mem.set_u8(lugar.addr() + nombre.len() as u32, 0);
+        typed_call!(
+            FAMILY,
+            0x0085_03b0,
+            bgssaveloadmanager_save_game(e, this, lugar, u32::MAX, false)
+        );
+    });
+}
+
+/// El que sigue de los tres autoguardados rotativos. La primera vez se miran las partidas de la tarjeta para empezar
+/// por el que falta o el más viejo; después van por turno.
+fn autoguardado_que_toca(e: &mut Engine, this: Ptr) -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    static SIGUIENTE: AtomicUsize = AtomicUsize::new(usize::MAX);
+    let mut cual = SIGUIENTE.load(Relaxed);
+    if cual >= comodidad::AUTOGUARDADOS.len() {
+        cual = comodidad::turno(horas_de_los_autoguardados(e, this));
+    }
+    SIGUIENTE.store((cual + 1) % comodidad::AUTOGUARDADOS.len(), Relaxed);
+    cual
+}
+
+/// La hora del archivo de cada autoguardado. Usa la lista de partidas del juego; si no estaba hecha, la hace y la deja
+/// como la encontró.
+fn horas_de_los_autoguardados(e: &mut Engine, this: Ptr) -> [Option<u64>; 3] {
+    let numero = e.mem.u32(this.addr() + 0x08);
+    let hecha = e.mem.u32(this.addr()) != 0;
+    if !hecha {
+        typed_call!(FAMILY, 0x0085_1330, fn_00851330(e, this));
+    }
+    let mut horas = [None; 3];
+    let mut node = e.mem.u32(this.addr());
+    while node != 0 {
+        let head = typed_call!(leaf::FAMILY, 0x0068_15c0, leaf::same_word(e, node));
+        let entry = e.mem.u32(head);
+        let nombre = if entry != 0 { e.mem.u32(entry) } else { 0 };
+        if nombre != 0 {
+            if let Some(i) = comodidad::cual_autoguardado(&e.mem.cstr(nombre)) {
+                let hora = u64::from(e.mem.u32(entry + 0x30)) << 32 | u64::from(e.mem.u32(entry + 0x2c));
+                horas[i] = Some(hora);
+            }
+        }
+        node = typed_call!(leaf::FAMILY, 0x0072_6070, leaf::word_at_4(e, node));
+    }
+    if !hecha {
+        typed_call!(FAMILY, 0x0085_1540, fn_00851540(e, this));
+        if numero != 0 {
+            e.mem.set_u32(this.addr() + 0x08, numero);
+        }
+    }
+    horas
 }
 
 // Typed from 00850a90

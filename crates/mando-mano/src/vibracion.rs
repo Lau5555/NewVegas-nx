@@ -41,6 +41,8 @@ pub enum Suceso {
     Latido { fuerza: f32 },
     /// Un golpecito del contador de radiación.
     Geiger,
+    /// Para encontrar el mando: -1 el izquierdo, 1 el derecho, 0 los dos.
+    Buscar { lado: f32 },
 }
 
 /// Un punto de un efecto: cuándo, y la fuerza y el tono de cada motor. Entre dos puntos se va de a poco.
@@ -195,6 +197,7 @@ impl Suceso {
             Self::Horquilla => (4, HORQUILLA, [0.9, 0.25], 1.0),
             Self::Latido { fuerza } => (5, LATIDO, [entre(fuerza, 0.3, 1.0); 2], 1.0),
             Self::Geiger => (5, TIC, [0.9, 0.3], 1.0),
+            Self::Buscar { lado } => (5, EXPLOSION, repartir(1.0, lado), 1.4),
         };
         (canal, Efecto { puntos, fuerza, largo, lleva: 0.0 })
     }
@@ -289,7 +292,7 @@ pub fn callar() {
 pub fn sentir(suceso: Suceso) -> bool {
     let ajustes = crate::opciones::vigentes();
     // El latido y el contador tienen su propia opción.
-    let propio = matches!(suceso, Suceso::Latido { .. } | Suceso::Geiger);
+    let propio = matches!(suceso, Suceso::Latido { .. } | Suceso::Geiger | Suceso::Buscar { .. });
     if !LISTA.load(Relaxed) || !(ajustes.vibracion || propio) {
         return false;
     }
@@ -324,7 +327,7 @@ pub fn paso(ms: f32, nivel: u8) -> Option<[Mano; 2]> {
 mod pruebas {
     use super::*;
 
-    const TODOS: [Suceso; 14] = [
+    const TODOS: [Suceso; 15] = [
         Suceso::Disparo { fuerza: 1.0, ms: 330.0, larga: true },
         Suceso::Golpe { fuerza: 1.0, lado: -1.0 },
         Suceso::Parado { lado: 0.0 },
@@ -339,6 +342,7 @@ mod pruebas {
         Suceso::Horquilla,
         Suceso::Latido { fuerza: 1.0 },
         Suceso::Geiger,
+        Suceso::Buscar { lado: 0.0 },
     ];
 
     #[test]

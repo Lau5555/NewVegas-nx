@@ -19,7 +19,7 @@
 //! each present takes one timestamp under an uncontended lock and draws one instanced quad list
 //! from buffers made once; the text and its quads are made again about four times a second.
 
-use std::sync::atomic::{AtomicU32, AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Whether the counter shows ([`show`], [`window_key`]).
@@ -43,6 +43,9 @@ pub struct Finish {
     pub fxaa: bool,
     pub sharpness: u8,
     pub color: u8,
+    /// De -2 a 2, los de la página «Comodidad» ([`set_light`]).
+    pub brightness: i8,
+    pub contrast: i8,
 }
 
 static FINISH: AtomicU32 = AtomicU32::new(0);
@@ -53,7 +56,58 @@ pub fn set_finish(finish: Finish) {
 
 pub fn finish() -> Finish {
     let [fxaa, sharpness, color, _] = FINISH.load(Ordering::Relaxed).to_le_bytes();
-    Finish { fxaa: fxaa == 1, sharpness, color }
+    let [brightness, contrast] = LIGHT.load(Ordering::Relaxed).to_le_bytes().map(|v| v as i8);
+    Finish { fxaa: fxaa == 1, sharpness, color, brightness, contrast }
+}
+
+/// Brillo y contraste, aparte de lo que se elige en el panel: cambian solos entre portátil y televisor.
+static LIGHT: AtomicU16 = AtomicU16::new(0);
+
+pub fn set_light(light: [i8; 2]) {
+    LIGHT.store(u16::from_le_bytes(light.map(|v| v as u8)), Ordering::Relaxed);
+}
+
+/// La hora y la batería que se ven en la esquina; 0, nada. Hora, minuto y batería (255: no se sabe).
+static CORNER: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_corner(what: Option<(u8, u8, Option<u32>)>) {
+    let packed = what.map_or(0, |(hour, minute, battery)| {
+        let battery = battery.map_or(255, |b| b.min(100) as u8);
+        u32::from_le_bytes([battery, minute, hour, 0x80])
+    });
+    CORNER.store(packed, Ordering::Relaxed);
+}
+
+pub(crate) fn corner_shows() -> bool {
+    CORNER.load(Ordering::Relaxed) != 0
+}
+
+/// Las dos líneas de la esquina y su generación: la hora y la batería si se publicaron, con los cuadros por
+/// segundo debajo cuando el contador está puesto; si no, el contador solo.
+pub(crate) fn corner_lines(
+    fps: bool,
+    (readout, generation): (Option<Readout>, u64),
+) -> (Option<[Line; 2]>, u64) {
+    use std::fmt::Write;
+    let packed = CORNER.load(Ordering::Relaxed);
+    if packed == 0 {
+        return (readout.map(lines), generation);
+    }
+    let [battery, minute, hour, _] = packed.to_le_bytes();
+    let (mut time, mut charge) = (Line::default(), Line::default());
+    let _ = write!(time, "{hour:02}:{minute:02}");
+    if battery != 255 {
+        let _ = write!(charge, "{battery}%");
+    }
+    // El bit más alto no lo usa el contador: las dos generaciones no se confunden.
+    let own = u64::from(packed) << 32;
+    match readout.filter(|_| fps) {
+        Some(r) => {
+            let _ = write!(time, " {}", charge.as_str());
+            (Some([time, lines(r)[0]]), own | (generation & 0xffff_ffff))
+        }
+        None => (Some([time, charge]), own),
+    }
 }
 
 /// Whether a wgpu device draws the game's window, so the counter can show: set by the device that
@@ -273,7 +327,7 @@ pub fn lines(r: Readout) -> [Line; 2] {
 }
 
 /// The characters the readout uses, in the glyph strip's order (a space is drawn as nothing).
-const GLYPHS: &str = "0123456789.fpsmax";
+const GLYPHS: &str = "0123456789.fpsmax:%";
 
 /// The most quads one readout takes: the plate and two lines of at most 16 characters.
 const MAX_QUADS: usize = 1 + 2 * 16;
@@ -1085,7 +1139,7 @@ impl Overlay {
         Some(cell)
     }
 
-    /// Draws `readout` (with its generation) into `target`, a `width` by `height` window frame
+    /// Draws the two lines `shown` (with their generation) into `target`, a `width` by `height` window frame
     /// that already holds the game's frame: after everything recorded into `encoder` so far.
     /// Nothing before the first readout. The quads are made again only when the readout or the
     /// window's size changed.
@@ -1097,15 +1151,15 @@ impl Overlay {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         size: (u32, u32),
-        (readout, generation): (Option<Readout>, u64),
+        (shown, generation): (Option<[Line; 2]>, u64),
     ) {
-        let Some(readout) = readout else { return };
+        let Some(shown) = shown else { return };
         let Some(cell) = self.strip(device, queue, glyph_height(size.1)) else {
             return;
         };
         if self.made_for != Some((generation, size)) {
             let mut quads = [[0.0f32; QUAD_FLOATS]; MAX_QUADS];
-            let n = layout(&lines(readout), size, cell, &mut quads);
+            let n = layout(&shown, size, cell, &mut quads);
             let mut bytes = [0u8; MAX_QUADS * QUAD_BYTES];
             for (b, v) in bytes.chunks_exact_mut(4).zip(quads.iter().flatten()) {
                 b.copy_from_slice(&v.to_le_bytes());
@@ -3382,6 +3436,7 @@ pub mod panel {
             fxaa: level(Row::Fxaa) == 1,
             sharpness: level(Row::Sharpness),
             color: level(Row::ColorStyle),
+            ..Default::default()
         });
         crate::scene_light::set_economy(level(Row::AmbientEconomy) == 1);
     }
@@ -4380,6 +4435,21 @@ mod tests {
         assert_eq!(glyph_height(1080), 24);
         assert_eq!(glyph_height(480), 14);
         assert_eq!(glyph_height(2160), 48);
+    }
+
+    /// The clock and the battery take the corner, with the counter under them only when it is on.
+    #[test]
+    fn the_corner_shows_the_time_over_the_counter() {
+        let counter = (Some(Readout { fps: 30, slowest_tenths_ms: 400 }), 7);
+        let text = |fps| corner_lines(fps, counter).0.map(|l| l.map(|l| l.as_str().to_string()));
+        set_corner(Some((9, 5, Some(87))));
+        assert_eq!(text(false), Some(["09:05".into(), "87%".into()]));
+        assert_eq!(text(true), Some(["09:05 87%".into(), "30 fps".into()]));
+        assert!(corner_lines(true, counter).1 > u64::from(u32::MAX));
+        assert!("09:05 87% 30 fps".chars().all(|c| c == ' ' || GLYPHS.contains(c)));
+        set_corner(None);
+        assert!(!corner_shows());
+        assert_eq!(corner_lines(true, counter).1, 7);
     }
 
     /// A note shows until its time is up, and not from then on.

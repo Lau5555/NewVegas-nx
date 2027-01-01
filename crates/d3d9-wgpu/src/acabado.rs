@@ -45,8 +45,8 @@ pub(crate) fn params(finish: Finish, (width, height): (u32, u32)) -> [f32; PARAM
         b,
         saturation,
         contrast,
-        0.0,
-        0.0,
+        f32::from(finish.brightness) * 0.18,
+        f32::from(finish.contrast) * 0.1,
         0.0,
     ]
 }
@@ -104,6 +104,11 @@ fn at(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(t, s, uv, 0.0).rgb
     c = c * p.tint.rgb;
     c = saturate(mix(vec3<f32>(luma(c)), c, p.tint.w));
     c = mix(c, c * c * (vec3<f32>(3.0) - 2.0 * c), p.more.x);
+    // Brillo (una curva: el negro y el blanco no se mueven) y contraste, los de la página «Comodidad».
+    if (p.more.y != 0.0 || p.more.z != 0.0) {
+        c = pow(c, vec3<f32>(exp2(-p.more.y)));
+        c = saturate((c - vec3<f32>(0.5)) * (1.0 + p.more.z) + vec3<f32>(0.5));
+    }
     let k = min(vec3<u32>(round(saturate(c) * 255.0)), vec3<u32>(255u));
     let w = vec3<u32>(ramp[k.r].x, ramp[k.g].y, ramp[k.b].z);
     let level = (w * 255u + vec3<u32>(32767u)) / vec3<u32>(65535u);
@@ -311,16 +316,28 @@ mod tests {
     }
 
     #[test]
+    fn brightness_and_contrast_keep_black_and_white_apart() {
+        for (brightness, contrast) in [(-2, 0), (2, 0), (0, -2), (0, 2)] {
+            let p = params(Finish { brightness, contrast, ..Finish::default() }, (1280, 720));
+            assert_eq!(p[9].total_cmp(&0.0) as i8, brightness.signum());
+            assert_eq!(p[10].total_cmp(&0.0) as i8, contrast.signum());
+            assert!(p[10] > -0.5 && p[9].abs() < 0.5);
+        }
+    }
+
+    #[test]
     fn a_value_out_of_the_lists_is_the_last_one() {
         let much = Finish {
             fxaa: true,
             sharpness: 9,
             color: 9,
+            ..Finish::default()
         };
         let most = Finish {
             fxaa: true,
             sharpness: 3,
             color: 3,
+            ..Finish::default()
         };
         assert_eq!(params(much, (1, 1)), params(most, (1, 1)));
     }

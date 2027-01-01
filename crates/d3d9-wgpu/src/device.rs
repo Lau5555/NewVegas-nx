@@ -12573,9 +12573,11 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         &mut self,
         view: &wgpu::TextureView,
         (format, width, height): (wgpu::TextureFormat, u32, u32),
+        fps: bool,
     ) {
         self.end_pass();
         let readout = self.fps_meter.lock().map_or((None, 0), |m| m.readout());
+        let shown = frame_rate::corner_lines(fps, readout);
         let cache = self.pipeline_cache.as_ref().map(|c| c.cache.clone());
         let mut overlay = match self.fps_overlay.take() {
             Some(o) if o.format == format => o,
@@ -12589,7 +12591,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             self.encoder(),
             view,
             (width, height),
-            readout,
+            shown,
         );
         self.span_end(span);
         self.fps_overlay = Some(overlay);
@@ -13120,8 +13122,9 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             // The frame-rate counter last, over the game's frame and the loading screen: after
             // the window's capture above and before the present, never in the back buffer (what
             // an F12 report and the game's captures read), so in no capture or report.
-            if fps {
-                self.draw_frame_rate(&view, (format, cw, ch));
+            let corner = fps || frame_rate::corner_shows();
+            if corner {
+                self.draw_frame_rate(&view, (format, cw, ch), fps);
             }
             // El panel de ajustes ([`frame_rate::panel`]), encima de todo y con las mismas
             // reglas: en el frame de la ventana, nunca en una captura ni en el back buffer.
@@ -13133,10 +13136,10 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             // The new lighting's switch said for a few seconds, the same way: under the counter.
             // Its drawing is made ahead for this frame's format and size ([`Device::notes_ready`]).
             if let Some(aviso) = frame_rate::aviso_guardado() {
-                self.draw_save_warning(&view, (format, cw, ch), aviso, fps);
+                self.draw_save_warning(&view, (format, cw, ch), aviso, corner);
             } else if let Some((note, until)) = self.lighting_note {
                 if frame_rate::note_shows(until, std::time::Instant::now()) {
-                    self.draw_note(&view, (format, cw, ch), note, fps);
+                    self.draw_note(&view, (format, cw, ch), note, corner);
                 } else {
                     self.lighting_note = None;
                 }
@@ -13588,7 +13591,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             &mut encoder,
             &view,
             (width, height),
-            (Some(readout), 1),
+            (Some(frame_rate::lines(readout)), 1),
         );
         let row = (width * 4).div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

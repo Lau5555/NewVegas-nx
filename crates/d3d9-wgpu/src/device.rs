@@ -12625,7 +12625,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         view: &wgpu::TextureView,
         (format, width, height): (wgpu::TextureFormat, u32, u32),
         text: &str,
-        corner: bool,
+        sitio: frame_rate::Sitio,
     ) {
         self.end_pass();
         let cache = self.pipeline_cache.as_ref().map(|c| c.cache.clone());
@@ -12642,7 +12642,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             view,
             (width, height),
             text,
-            corner,
+            sitio,
         );
         self.span_end(span);
         self.fps_overlay = Some(overlay);
@@ -13129,9 +13129,12 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             // El panel de ajustes ([`frame_rate::panel`]), encima de todo y con las mismas
             // reglas: en el frame de la ventana, nunca en una captura ni en el back buffer.
             if frame_rate::panel::open() {
-                self.draw_settings_panel(&view, (format, cw, ch), &frame_rate::panel::text(), false);
+                let text = frame_rate::panel::text();
+                self.draw_settings_panel(&view, (format, cw, ch), &text, frame_rate::Sitio::Centro);
             } else if let Some(card) = frame_rate::panel::calculator_text() {
-                self.draw_settings_panel(&view, (format, cw, ch), &card, true);
+                self.draw_settings_panel(&view, (format, cw, ch), &card, frame_rate::Sitio::Esquina);
+            } else if let Some(lista) = mando_mano::botin::actual() {
+                self.draw_settings_panel(&view, (format, cw, ch), &lista, frame_rate::Sitio::AlLado);
             }
             // The new lighting's switch said for a few seconds, the same way: under the counter.
             // Its drawing is made ahead for this frame's format and size ([`Device::notes_ready`]).

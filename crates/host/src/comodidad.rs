@@ -89,6 +89,9 @@ pub(crate) fn cuadro(e: &mut Engine) {
         s.falta = 0.0;
         return;
     }
+    if puesta(Opcion::Botin) {
+        menu_mods::rotular_botin();
+    }
     let ahora = Instant::now();
     let ms = s.antes.map_or(0.0, |a| (ahora - a).as_secs_f32() * 1000.0).min(CADA_MS);
     s.antes = Some(ahora);

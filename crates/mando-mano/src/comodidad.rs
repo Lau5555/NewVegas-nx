@@ -25,6 +25,8 @@ pub enum Opcion {
     ContrastePortatil,
     BrilloTele,
     ContrasteTele,
+    /// El saqueo rápido ([`crate::botin`]).
+    Botin,
     /// De acá en adelante, órdenes: se hacen al elegirlas y no se guardan.
     Buscar,
     Restaurar,
@@ -35,7 +37,7 @@ pub enum Opcion {
 const GUARDADAS: usize = Opcion::Buscar as usize;
 
 /// Cómo se llama en el archivo, cuántos valores tiene y cuál trae de fábrica.
-const TABLA: [(&str, u8, u8); 21] = [
+const TABLA: [(&str, u8, u8); 22] = [
     ("tactil", 2, 1),
     ("pausa_reposo", 2, 1),
     ("pausa_mando", 2, 1),
@@ -54,6 +56,7 @@ const TABLA: [(&str, u8, u8); 21] = [
     ("contraste_portatil", 5, 2),
     ("brillo_tele", 5, 2),
     ("contraste_tele", 5, 2),
+    ("botin_rapido", 2, 0),
     ("buscar_mando", 4, 0),
     ("restaurar", 2, 0),
     ("restaurar_tweaks", 2, 0),

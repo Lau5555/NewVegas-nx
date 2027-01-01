@@ -29,6 +29,7 @@ mod personajes;
 pub use actualizar::ABRIR_ACTUALIZAR;
 pub use comodidad::{
     aviso_de_bateria, aviso_de_peso, aviso_de_sd, elegir_comodidad, estado_de_comodidad, filas_de_comodidad,
+    rotular_botin,
 };
 pub use controles::{agregar_controles, cambiar_vibracion, cuadro_controles, Mando, CAMBIAR_VIBRACION};
 pub use graficos::{

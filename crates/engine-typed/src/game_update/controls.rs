@@ -182,6 +182,17 @@ pub(crate) fn mando_apretado(e: &mut Engine, this: u32, control: i32) -> bool {
     typed_call!(FAMILY, 0x00a2_3e10, gamepad_state(e, this, boton.into(), 0))
 }
 
+/// El botón del mando de un control, sin gatillos ni palancas (0).
+pub(crate) fn mascara_de(e: &mut Engine, this: u32, control: i32) -> u32 {
+    let boton = e.mem.u8(at(this, GAMEPAD_BINDINGS, control));
+    typed_call!(FAMILY, 0x00a2_4080, button_mask(e, this, boton.into()))
+}
+
+/// Los botones apretados en el mando, sin lo que tapa `mando_mano::botin`.
+pub(crate) fn botones_del_mando(e: &Engine) -> u32 {
+    if gamepad_active(e) { e.mem.u16(GAMEPAD_BUTTONS).into() } else { 0 }
+}
+
 // Typed from 00a24560
 /// `OSInputGlobals::GetDeviceState` (`thiscall`, three words: the device, the key, the mode): the
 /// keyboard (0), the mouse (1), the gamepad (3), nothing (0xff); a device from 2 is joystick
@@ -297,6 +308,8 @@ pub fn gamepad_state(e: &mut Engine, this: u32, control: i32, mode: u32) -> bool
         0x17 => stick(e, GAMEPAD_THUMB_LX) < dead_zone.wrapping_neg(),
         _ => {
             mask = typed_call!(FAMILY, 0x00a2_4080, button_mask(e, this, control as u32));
+            // Con la lista del saqueo rápido a la vista, sus botones son de ella.
+            mask &= !mando_mano::botin::tapados();
             false
         }
     };

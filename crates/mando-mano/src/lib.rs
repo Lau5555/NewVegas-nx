@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod acople;
 pub mod hoja;
 pub mod atajos;
+pub mod botin;
 pub mod botones;
 pub mod brazo;
 pub mod cambio;

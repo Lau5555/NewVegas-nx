@@ -528,23 +528,35 @@ fn whole_scale(fits: f32) -> (u32, f32) {
     }
 }
 
+/// Dónde va un panel: los ajustes, la calculadora o la lista del saqueo rápido.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sitio {
+    /// En el medio, con el juego oscurecido detrás.
+    Centro,
+    /// Arriba a la izquierda.
+    Esquina,
+    /// A la derecha de la mira, sin taparla.
+    AlLado,
+}
+
 /// Los quads del panel: `styles` es la marca de cada línea ([`panel::style`]), `text` el tamaño en
 /// píxeles que ocupa el texto entero en la ventana.
 fn panel_layout(
     styles: &[char],
     (tw, th): (f32, f32),
     (width, height): (u32, u32),
-    corner: bool,
+    sitio: Sitio,
 ) -> Vec<[f32; QUAD_FLOATS]> {
     let (fw, fh) = (width.max(1) as f32, height.max(1) as f32);
     let n = styles.len().max(1) as f32;
     let line = th / n;
     let pad = (line * 0.6).min((fw - tw) / 2.0).min((fh - th) / 2.0).max(0.0);
-    let (x, y) = if corner {
+    let medio = ((fh - th) / 2.0).max(0.0).floor();
+    let (x, y) = match sitio {
         // A la altura del contador de FPS, que va en la otra esquina.
-        ((pad + line * 0.7).floor(), (pad + line * 0.7).floor())
-    } else {
-        (((fw - tw) / 2.0).max(0.0).floor(), ((fh - th) / 2.0).max(0.0).floor())
+        Sitio::Esquina => ((pad + line * 0.7).floor(), (pad + line * 0.7).floor()),
+        Sitio::Centro => (((fw - tw) / 2.0).max(0.0).floor(), medio),
+        Sitio::AlLado => ((fw * 0.57 + pad).min(fw - tw - pad - 2.0).max(0.0).floor(), medio),
     };
     let mut out = Vec::with_capacity(PANEL_QUADS);
     let mut quad = |[x, y, w, h]: [f32; 4], uv: [f32; 4], colour: [f32; 4]| {
@@ -561,12 +573,12 @@ fn panel_layout(
     };
     const FLAT: [f32; 4] = [-1.0, 0.0, 0.0, 0.0];
     let (bx, bw) = (x - pad, tw + 2.0 * pad);
-    if !corner {
+    if sitio == Sitio::Centro {
         quad([0.0, 0.0, fw, fh], FLAT, [0.0, 0.0, 0.0, 0.72]);
     }
     quad([bx - 2.0, y - pad - 2.0, bw + 4.0, th + 2.0 * pad + 4.0], FLAT, [0.85, 0.60, 0.20, 1.0]);
     quad([bx, y - pad, bw, th + 2.0 * pad], FLAT, [0.03, 0.04, 0.06, 1.0]);
-    quad([bx, y - pad, bw, pad + line * if corner { 1.2 } else { 2.2 }], FLAT, [0.13, 0.11, 0.07, 1.0]);
+    quad([bx, y - pad, bw, pad + line * if sitio == Sitio::Centro { 2.2 } else { 1.2 }], FLAT, [0.13, 0.11, 0.07, 1.0]);
     if let Some(i) = styles.iter().position(|&c| c == '>') {
         // La letra ocupa 7 de los 8 píxeles de la celda: la barra sube medio para quedar centrada.
         quad([bx, y + (i as f32 - 0.06) * line, bw, line], FLAT, [0.42, 0.28, 0.06, 1.0]);
@@ -882,8 +894,8 @@ impl Overlay {
     }
 
     /// El panel de ajustes ([`panel`]) sobre el frame que ya tiene el juego (y el contador, si se
-    /// ve): un velo oscuro en toda la ventana, su recuadro y su texto, centrados. Con `corner`, sin
-    /// velo y arriba a la izquierda: la calculadora. Nunca se ven los dos a la vez. La imagen del
+    /// ve): un velo oscuro en toda la ventana, su recuadro y su texto, donde dice `sitio`; el velo,
+    /// sólo en el centro. Nunca se ven dos a la vez. La imagen del
     /// texto se hace de nuevo sólo cuando el texto cambia (el jugador elige o cambia un valor), no
     /// por frame.
     pub(crate) fn draw_panel(
@@ -894,7 +906,7 @@ impl Overlay {
         target: &wgpu::TextureView,
         (width, height): (u32, u32),
         text: &str,
-        corner: bool,
+        sitio: Sitio,
     ) {
         if text.is_empty() {
             return;
@@ -902,10 +914,10 @@ impl Overlay {
         let styles: Vec<char> = text.split('\n').map(panel::style).collect();
         let plain = panel::plain(text);
         let cols = plain.lines().map(|l| l.chars().count()).max().unwrap_or(0) as u32;
-        let (raster, stretch) = if corner {
-            whole_scale(height as f32 / 360.0)
-        } else {
+        let (raster, stretch) = if sitio == Sitio::Centro {
             panel_scale((cols, styles.len() as u32), (width, height))
+        } else {
+            whole_scale(height as f32 / 360.0)
         };
         let hash = text_hash(text) ^ u64::from(raster);
         if !matches!(&self.panel_image, Some((h, _, _)) if *h == hash) {
@@ -941,7 +953,7 @@ impl Overlay {
             return;
         };
         let size = (*tw as f32 * stretch, *th as f32 * stretch);
-        let quads = panel_layout(&styles, size, (width, height), corner);
+        let quads = panel_layout(&styles, size, (width, height), sitio);
         let mut bytes = [0u8; PANEL_QUADS * QUAD_BYTES];
         for (at, value) in bytes.chunks_exact_mut(4).zip(quads.iter().flatten()) {
             at.copy_from_slice(&value.to_le_bytes());
@@ -3106,7 +3118,7 @@ pub mod panel {
         /// Con `NV_PANEL_PREVIEW` deja las imágenes (PPM) en esa carpeta.
         #[test]
         fn the_panel_fits() {
-            use crate::frame_rate::{panel_layout, panel_scale};
+            use crate::frame_rate::{panel_layout, panel_scale, Sitio};
             let _language = LANGUAGE_TEST.lock().unwrap_or_else(|e| e.into_inner());
             let before = english();
             let mut c = chosen(&[(Row::FrameLimit, 0)]);
@@ -3154,7 +3166,7 @@ pub mod panel {
                     assert_eq!(styles.len(), LINES, "un color por linea dibujada");
                     let (iw, ih, px) = crate::bitmap_font::raster(&plain(text), r);
                     let mut img = vec![90u8; (w * h * 3) as usize];
-                    for q in panel_layout(&styles, size, (w, h), false) {
+                    for q in panel_layout(&styles, size, (w, h), Sitio::Centro) {
                         let (x0, y0) = ((q[0] + 1.0) / 2.0 * w as f32, (1.0 - q[1] - q[3]) / 2.0 * h as f32);
                         let (qw, qh) = (q[2] / 2.0 * w as f32, q[3] / 2.0 * h as f32);
                         for y in 0..h {

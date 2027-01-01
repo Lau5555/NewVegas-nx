@@ -114,13 +114,65 @@ static BOX: [u8; 7] = [
     0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111,
 ];
 
-/// `c`'s glyph (a tab as a space; the box for anything outside printable ASCII).
-fn glyph(c: char) -> &'static [u8; 7] {
+/// `c`'s glyph (a tab as a space; the box for anything outside printable ASCII and [`acentuada`]).
+fn glyph(c: char) -> [u8; 7] {
     let c = if c == '\t' { ' ' } else { c };
     match u32::from(c) {
-        n @ 0x20..=0x7e => &ASCII[(n - 0x20) as usize],
-        _ => &BOX,
+        n @ 0x20..=0x7e => ASCII[(n - 0x20) as usize],
+        _ => acentuada(c).unwrap_or(BOX),
     }
+}
+
+/// Las letras del español, francés, italiano y alemán: la minúscula con su acento en las dos filas
+/// de arriba; la mayúscula no tiene lugar y va sin él, salvo la Ñ.
+fn acentuada(c: char) -> Option<[u8; 7]> {
+    const AGUDO: [u8; 2] = [0b00010, 0b00100];
+    const GRAVE: [u8; 2] = [0b01000, 0b00100];
+    const CIRCUNFLEJO: [u8; 2] = [0b00100, 0b01010];
+    const DIERESIS: [u8; 2] = [0b01010, 0b00000];
+    const TILDE: [u8; 2] = [0b01101, 0b10110];
+    let (letra, acento) = match c {
+        'á' => ('a', AGUDO),
+        'é' => ('e', AGUDO),
+        'í' => ('i', AGUDO),
+        'ó' => ('o', AGUDO),
+        'ú' => ('u', AGUDO),
+        'à' => ('a', GRAVE),
+        'è' => ('e', GRAVE),
+        'ì' => ('i', GRAVE),
+        'ò' => ('o', GRAVE),
+        'ù' => ('u', GRAVE),
+        'â' => ('a', CIRCUNFLEJO),
+        'ê' => ('e', CIRCUNFLEJO),
+        'î' => ('i', CIRCUNFLEJO),
+        'ô' => ('o', CIRCUNFLEJO),
+        'û' => ('u', CIRCUNFLEJO),
+        'ä' => ('a', DIERESIS),
+        'ë' => ('e', DIERESIS),
+        'ï' => ('i', DIERESIS),
+        'ö' => ('o', DIERESIS),
+        'ü' => ('u', DIERESIS),
+        'ñ' => ('n', TILDE),
+        'Ñ' => return Some([0b01110, 0b00000, 0b10001, 0b11001, 0b10101, 0b10011, 0b10001]),
+        'ç' => return Some([0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b01110, 0b00100]),
+        'ß' => return Some([0b01100, 0b10010, 0b10010, 0b10110, 0b10001, 0b10001, 0b10110]),
+        '¡' | '¿' => {
+            let mut g = glyph(if c == '¡' { '!' } else { '?' });
+            g.reverse();
+            // Cinco columnas de los ocho bits.
+            return Some(g.map(|fila| fila.reverse_bits() >> 3));
+        }
+        'Á' | 'À' | 'Â' | 'Ä' => return Some(glyph('A')),
+        'É' | 'È' | 'Ê' | 'Ë' => return Some(glyph('E')),
+        'Í' | 'Ì' | 'Î' | 'Ï' => return Some(glyph('I')),
+        'Ó' | 'Ò' | 'Ô' | 'Ö' => return Some(glyph('O')),
+        'Ú' | 'Ù' | 'Û' | 'Ü' => return Some(glyph('U')),
+        'Ç' => return Some(glyph('C')),
+        _ => return None,
+    };
+    let mut g = glyph(letra);
+    g[..2].copy_from_slice(&acento);
+    Some(g)
 }
 
 /// How many times larger than the 8-pixel cell the text is drawn for lines `height` pixels high:
@@ -208,7 +260,7 @@ mod tests {
     #[test]
     fn the_frame_rate_strip_is_drawn_pixel_for_pixel() {
         #[rustfmt::skip]
-        let want: [(char, [&str; 7]); 17] = [
+        let want: [(char, [&str; 7]); 19] = [
             ('0', [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."]),
             ('1', ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."]),
             ('2', [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"]),
@@ -263,7 +315,7 @@ mod tests {
     fn the_overlay_texts_have_glyphs_of_their_own_and_others_a_box() {
         // The F11 counter's strip and the start screen's banner and a status line.
         for c in "0123456789.fpsmax PLEASE STAND BY Preparing shaders 212 of 1,480".chars() {
-            assert!(!std::ptr::eq(glyph(c), &BOX), "{c:?}");
+            assert_ne!(glyph(c), BOX, "{c:?}");
         }
         // Every printable character is told apart from every other one.
         for a in 0x21u8..=0x7e {
@@ -276,9 +328,16 @@ mod tests {
                     b as char
                 );
             }
-            assert_ne!(glyph(a as char), &BOX);
+            assert_ne!(glyph(a as char), BOX);
         }
-        assert!(std::ptr::eq(glyph('é'), &BOX));
+        let acentos: Vec<char> = "áéíóúàèìòùâêîôûäëïöüñÑçß¡¿".chars().collect();
+        for (i, &a) in acentos.iter().enumerate() {
+            assert_ne!(glyph(a), BOX, "{a}");
+            assert!((0x21u8..=0x7e).all(|b| glyph(b as char) != glyph(a)), "{a}");
+            assert!(acentos[i + 1..].iter().all(|&b| glyph(b) != glyph(a)), "{a}");
+        }
+        assert_eq!(glyph('É'), glyph('E'));
+        assert_eq!(glyph('€'), BOX);
         assert_eq!(glyph('\t'), glyph(' '));
     }
 

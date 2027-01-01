@@ -1,6 +1,7 @@
 //! La página «Comodidad» y las frases de sus avisos. Los valores son de `mando_mano::comodidad`.
 use crate::graficos::Fila;
 use idiomas::Lengua;
+use mando_mano::botin::{self, Rotulos};
 use mando_mano::comodidad::{self, Opcion, BATERIAS, CUANTAS, MINUTOS};
 use mando_mano::opciones;
 use mando_mano::vibracion::{self, Suceso};
@@ -19,7 +20,7 @@ struct Frases {
 
 /// Las filas de cada grupo, como se ven.
 const GRUPOS: [&[Opcion]; 7] = [
-    &[Opcion::Tactil, Opcion::Repetir, Opcion::Esquina],
+    &[Opcion::Tactil, Opcion::Repetir, Opcion::Esquina, Opcion::Botin],
     &[Opcion::Rotar, Opcion::CadaTanto],
     &[Opcion::Zurdos, Opcion::PausaReposo, Opcion::PausaMando, Opcion::Buscar],
     &[Opcion::Bateria, Opcion::SdLlena, Opcion::Sobrepeso],
@@ -77,6 +78,18 @@ pub fn elegir_comodidad(id: usize, valor: usize) {
     }
 }
 
+/// Las palabras del saqueo rápido, en el idioma de ahora.
+pub fn rotular_botin() {
+    let [sacar, robar, todo, abrir] = match idiomas::lengua() {
+        Some(Lengua::Espanol) => ["Sacar", "Robar", "(mantener) Todo", "Derecha: abrir"],
+        Some(Lengua::Frances) => ["Prendre", "Voler", "(maintenir) Tout", "Droite : ouvrir"],
+        Some(Lengua::Italiano) => ["Prendi", "Ruba", "(tieni) Tutto", "Destra: apri"],
+        Some(Lengua::Aleman) => ["Nehmen", "Stehlen", "(halten) Alles", "Rechts: öffnen"],
+        _ => ["Take", "Steal", "(hold) All", "Right: Open"],
+    };
+    botin::rotular(Rotulos { sacar, robar, todo, abrir });
+}
+
 pub fn aviso_de_bateria(queda: u32) -> String {
     format!("{} {queda}%", frases(idiomas::lengua()).avisos[0])
 }
@@ -112,6 +125,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Contraste en portátil",
                 "Brillo en el televisor",
                 "Contraste en el televisor",
+                "Saqueo rápido",
                 "Buscar el mando (vibra)",
                 "Restaurar esta página",
                 "Restaurar Tweaks",
@@ -146,6 +160,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Contraste en portable",
                 "Luminosité sur télé",
                 "Contraste sur télé",
+                "Butin rapide",
                 "Trouver manette (vibre)",
                 "Rétablir cette page",
                 "Rétablir les Tweaks",
@@ -180,6 +195,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Contrasto portatile",
                 "Luminosità sulla TV",
                 "Contrasto sulla TV",
+                "Saccheggio rapido",
                 "Trova controller (vibra)",
                 "Ripristina questa pagina",
                 "Ripristina Tweaks",
@@ -214,6 +230,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Kontrast im Handheld",
                 "Helligkeit am Fernseher",
                 "Kontrast am Fernseher",
+                "Schnelles Plündern",
                 "Controller suchen (vibr.)",
                 "Diese Seite zurücksetzen",
                 "Tweaks zurücksetzen",
@@ -248,6 +265,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Handheld Contrast",
                 "TV Brightness",
                 "TV Contrast",
+                "Quick Loot",
                 "Find Controller (Rumble)",
                 "Reset This Page",
                 "Reset Tweaks",

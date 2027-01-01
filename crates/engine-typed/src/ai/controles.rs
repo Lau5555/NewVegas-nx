@@ -151,7 +151,8 @@ fn correr(e: &mut Engine, s: &mut Estado, this: Ptr<PlayerCharacter>, mando: u32
     let jugador = this.addr();
     let opciones = opciones::vigentes();
     let puede = pide && puede_correr(e, this, mando);
-    let puntos = if puede { e.vcall(jugador + VALORES, 0x14, &args![PUNTOS]).f64() as f32 } else { 0.0 };
+    // 0x0c: los puntos que quedan. 0x14 es sólo lo gastado: cero con la barra llena.
+    let puntos = if puede { e.vcall(jugador + VALORES, 0x0c, &args![PUNTOS]).f64() as f32 } else { 0.0 };
     let (corre, gasta) = s.carrera.paso(segundos, pide, puede, puntos, opciones.gasto());
     if gasta > 0.0 {
         super::actor_p2_sight::restore_actor_value(e, Ptr::new(jugador), PUNTOS, -gasta);

@@ -4071,6 +4071,15 @@ pub fn add_counted_item(
     });
 }
 
+/// Recoger del mundo, recibir unidades o transferir una pila. Sólo se conserva el FormID.
+fn recordar_adquisicion(e: &Engine, owner: u32, form: u32, count: i32) {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario)
+        && owner != 0 && owner == e.global::<u32>(PLAYER_GLOBAL) && form != 0 && count > 0
+    {
+        mando_mano::inventario::adquirido(e.mem.u32(form + 0xc));
+    }
+}
+
 // Typed from 004c1c90
 pub fn add_reference(
     e: &mut Engine,
@@ -4297,6 +4306,7 @@ pub fn add_reference(
             engine_core::typed_call!(crate::extra_data::FAMILY, 0x0041_aa20, crate::extra_data::setters::set_worn(e, crate::word_as(created), true, false); words created, 1u32, 0u32);
         }
         if entry != 0 {
+            recordar_adquisicion(e, owner, base, count);
             let number = e.get(Ptr::<ItemChange>::new(entry), ItemChange::iNumber);
             e.set(
                 Ptr::<ItemChange>::new(entry),
@@ -4495,6 +4505,9 @@ pub fn add_object(e: &mut Engine, this: Ptr<InventoryChanges>, form: u32, extra:
         }
         let mut actor = 0u32;
         let owner = e.get(this, InventoryChanges::pRef).addr();
+        if entry != 0 {
+            recordar_adquisicion(e, owner, form, count);
+        }
         if owner != 0 && e.vcall(owner, 0x100, &args![]).bool() {
             actor = e.get(this, InventoryChanges::pRef).addr();
         }
@@ -4823,6 +4836,10 @@ pub fn merge_changes(e: &mut Engine, this: Ptr<InventoryChanges>, source: u32, d
                 );
             }
             e.mem.set_u32(source, 0);
+        }
+        if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario) {
+            let cantidad = e.get(Ptr::<ItemChange>::new(source), ItemChange::iNumber);
+            recordar_adquisicion(e, owner, form, cantidad);
         }
         if destination == 0 {
             let list = e.get(this, InventoryChanges::pListofChanges).addr();

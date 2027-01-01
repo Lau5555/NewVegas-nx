@@ -54,7 +54,7 @@ Save in a new slot, wait a few seconds before closing the game, and keep a copy 
 | ✅ | **Quick menu** | Change image and performance options inside the game, in English or Spanish. |
 | 🔨 | **Optimization** | Now: fewer hitches, faster combat and faster drawing, on the way to a stable 30 FPS. |
 | 🔨 | **Fixes** | Now: occasional crashes, memory use on long sessions and image glitches. |
-| ⬜ | **Mod support** | Planned. |
+| 🔨 | **Mod support** | From b261, mods go in their own folder and are turned on from the menu. [How to add mods](../switch/MODS.md). |
 | ⬜ | **Tale of Two Wastelands (TTW)** | Planned. |
 | ⬜ | **Immersive mode** | Planned. |
 | ⬜ | **Co-op** | Planned. |
@@ -79,6 +79,13 @@ The b269 run used two optional performance settings.
 - Combat is the slowest part, and large fights drop well below 30 FPS.
 - Hitches when entering new areas, and occasional crashes.
 - The sky is too bright when HDR is off.
+
+## Mods
+
+Put each mod in its own folder inside `switch/fnv-game-link/mods/`, turn it on in **Mods**, in the main menu, and
+restart the game. It needs b261 or newer. Mods that need other NVSE plugins (`.dll`) don't work.
+
+**[How to add mods, what works and what doesn't](../switch/MODS.md)**
 
 ## Debug menu
 
@@ -114,13 +121,16 @@ Like nv-rs, this port is built largely with AI coding agents. Changes are measur
 
 Es Fallout: New Vegas en la Switch, para consolas con Atmosphère. **Se puede jugar, pero todavía va lento.**
 Ahora estamos en la etapa de optimización y arreglos; la meta es 30 FPS estables sin overclock. A futuro:
-soporte de mods, modo inmersivo y cooperativo.
+modo inmersivo y cooperativo.
 
 Para instalarlo por primera vez, bajá la [b257](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b257).
 Si ya lo tenés, la prueba más nueva es [![Prueba más nueva](https://img.shields.io/github/v/release/Lau5555/NewVegas-nx?include_prereleases&filter=switch-b*&label=&color=brightgreen)](https://github.com/Lau5555/NewVegas-nx/releases): es la primera de la
 [página de versiones](https://github.com/Lau5555/NewVegas-nx/releases). Sus notas dicen qué archivos reemplazar, qué cambió y qué ajustes conviene usar.
 No incluye archivos del juego: hace falta tu propia copia. Guardá siempre en una ranura nueva. Si encontrás una
 falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues) o en el [Discord](https://discord.gg/fn6cyHMm4S). Ko-fi: próximamente.
+
+**Mods:** desde la b261, cada uno va en su carpeta dentro de `switch/fnv-game-link/mods/` y se activa en **Mods**,
+en el menú principal. [Cómo agregar mods](../switch/MODS.md#español).
 
 En el **menú debug** (**L + R + −**, y **R** hasta la pestaña Debug) usá una partida de prueba: viajar a los DLC
 puede romper misiones y `killall` también puede matar personajes amigos.

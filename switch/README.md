@@ -32,6 +32,10 @@ Two renderers, same results:
 FPS, the main thread waits for the whole frame at `00b63a90`), `bMTRendering`, `NV_PAR_*`,
 `NV_DRAW_ITEMS`, PGO, LTO. Everything is in the log (`AGENTS.md`, Spanish), block by block.
 
+## Mods
+
+How to add them, what works and what doesn't: [MODS.md](MODS.md) (English and Spanish).
+
 ## Help wanted
 
 1. **Render one frame behind** (game logic of frame N+1 while frame N draws), the NVForever model.

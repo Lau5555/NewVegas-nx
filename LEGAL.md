@@ -123,6 +123,8 @@ terms, whose notice must be kept:
   the module says so in its first lines.
 - `crates/uio` translates UI Organizer 2.30 (Copyright (c) 2020 Jef, MIT licence); the notice is
   in [crates/uio/NOTICE](crates/uio/NOTICE).
+- `crates/mcm` rebuilds the NVSE plugin of The Mod Configuration Menu 1.5 (Pelinor); see
+  [crates/mcm/NOTICE](crates/mcm/NOTICE).
 - `crates/johnnyguitar` builds JohnnyGuitar NVSE 5.28 (carxt and its contributors) in,
   piece by piece; JohnnyGuitar NVSE is under the LGPL-2.1, used here
   under the GPL-3.0 (this repository's LICENSE) as its section 3 allows; see [crates/johnnyguitar/NOTICE](crates/johnnyguitar/NOTICE).

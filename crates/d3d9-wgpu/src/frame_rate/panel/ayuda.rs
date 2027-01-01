@@ -85,6 +85,7 @@ const NVRS: &[(&str, usize, &str, &str)] = &[
     ("bJIPCosaveFix", MODS, "Guarda bien los datos extra de JIP y no lee los danados.", "Saves JIP's extra data correctly and skips damaged data."),
     ("bCosaveKeep", MODS, "Al guardar, conserva los datos de plugins que el port no incluye.", "When saving, keeps data from plugins the port does not include."),
     ("bUIO", MODS, "UI Organizer incluido: suma al HUD y a los menus lo que traen los mods de interfaz.", "UI Organizer built in: adds what interface mods bring to the HUD and menus."),
+    ("bMCM", MODS, "MCM incluido: el menu de ajustes que usan muchos mods. El mod MCM se instala aparte.", "MCM built in: the settings menu many mods use. Install the MCM mod separately."),
     ("bJGInstalled", MODS, "JohnnyGuitar NVSE incluido, con los comandos hechos hasta ahora. A prueba.", "JohnnyGuitar NVSE built in, with the commands done so far. In testing."),
     ("bJGEditorIDs", MODS, "Guarda el nombre interno de cada objeto, para la consola y los scripts.", "Keeps every object's editor name, for the console and scripts."),
     ("bNVSEExtractArgs", MODS, "Entiende las expresiones de xNVSE dentro de los comandos del juego.", "Understands xNVSE expressions inside the game's commands."),

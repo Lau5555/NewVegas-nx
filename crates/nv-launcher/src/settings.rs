@@ -226,6 +226,7 @@ const PLAIN: &[(&str, &str, &str)] = &[
     ("bJIPVanillaCmds", "JIP's versions of game commands", "Seven of the game's own script commands work as JIP LN changes them (for one, perk checks on followers)."),
     ("bJIPGamePatches", "JIP's changes to the game", "Some change play for everyone: JIP's hit damage, V.A.T.S. damage on you, vendors repairing to 100%, 2-second corner messages, Ctrl or Shift to take one or all."),
     ("bJGEditorIDs", "Forms keep their editor names", "Every form keeps its editor name, so the console and scripts made from text find things by name, as with JohnnyGuitar NVSE."),
+    ("bMCM", "Mod Configuration Menu plugin built in", "The commands the Mod Configuration Menu needs to show. Install the MCM mod itself as any other mod."),
     ("bUIO", "UI Organizer built in", "UI mods' HUD and menu additions (the lists in their uio folder) are put into the menus, as with the UIO plugin."),
     ("bNVSEErrorGuard", "Script error loop fix", "An error inside a mod script's own error handling is not sent back to it again, so it cannot go round forever."),
     ("bNVSEImodCheck", "Screen effect end check", "Mods hear that a screen effect ended only when it really ran out, not for depth of field or blur."),

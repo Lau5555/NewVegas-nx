@@ -2228,6 +2228,10 @@ fn main() {
         }
         // Después de leer `entorno.txt`, que es donde se pide.
         #[cfg(target_os = "horizon")]
+        if std::env::var("NVSW_CANDADOS").as_deref() == Ok("1") {
+            let _ = engine_core::mem::OBSERVAR_MUTEX.set(compat::observar_mutex);
+        }
+        #[cfg(target_os = "horizon")]
         if std::env::var("NVSW_HILOS_NUCLEOS").as_deref() == Ok("1") {
             hilos_nucleos::activar();
         }
@@ -2586,6 +2590,10 @@ fn main() {
             break;
         }
         frames += 1;
+        #[cfg(target_os = "horizon")]
+        if frames % 120 == 0 && engine_core::mem::OBSERVAR_MUTEX.get().is_some() {
+            log_al_archivo(&compat::JUEGO.linea(frames));
+        }
         if let Some(t) = tirones.as_mut() {
             t.record(&mut game.engine, None);
             #[cfg(target_os = "horizon")]

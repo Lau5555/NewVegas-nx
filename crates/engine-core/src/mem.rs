@@ -1145,10 +1145,33 @@ struct Shared {
 // several threads never change it at once; it is never freed (leaked).
 unsafe impl Send for Shared {}
 
+/// Marcas opcionales para identificar el mutex de Shared en el medidor de libnx.
+/// El observador no puede reservar memoria ni tomar candados.
+#[cfg(target_os = "horizon")]
+pub enum MarcaMutex {
+    Inicio,
+    Pedir,
+    Tomado,
+    Fin,
+}
+
+#[cfg(target_os = "horizon")]
+pub static OBSERVAR_MUTEX: std::sync::OnceLock<fn(MarcaMutex)> = std::sync::OnceLock::new();
+
 impl Shared {
     /// `f` on the shared `Mem`, under its lock.
     fn with<R>(self, f: impl FnOnce(&mut Mem) -> R) -> R {
+        #[cfg(target_os = "horizon")]
+        let observar = OBSERVAR_MUTEX.get();
+        #[cfg(target_os = "horizon")]
+        if let Some(f) = observar {
+            f(MarcaMutex::Pedir);
+        }
         let _held = lock(self.lock);
+        #[cfg(target_os = "horizon")]
+        if let Some(f) = observar {
+            f(MarcaMutex::Tomado);
+        }
         // SAFETY: see `Shared`: the lock is held, and the leaked `Mem` lives for good.
         f(unsafe { &mut *self.mem.as_ptr() })
     }

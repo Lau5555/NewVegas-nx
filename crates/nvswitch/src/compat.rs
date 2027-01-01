@@ -827,10 +827,25 @@ pub unsafe extern "C" fn __wrap_mutexLock(m: *mut u32) {
     // b280: estaba tomado; se anota cuánto se lo esperó.
     let antes = ticks();
     unsafe { __real_mutexLock(m) };
-    ESPERAS.anotar(m as u64, thread_vars() as u64, ticks().wrapping_sub(antes));
+    let transcurrido = ticks().wrapping_sub(antes);
+    let hilo = thread_vars() as u64;
+    ESPERAS.anotar(m as u64, hilo, transcurrido);
+    JUEGO.anotar(hilo, m as u64, transcurrido);
 }
 
 static ESPERAS: esperas::Esperas = esperas::Esperas::new();
+pub static JUEGO: esperas::Juego = esperas::Juego::new();
+
+pub fn observar_mutex(marca: engine_core::mem::MarcaMutex) {
+    use engine_core::mem::MarcaMutex::*;
+    let hilo = thread_vars() as u64;
+    match marca {
+        Inicio => JUEGO.principal(hilo),
+        Fin => JUEGO.principal(0),
+        Pedir => JUEGO.memoria(hilo, true),
+        Tomado => JUEGO.memoria(hilo, false),
+    }
+}
 
 /// La `ThreadVars` del hilo que llama, la misma dirección que dice su línea del bloque 64.
 #[inline(always)]

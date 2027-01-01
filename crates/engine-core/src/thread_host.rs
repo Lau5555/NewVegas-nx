@@ -1332,6 +1332,10 @@ pub fn start_main_thread(start: u32, words: Vec<u32>) -> MainThread {
             let e = unsafe { &mut *engine };
             crate::profile::holding(MAIN_THREAD_ID);
             load_fpu(e);
+            #[cfg(target_os = "horizon")]
+            if let Some(f) = crate::mem::OBSERVAR_MUTEX.get() {
+                f(crate::mem::MarcaMutex::Inicio);
+            }
             // Real threads: main runs game code (counted for the barrier) until it ends.
             if let Some(r) = &e.real {
                 r.main_runs(true);
@@ -1339,6 +1343,10 @@ pub fn start_main_thread(start: u32, words: Vec<u32>) -> MainThread {
             let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 e.call(start, &words).eax
             }));
+            #[cfg(target_os = "horizon")]
+            if let Some(f) = crate::mem::OBSERVAR_MUTEX.get() {
+                f(crate::mem::MarcaMutex::Fin);
+            }
             if let Some(r) = &e.real {
                 r.main_runs(false);
             }

@@ -3,7 +3,8 @@
 //! personaje son las partidas: izquierda y derecha pasan de uno a otro, y con ella resaltada se ven la foto y los datos
 //! de su partida más nueva. Al abrir el juego queda elegido el último que se guardó.
 //!
-//! Con un solo personaje no se ve nada nuevo ni se recorre la tarjeta.
+//! Con un solo personaje la fila también está, sin quedar resaltada al abrir, y dice cómo tener otro. Su nombre se busca
+//! en la tarjeta recién al abrir la página.
 
 use super::inmersivo::{carpeta_de_partidas, habilitar_cargar, hay_partidas, leer_partidas};
 use super::*;
@@ -57,6 +58,7 @@ struct Frases {
     nuevo: &'static str,
     de: &'static str,
     fallo: &'static str,
+    unico: &'static str,
 }
 
 fn frases(lengua: Option<Lengua>) -> &'static Frases {
@@ -66,30 +68,40 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             de: "de",
             fallo: "No se pudo preparar una carpeta para el personaje. Sus partidas se guardan con las del anterior. \
                     Comprueba la tarjeta SD.",
+            unico: "Para tener otro personaje, empieza una partida nueva: sus partidas se guardan aparte y aquí se pasa de \
+                    uno a otro con izquierda y derecha.",
         },
         Some(Lengua::Frances) => &Frases {
             nuevo: "Nouveau personnage",
             de: "sur",
             fallo: "Impossible de préparer un dossier pour ce personnage. Ses sauvegardes vont avec celles du précédent. \
                     Vérifiez la carte SD.",
+            unico: "Pour avoir un autre personnage, commencez une nouvelle partie : ses sauvegardes sont séparées et vous \
+                    changez de personnage ici avec gauche et droite.",
         },
         Some(Lengua::Italiano) => &Frases {
             nuevo: "Nuovo personaggio",
             de: "di",
             fallo: "Impossibile preparare una cartella per il personaggio. I suoi salvataggi vanno con quelli del \
                     precedente. Controlla la scheda SD.",
+            unico: "Per avere un altro personaggio, inizia una nuova partita: i suoi salvataggi sono separati e qui si passa \
+                    dall'uno all'altro con sinistra e destra.",
         },
         Some(Lengua::Aleman) => &Frases {
             nuevo: "Neuer Charakter",
             de: "von",
             fallo: "Für den Charakter konnte kein Ordner angelegt werden. Seine Spielstände liegen bei denen des \
                     vorigen. Prüfe die SD-Karte.",
+            unico: "Für einen weiteren Charakter beginne ein neues Spiel: Seine Spielstände liegen getrennt, und hier \
+                    wechselst du mit links und rechts.",
         },
         _ => &Frases {
             nuevo: "New character",
             de: "of",
             fallo: "A folder for this character could not be prepared. Its saves are kept with the previous \
                     character's. Check the SD card.",
+            unico: "To have another character, start a new game: its saves are kept apart, and left and right switch \
+                    between characters here.",
         },
     }
 }
@@ -132,6 +144,11 @@ impl Personajes {
         self.ranuras.iter().any(|r| r.numero != activo)
     }
 
+    /// Si la fila está puesta o puede estarlo: hay de quién decir el nombre.
+    fn a_la_vista(&self) -> bool {
+        !self.ranuras.is_empty()
+    }
+
     /// «< Nombre (2 de 3) >», en la letra del juego.
     fn fila(&self, f: &Frases) -> Vec<u8> {
         let (todos, activo) = (self.numeros(), modo::personaje());
@@ -165,6 +182,13 @@ fn listar(carpeta: Option<PathBuf>) -> Vec<Ranura> {
     numeros.sort_unstable();
     numeros.dedup();
     numeros.into_iter().filter_map(|n| ranura(n, &carpeta.join(modo::carpeta_de_personaje(n)))).collect()
+}
+
+/// El que está en uso, cuando no hay otro. Sin nombre si no se pudo leer.
+fn el_unico(carpeta: Option<PathBuf>) -> Ranura {
+    let numero = modo::personaje();
+    let leida = carpeta.and_then(|c| ranura(numero, &c.join(modo::carpeta_de_personaje(numero))));
+    leida.unwrap_or(Ranura { numero, nombre: Vec::new(), fecha: SystemTime::UNIX_EPOCH })
 }
 
 fn ranura(numero: u32, carpeta: &Path) -> Option<Ranura> {
@@ -332,7 +356,7 @@ impl Estado {
     }
 
     pub(super) fn clic_personajes(&mut self, e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
-        if !matches!(codigo, CLIC_CERRAR | CLIC_BORRAR) || !self.personajes.varios() {
+        if !matches!(codigo, CLIC_CERRAR | CLIC_BORRAR) || !self.personajes.a_la_vista() {
             return false;
         }
         let Some(lista) = pagina(e, menu) else { return false };
@@ -355,7 +379,7 @@ impl Estado {
             IZQUIERDA => -1,
             _ => return false,
         };
-        if !self.personajes.varios() {
+        if !self.personajes.a_la_vista() {
             return false;
         }
         let Some(fila) = pagina(e, menu).and_then(|lista| fila_resaltada(e, lista)) else { return false };
@@ -366,7 +390,7 @@ impl Estado {
 
     fn cuadro_personajes(&mut self, e: &mut Engine, p: &Partidas, f: &Frases) {
         let pasar = std::mem::take(&mut self.personajes.pasar);
-        if !self.personajes.avisar && !self.personajes.varios() {
+        if !(p.disponible)() {
             return;
         }
         let menu = e.global::<u32>(START_MENU);
@@ -379,6 +403,10 @@ impl Estado {
             return;
         }
         let Some(lista) = pagina(e, menu) else { return };
+        if pasar != 0 && !self.personajes.varios() {
+            self.mensaje(e, f.unico);
+            return;
+        }
         if pasar != 0 {
             self.pasar_de_personaje(e, p, menu, lista, pasar);
             return;
@@ -390,10 +418,17 @@ impl Estado {
             && e.call(DATO_DE_FILA, &args![lista, fila]).u32() == 0
             && e.call(TILE_GET_FLOAT, &args![fila, rasgo]).f32() == 0.0
         {
+            if !self.personajes.a_la_vista() {
+                self.personajes.ranuras.push(el_unico((p.carpeta)(modo::encendido())));
+            }
             let texto = self.personajes.fila(f);
             con_texto(e, &texto, |e, texto| set_string(e, fila, texto));
             set_int(e, fila, rasgo, 1);
             e.call(PARTIDAS_FILTRAR, &args![lista, 0u32]);
+            if !self.personajes.varios() {
+                // El mando queda en la partida más nueva, como siempre: A la carga.
+                return;
+            }
             // El juego ya dejó el mando en la primera fila: que se vea, con su última partida arriba.
             e.vcall(lista, RESALTAR, &args![fila]);
             e.call(MOSTRAR_RESALTADA, &args![menu]);

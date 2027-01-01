@@ -121,14 +121,24 @@ fn cada_personaje_tiene_su_lugar_y_se_pasa_de_uno_a_otro() {
     let (mut p, cuenta) = abierto("personajes");
     let menu = p.menu;
 
-    // Un solo personaje: nada nuevo a la vista.
+    // Un solo personaje: la fila dice quién es, sin sacar el mando de la última partida, y explica cómo tener otro.
     guardar("", "Save 1.fos", b"Ana", 0);
     inmersivo::leer_partidas(&mut p.e);
     cuenta.set((0, 0));
     assert!(!p.s.revisar_personajes(&mut p.e, &PARTIDAS) && !p.s.personajes.varios());
+    assert!(!p.s.clic_personajes(&mut p.e, menu, CLIC_CERRAR, FILA), "sin la fila puesta");
+    p.e.vcall(menu + LISTA_PARTIDAS, RESALTAR, &args![FILA + 1]);
     p.cuadro();
-    assert!(p.m.borrow().textos.is_empty() && cuenta.get() == (0, 0));
-    assert!(!p.s.clic_personajes(&mut p.e, menu, CLIC_CERRAR, FILA));
+    assert_eq!((p.texto(FILA), p.numero(FILA, HABILITADA)), (b"< Ana (1 of 1) >".to_vec(), 1));
+    assert_eq!(p.e.vcall(menu + LISTA_PARTIDAS, FILA_RESALTADA, &args![]).u32(), FILA + 1);
+    assert!(!p.s.clic_personajes(&mut p.e, menu, CLIC_CERRAR, FILA + 1), "las partidas se cargan como siempre");
+    assert!(p.s.clic_personajes(&mut p.e, menu, CLIC_CERRAR, FILA));
+    p.cuadro();
+    p.cuadro();
+    assert_eq!(p.m.borrow().mensajes, [frases(None).unico.as_bytes()]);
+    assert_eq!((modo::personaje(), cuenta.get()), (0, (0, 0)));
+    p.m.borrow_mut().mensajes.clear();
+    p.m.borrow_mut().numeros.clear();
 
     // Una partida nueva va aparte, y no queda ninguna del otro para volver al morir.
     p.s.personaje_nuevo(&mut p.e, &PARTIDAS);
@@ -208,7 +218,7 @@ fn izquierda_y_derecha_cambian_y_la_fila_muestra_la_ultima_partida() {
     let _solo = un_solo_modo();
     let (mut p, _) = abierto("personajes-mando");
     let (menu, lista) = (p.menu, p.menu + LISTA_PARTIDAS);
-    // Con un solo personaje, el mando sigue siendo del juego.
+    // Sin la fila puesta, el mando sigue siendo del juego.
     p.e.vcall(lista, RESALTAR, &args![FILA]);
     assert!(!p.s.mando_personajes(&mut p.e, menu, DERECHA));
 

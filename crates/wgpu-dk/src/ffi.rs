@@ -183,8 +183,6 @@ unsafe extern "C" {
     pub fn dkp_bind(cmd: *mut c_void, pipeline: *mut c_void);
     /// b222: el programa de fragmento vacío de la pasada previa de profundidad (se hace una vez).
     pub fn dkp_empty_fragment(ctx: *mut c_void, dksh: *const c_void, size: usize) -> bool;
-    /// b292: el pipeline recién atado sólo pinta donde la profundidad quedó en 1.
-    pub fn dkp_behind(cmd: *mut c_void);
     pub fn dkp_depth_only(cmd: *mut c_void, on: bool, width: u32, height: u32);
     pub fn dkp_stencil_reference(cmd: *mut c_void, reference: u32);
     pub fn dkp_blend_constant(cmd: *mut c_void, rgba: *const f32);

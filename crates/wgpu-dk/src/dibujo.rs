@@ -232,117 +232,77 @@ impl<'a> Estado<'a> {
 pub(crate) fn pasada(cmd: Nat, ordenes: &[OrdenDePasada], cuenta: &mut Cuenta) {
     let mut e = Estado::nuevo(cmd);
     for o in ordenes {
-        orden(&mut e, o, cuenta);
-    }
-}
-
-/// b293: `pasada` con la lejanía después de lo cercano ([`crate::atras`]). Cada tramo empieza con el
-/// estado que tendría en su lugar.
-pub(crate) fn pasada_con_lejania(
-    cmd: Nat,
-    ordenes: &[OrdenDePasada],
-    plan: crate::atras::Plan,
-    [ancho, alto]: [u32; 2],
-    cuenta: &mut Cuenta,
-) {
-    let c = nativo::ptr(cmd);
-    let inicio = || unsafe {
-        ffi::dkp_viewport(c, 0.0, 0.0, ancho as f32, alto as f32, 0.0, 1.0);
-        ffi::dkp_scissor(c, 0, 0, ancho, alto);
-        ffi::dkp_blend_constant(c, [0.0f32; 4].as_ptr());
-    };
-    let mut e = Estado::nuevo(cmd);
-    let cerca = crate::atras::vigentes(&ordenes[..plan.corte]);
-    for o in cerca.into_iter().chain(&ordenes[plan.corte..plan.fin]) {
-        orden(&mut e, o, cuenta);
-    }
-    inicio();
-    let mut e = Estado::nuevo(cmd);
-    for o in &ordenes[..plan.corte] {
-        orden(&mut e, o, cuenta);
-        if matches!(o, OrdenDePasada::Pipeline(_)) && e.pipeline.is_some() {
-            unsafe { ffi::dkp_behind(c) };
+        match o {
+            OrdenDePasada::Pipeline(p) => {
+                if !e.pipeline(p, false) {
+                    cuenta.pipelines_sin_objeto += 1;
+                }
+            }
+            OrdenDePasada::BindGroup { indice, grupo, desplazamientos } => e.grupo(*indice, grupo, desplazamientos),
+            OrdenDePasada::Indices { buffer, formato, desde, tam: _ } => {
+                if buffer.direccion == 0 {
+                    continue;
+                }
+                let dir = buffer.direccion + desde;
+                if e.indices != Some((*formato, dir)) {
+                    e.indices = Some((*formato, dir));
+                    unsafe { ffi::dkp_index_buffer(e.cmd, crate::conv::index_format(*formato), dir) };
+                }
+            }
+            OrdenDePasada::Vertices { ranura, buffer, desde, tam } => {
+                let Some(b) = buffer else {
+                    continue;
+                };
+                if b.direccion == 0 {
+                    continue;
+                }
+                let t = tam.unwrap_or(b.tam.saturating_sub(*desde)).min(u64::from(u32::MAX)) as u32;
+                unsafe { ffi::dkp_vertex_buffer(e.cmd, *ranura, b.direccion + desde, t) };
+            }
+            OrdenDePasada::Inmediatos { desde, datos } => {
+                let d = *desde as usize;
+                if d + datos.len() <= e.inmediatos.len() {
+                    e.inmediatos[d..d + datos.len()].copy_from_slice(datos);
+                    e.inmediatos_sucios = true;
+                }
+            }
+            OrdenDePasada::ConstanteDeMezcla(c) => {
+                let rgba = [c.r as f32, c.g as f32, c.b as f32, c.a as f32];
+                unsafe { ffi::dkp_blend_constant(e.cmd, rgba.as_ptr()) };
+            }
+            OrdenDePasada::Recorte { x, y, ancho, alto } => unsafe { ffi::dkp_scissor(e.cmd, *x, *y, *ancho, *alto) },
+            OrdenDePasada::Viewport { x, y, ancho, alto, z_min, z_max } => unsafe {
+                ffi::dkp_viewport(e.cmd, *x, *y, *ancho, *alto, *z_min, *z_max)
+            },
+            OrdenDePasada::ReferenciaDeStencil(r) => unsafe { ffi::dkp_stencil_reference(e.cmd, *r) },
+            OrdenDePasada::Dibujar { vertices, instancias } => {
+                if e.pipeline.is_none() {
+                    cuenta.dibujos_salteados += 1;
+                    continue;
+                }
+                e.preparar(0..2);
+                unsafe { ffi::dkp_draw(e.cmd, vertices.len() as u32, instancias.len() as u32, vertices.start, instancias.start) };
+                if let Some(p) = e.pipeline {
+                    crate::tiempos::dibujo_hecho(cmd, p);
+                }
+                cuenta.dibujos += 1;
+            }
+            OrdenDePasada::DibujarIndexado { indices, vertice_base, instancias } => {
+                if e.pipeline.is_none() || e.indices.is_none() {
+                    cuenta.dibujos_salteados += 1;
+                    continue;
+                }
+                e.preparar(0..2);
+                unsafe {
+                    ffi::dkp_draw_indexed(e.cmd, indices.len() as u32, instancias.len() as u32, indices.start, *vertice_base, instancias.start)
+                };
+                if let Some(p) = e.pipeline {
+                    crate::tiempos::dibujo_hecho(cmd, p);
+                }
+                cuenta.dibujos += 1;
+            }
+            OrdenDePasada::Timestamp { .. } => {}
         }
-    }
-    inicio();
-    let mut e = Estado::nuevo(cmd);
-    let resto = crate::atras::vigentes(&ordenes[..plan.fin]);
-    for o in resto.into_iter().chain(&ordenes[plan.fin..]) {
-        orden(&mut e, o, cuenta);
-    }
-}
-
-fn orden<'a>(e: &mut Estado<'a>, o: &'a OrdenDePasada, cuenta: &mut Cuenta) {
-    match o {
-        OrdenDePasada::Pipeline(p) => {
-            if !e.pipeline(p, false) {
-                cuenta.pipelines_sin_objeto += 1;
-            }
-        }
-        OrdenDePasada::BindGroup { indice, grupo, desplazamientos } => e.grupo(*indice, grupo, desplazamientos),
-        OrdenDePasada::Indices { buffer, formato, desde, tam: _ } => {
-            if buffer.direccion == 0 {
-                return;
-            }
-            let dir = buffer.direccion + desde;
-            if e.indices != Some((*formato, dir)) {
-                e.indices = Some((*formato, dir));
-                unsafe { ffi::dkp_index_buffer(e.cmd, crate::conv::index_format(*formato), dir) };
-            }
-        }
-        OrdenDePasada::Vertices { ranura, buffer, desde, tam } => {
-            let Some(b) = buffer else {
-                return;
-            };
-            if b.direccion == 0 {
-                return;
-            }
-            let t = tam.unwrap_or(b.tam.saturating_sub(*desde)).min(u64::from(u32::MAX)) as u32;
-            unsafe { ffi::dkp_vertex_buffer(e.cmd, *ranura, b.direccion + desde, t) };
-        }
-        OrdenDePasada::Inmediatos { desde, datos } => {
-            let d = *desde as usize;
-            if d + datos.len() <= e.inmediatos.len() {
-                e.inmediatos[d..d + datos.len()].copy_from_slice(datos);
-                e.inmediatos_sucios = true;
-            }
-        }
-        OrdenDePasada::ConstanteDeMezcla(c) => {
-            let rgba = [c.r as f32, c.g as f32, c.b as f32, c.a as f32];
-            unsafe { ffi::dkp_blend_constant(e.cmd, rgba.as_ptr()) };
-        }
-        OrdenDePasada::Recorte { x, y, ancho, alto } => unsafe { ffi::dkp_scissor(e.cmd, *x, *y, *ancho, *alto) },
-        OrdenDePasada::Viewport { x, y, ancho, alto, z_min, z_max } => unsafe {
-            ffi::dkp_viewport(e.cmd, *x, *y, *ancho, *alto, *z_min, *z_max)
-        },
-        OrdenDePasada::ReferenciaDeStencil(r) => unsafe { ffi::dkp_stencil_reference(e.cmd, *r) },
-        OrdenDePasada::Dibujar { vertices, instancias } => {
-            if e.pipeline.is_none() {
-                cuenta.dibujos_salteados += 1;
-                return;
-            }
-            e.preparar(0..2);
-            unsafe { ffi::dkp_draw(e.cmd, vertices.len() as u32, instancias.len() as u32, vertices.start, instancias.start) };
-            if let Some(p) = e.pipeline {
-                crate::tiempos::dibujo_hecho(e.cmd as Nat, p);
-            }
-            cuenta.dibujos += 1;
-        }
-        OrdenDePasada::DibujarIndexado { indices, vertice_base, instancias } => {
-            if e.pipeline.is_none() || e.indices.is_none() {
-                cuenta.dibujos_salteados += 1;
-                return;
-            }
-            e.preparar(0..2);
-            unsafe {
-                ffi::dkp_draw_indexed(e.cmd, indices.len() as u32, instancias.len() as u32, indices.start, *vertice_base, instancias.start)
-            };
-            if let Some(p) = e.pipeline {
-                crate::tiempos::dibujo_hecho(e.cmd as Nat, p);
-            }
-            cuenta.dibujos += 1;
-        }
-        OrdenDePasada::Timestamp { .. } => {}
     }
 }
 

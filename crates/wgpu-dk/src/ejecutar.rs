@@ -478,10 +478,7 @@ fn pasada(cmd: Nat, p: &Pasada, previas: &[Comando], cuenta: &mut Cuenta) {
         }
         crate::tiempos::pasada_empieza(cmd, w, h);
     }
-    match crate::atras::de(&p.ordenes) {
-        Some(plan) => crate::dibujo::pasada_con_lejania(cmd, &p.ordenes, plan, [ancho, alto], cuenta),
-        None => crate::dibujo::pasada(cmd, &p.ordenes, cuenta),
-    }
+    crate::dibujo::pasada(cmd, &p.ordenes, cuenta);
     unsafe {
         ffi::dkp_end_pass(nativo::ptr(cmd));
     }

@@ -371,11 +371,9 @@ impl DeviceInterface for Dispositivo {
             alfa: crate::alfa(),
             computo: None,
             previa: Default::default(),
-            papel: Default::default(),
             nativo: Default::default(),
         };
         pipeline.previa = crate::previa::clase(&pipeline);
-        pipeline.papel = crate::atras::papel(&pipeline);
         pipeline.nativo = crate::pipelines::crear(&pipeline);
         DispatchRenderPipeline::custom(Pipeline(Arc::new(pipeline)))
     }
@@ -1248,8 +1246,6 @@ pub(crate) struct PipelineDk {
     pub computo: Option<Etapa>,
     /// b222: qué puede hacer con él la pasada previa de profundidad.
     pub previa: crate::previa::Clase,
-    /// b292: si puede ser fondo u opaco para dibujar el cielo después.
-    pub papel: crate::atras::Papel,
     /// Paso 4: el pipeline de deko3d y las texturas combinadas de sus programas.
     pub nativo: crate::pipelines::Nativo,
 }
@@ -1324,7 +1320,6 @@ impl PipelineDk {
             alfa: None,
             computo: None,
             previa: Default::default(),
-            papel: Default::default(),
             nativo: Default::default(),
         }
     }

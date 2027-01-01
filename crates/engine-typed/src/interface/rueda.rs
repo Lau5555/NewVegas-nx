@@ -1,16 +1,17 @@
-//! La rueda de objetos (`mando_mano::rueda`): con el botón de la cámara mantenido, la rueda de accesos del juego muestra las
-//! armas, las ayudas o la ropa que se llevan; la palanca derecha elige y soltar el botón usa. No es del juego
-//! original y con la opción apagada no toca nada.
+//! La rueda de objetos (`mando_mano::rueda`): con el botón de la cámara mantenido, una rueda como la de los
+//! compañeros muestra las armas, las ayudas o la ropa que se llevan; la palanca derecha elige y soltar el
+//! botón usa. No es del juego original y con la opción apagada no toca nada.
 use super::hotkeys_wheel::{
     first_extra_data, hotkeys_wheel_highlight_hotkey, hotkeys_wheel_update_hotkey_list,
     B_SELECTING_HOTKEY, LAST_HIGHLIGHTED,
 };
+use super::rueda_dibujo;
 use engine_core::abi::RetVal;
 use engine_core::ptr::Ptr;
 use engine_core::{typed_call, Engine};
 use mando_mano::opciones::vigentes;
-use mando_mano::rueda::{self, LUGARES, MUNICION};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use mando_mano::rueda::{self, GAJOS, LUGARES, MUNICION};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 const JUGADOR: u32 = 0x011d_ea3c;
@@ -22,8 +23,16 @@ const MULTIPLICADOR: u32 = 0x011a_c3a0;
 const LENTO: f32 = 0.25;
 /// Los cuadros del jugador sin noticias de la interfaz después de los que se da por cerrada.
 const OLVIDADA: u32 = 30;
-/// En qué orden se llenan los lugares: desde arriba a la izquierda, a favor de las agujas del reloj.
-const ORDEN: [u8; LUGARES - 1] = [0, 2, 4, 7, 6, 5, 3];
+/// En qué orden se llenan los lugares: los gajos, salvo el de la munición.
+const ORDEN: [u8; LUGARES - 1] = {
+    let mut orden = [0; LUGARES - 1];
+    let mut n = 0;
+    while n < orden.len() {
+        orden[n] = GAJOS[n];
+        n += 1;
+    }
+    orden
+};
 const MANDO_ACTIVO: u32 = 0x011f_35c8;
 
 /// Lo que muestra la rueda. La cruceta, para los costados, pasa de uno a otro.
@@ -48,6 +57,8 @@ struct Rueda {
 static RUEDA: Mutex<Option<Rueda>> = Mutex::new(None);
 /// El último de [`LADOS`] que se vio.
 static LADO: AtomicU32 = AtomicU32::new(0);
+/// El gajo marcado en el dibujo; -1, ninguno.
+static MARCADO: AtomicI32 = AtomicI32::new(-1);
 static SIN_NOTICIAS: AtomicU32 = AtomicU32::new(0);
 
 fn cambios(e: &mut Engine) -> u32 {
@@ -203,7 +214,7 @@ pub fn objeto(e: &mut Engine, inventario: u32, lugar: i32) -> u32 {
     hallado
 }
 
-fn nuestra() -> bool {
+pub(super) fn nuestra() -> bool {
     RUEDA.lock().unwrap_or_else(PoisonError::into_inner).is_some()
 }
 
@@ -212,6 +223,15 @@ fn sin_elegir(e: &mut Engine, wheel: Ptr) {
     e.mem.set_u8(wheel.addr() + B_SELECTING_HOTKEY, 0);
     e.mem.set_u32(wheel.addr() + LAST_HIGHLIGHTED, u32::from(MUNICION));
     e.mem.set_u32(ULTIMO, u32::MAX);
+    MARCADO.store(-1, Relaxed);
+}
+
+/// Lo que dice el dibujo: la categoría, la página, cuántas hay y el lugar marcado.
+pub(super) fn a_la_vista() -> Option<(usize, usize, usize, i32)> {
+    let rueda = RUEDA.lock().unwrap_or_else(PoisonError::into_inner);
+    let r = rueda.as_ref()?;
+    let paginas = r.lista.len().div_ceil(ORDEN.len()).max(1);
+    Some((LADO.load(Relaxed) as usize, r.pagina, paginas, MARCADO.load(Relaxed)))
 }
 
 fn velocidad(e: &mut Engine, cuanto: f32) {
@@ -280,29 +300,34 @@ pub fn marcar(e: &mut Engine, wheel: Ptr) -> Option<i32> {
     }
     SIN_NOTICIAS.store(0, Relaxed);
     if !rueda::pedida() {
+        if rueda::elegido() == Some(MUNICION) {
+            rueda::pedir_municion();
+        }
         return Some(-1);
     }
     let paso = rueda::tomar_categoria();
+    let otra = rueda::tomar_pagina();
     if paso != 0 {
         let lista = elegir_lado(e, paso);
         if let Some(r) = RUEDA.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             (r.lista, r.pagina) = (lista, 0);
         }
-        hotkeys_wheel_update_hotkey_list(e, wheel);
-        sin_elegir(e, wheel);
-    }
-    if rueda::tomar_pagina() {
+    } else if otra {
         if let Some(r) = RUEDA.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             r.pagina = (r.pagina + 1) % r.lista.len().div_ceil(ORDEN.len()).max(1);
         }
+    }
+    if paso != 0 || otra {
         hotkeys_wheel_update_hotkey_list(e, wheel);
         sin_elegir(e, wheel);
+        rueda_dibujo::pintar(e, wheel);
     }
     let Some(lugar) = rueda::elegido().map(i32::from) else {
         return Some(i32::from(MUNICION));
     };
-    if lugar != e.mem.i32(ULTIMO) {
+    if MARCADO.swap(lugar, Relaxed) != lugar {
         hotkeys_wheel_highlight_hotkey(e, wheel, lugar);
+        rueda_dibujo::marcar(e, wheel);
     }
     Some(lugar)
 }

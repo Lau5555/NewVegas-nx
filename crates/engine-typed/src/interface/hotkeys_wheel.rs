@@ -39,7 +39,7 @@ const MESSAGE_SECONDS: u32 = 0x0101_62c0;
 const MODEL_OBJECT: u32 = 0x011c_3b3c;
 
 /// The `HotKeysWheel` object's fields (0x34 bytes; the eight tile pointers at +4).
-const P_WHEEL: u32 = 0x00;
+pub(super) const P_WHEEL: u32 = 0x00;
 const TILES: u32 = 4;
 pub(super) const B_SELECTING_HOTKEY: u32 = 0x24;
 pub(super) const LAST_HIGHLIGHTED: u32 = 0x28;
@@ -49,8 +49,8 @@ const UT_HIGHLIGHTED_TEXT: u32 = 0x30;
 const HOTKEY_COUNT: u32 = 8;
 const SKIPPED_HOTKEY: i32 = 1;
 /// Trait ids (the `Tile::enumTrait` numbers the PC build uses).
-const TRAIT_VISIBLE: i32 = 0xfa3;
-const TRAIT_STRING: i32 = 0xfc4;
+pub(super) const TRAIT_VISIBLE: i32 = 0xfa3;
+pub(super) const TRAIT_STRING: i32 = 0xfc4;
 /// The tick count's field in the tick object (the word at +0x14, `00825c00`), done in place.
 const TICK_COUNT_FIELD: u32 = 0x14;
 const PRINT_MESSAGE: u32 = 0x005b_5e40;
@@ -73,8 +73,8 @@ const SELECTED_HOTKEY_NAME: u32 = 0x0106_ea84;
 const SELECTED_TEXT_NAME: u32 = 0x0106_ea74;
 /// The interface's icon folder name, `"_HotKeyIcon"`, `"_HotKeyAssigned"` and `"%s (%d)"`.
 const ICON_DIRECTORY: u32 = 0x0106_eb24;
-const HOTKEY_ICON_NAME: u32 = 0x0106_eb18;
-const HOTKEY_ASSIGNED_NAME: u32 = 0x0106_eb08;
+pub(super) const HOTKEY_ICON_NAME: u32 = 0x0106_eb18;
+pub(super) const HOTKEY_ASSIGNED_NAME: u32 = 0x0106_eb08;
 const NAME_AND_COUNT_FORMAT: u32 = 0x0106_eb00;
 /// The empty string.
 const EMPTY_STRING: u32 = 0x0101_1584;
@@ -121,7 +121,7 @@ pub(super) fn set_string(e: &mut Engine, tile: u32, trait_id: i32, text: u32) {
 
 /// `Tile::GetString` (the dispatch family's).
 #[inline]
-fn get_string(e: &mut Engine, tile: u32, trait_id: i32) -> u32 {
+pub(super) fn get_string(e: &mut Engine, tile: u32, trait_id: i32) -> u32 {
     typed_call!(
         dispatch::FAMILY,
         0x00a0_11f0,
@@ -132,7 +132,7 @@ fn get_string(e: &mut Engine, tile: u32, trait_id: i32) -> u32 {
 
 /// `Tile::IsTrue` (the dispatch family's).
 #[inline]
-fn is_trait_true(e: &mut Engine, tile: u32, trait_id: i32) -> bool {
+pub(super) fn is_trait_true(e: &mut Engine, tile: u32, trait_id: i32) -> bool {
     typed_call!(
         dispatch::FAMILY,
         0x00a0_1230,
@@ -278,6 +278,7 @@ pub fn hotkeys_wheel_set_visible(e: &mut Engine, this: Ptr, visible: bool) {
         );
         let wheel = e.mem.u32(this.addr().wrapping_add(P_WHEEL));
         set_trait_from_int(e, wheel, TRAIT_VISIBLE, 1);
+        super::rueda_dibujo::vestir(e, this);
     } else {
         let wheel = e.mem.u32(this.addr().wrapping_add(P_WHEEL));
         set_trait_from_int(e, wheel, TRAIT_VISIBLE, 0);

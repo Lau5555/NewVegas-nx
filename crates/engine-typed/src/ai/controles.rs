@@ -208,7 +208,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>, segundos: f32) {
     };
     let salida = s.controles.paso(cuadro);
     rueda::pedir(salida.rueda, salida.categoria, salida.pagina);
-    if salida.municion {
+    if salida.municion | rueda::tomar_municion() {
         cambiar_municion_o_guardar(e, this, false);
     }
     if let Some(cual) = salida.flecha {

@@ -8820,7 +8820,8 @@ pub fn hud_main_menu_update_hotkeys_wheel(e: &mut Engine, this: Ptr<HUDMainMenu>
         )
         .into_ret()
         .u32();
-        let item = if inventory == 0 {
+        // La nuestra ya dice el nombre adentro.
+        let item = if inventory == 0 || crate::interface::rueda::nuestra() {
             0
         } else {
             crate::interface::rueda::objeto(e, inventory, highlighted)

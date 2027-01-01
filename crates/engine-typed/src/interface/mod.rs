@@ -92,6 +92,7 @@ pub mod framed;
 pub mod hacking_menu;
 pub mod hotkeys_wheel;
 pub mod rueda;
+mod rueda_dibujo;
 pub mod hud_main_menu;
 pub mod interface_cpp;
 pub mod interface_cpp_p2;

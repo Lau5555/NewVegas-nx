@@ -3701,12 +3701,34 @@ pub fn name_for_trait(e: &mut Engine, value: i32) -> Ptr {
 
 // Typed from 00a01b00
 pub fn read_file(e: &mut Engine, this: Ptr<Tile>, path: Ptr) -> Ptr<Tile> {
+    read_file_or_text(e, this, path, (Ptr::NULL, 0))
+}
+
+/// Como [`read_file`], con el texto ya en memoria; `path` es sólo el nombre para los errores.
+pub(crate) fn read_text(e: &mut Engine, this: Ptr<Tile>, path: Ptr, text: &[u8]) -> Ptr<Tile> {
+    let length = text.len() as u32;
+    let buffer = allocate(e, length + 1);
+    if buffer.is_null() {
+        return Ptr::NULL;
+    }
+    e.mem.set_cstr(buffer.addr(), text);
+    let tile = read_file_or_text(e, this, path, (buffer, length));
+    super::tile::deallocate(e, buffer.addr());
+    tile
+}
+
+fn read_file_or_text(
+    e: &mut Engine,
+    this: Ptr<Tile>,
+    path: Ptr,
+    (buffer, length): (Ptr, u32),
+) -> Ptr<Tile> {
     let line_word = e.tls() + TLS_CURRENT_LINE;
     let saved_line = e.mem.u32(line_word);
     e.mem.set_u32(line_word, 0xd);
     e.set_global(XML_ERROR_FLAG, 0u8);
 
-    let (uio, keep) = if e.uio() {
+    let (uio, keep) = if buffer.is_null() && e.uio() {
         e.with_stack(4, |e, keep| {
             e.mem.set_u8(keep.addr(), 0);
             let storage = e.site(UIO_READ_FILE_SITE, &[path.addr(), keep.addr()]);
@@ -3717,7 +3739,7 @@ pub fn read_file(e: &mut Engine, this: Ptr<Tile>, path: Ptr) -> Ptr<Tile> {
     };
     let storage = match uio {
         Some(storage) => Ptr::new(storage),
-        None => typed_call!(FAMILY, 0x00a0_1e20, parse_file(e, path, Ptr::NULL, 0)),
+        None => typed_call!(FAMILY, 0x00a0_1e20, parse_file(e, path, buffer, length)),
     };
     let failed = |e: &mut Engine| {
         let failed = e.global::<u8>(XML_ERROR_FLAG) != 0;

@@ -45,6 +45,7 @@ const PALANCA: i32 = 10_000;
 pub(super) struct Tactil {
     lista: bool,
     dedos: Dedos,
+    esquina: mando_mano::inventario::Esquina,
     antes: Salida,
     /// Lo que falta para dejar pasar el botón que le sacó el cursor al dedo.
     callar: f64,
@@ -58,8 +59,15 @@ impl Tactil {
             let mut dedos = [[0.0; 2]; 2];
             let cuantos = self.apoyados(&mut dedos);
             let otro = botones != 0 || sticks.iter().flatten().any(|v| v.abs() > PALANCA);
-            self.dedos.paso(&dedos[..cuantos], otro, ms.min(50.0) as f32)
+            let lista = mando_mano::inventario::abierto() && !mando_mano::rueda::abierta();
+            if self.esquina.leer(lista && !otro, &dedos[..cuantos], ms) {
+                self.dedos = Dedos::default();
+                Salida::default()
+            } else {
+                self.dedos.paso(&dedos[..cuantos], otro, ms.min(50.0) as f32)
+            }
         } else {
+            self.esquina = Default::default();
             self.dedos = Dedos::default();
             Salida::default()
         };

@@ -878,6 +878,7 @@ fn pad_loop(mut pad: PadState) {
     let mut mano_pedida = false;
     let mut vigia = mando_mano::cambio::Vigia::default();
     let mut tactil = super::tactil::Tactil::default();
+    let mut inventario = mando_mano::inventario::Pulsacion::default();
     let mut repetidor = mando_mano::comodidad::Repetidor::default();
     let (mut zurdo, mut volvio) = (false, false);
     let mut origen_visto = None;
@@ -1004,6 +1005,12 @@ fn pad_loop(mut pad: PadState) {
         if mando_mano::rueda::leer(sticks[1], botones & NPAD_STICK_R != 0) {
             sticks[1] = [0, 0];
             botones &= !NPAD_STICK_R;
+        }
+        // Los clics 7 y 8 no son botones de navegación de GetTopGamepadButton.
+        // La rueda tiene prioridad y los clics que ya venían apretados siguen siendo del juego.
+        let lista = en_menu && mando_mano::inventario::abierto() && !mando_mano::rueda::abierta();
+        if inventario.leer(lista, botones & NPAD_STICK_L != 0, botones & NPAD_STICK_R != 0, ms) {
+            botones &= !(NPAD_STICK_L | NPAD_STICK_R);
         }
         if let Some(mano) = mano.as_mut() {
             let jugando = in_play() && foco && !d3d9_wgpu::frame_rate::panel::open();

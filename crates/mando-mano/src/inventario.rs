@@ -252,6 +252,43 @@ impl Pulsacion {
     }
 }
 
+/// Sólo toma un gesto si empezó en la esquina. No entrega el final al cursor
+/// aunque el dedo haya salido de la zona o el menú haya cambiado.
+#[derive(Default)]
+pub struct Esquina {
+    tocando: bool,
+    lado: i8,
+    pulsacion: Pulsacion,
+}
+
+impl Esquina {
+    pub fn leer(&mut self, lista: bool, dedos: &[[f32; 2]], ms: f64) -> bool {
+        if !self.tocando && lista {
+            if let [[x, y]] = dedos {
+                if *y < 96.0 {
+                    self.lado = if *x < 180.0 {
+                        -1
+                    } else if *x >= 1100.0 {
+                        1
+                    } else {
+                        0
+                    };
+                }
+            }
+        }
+        self.tocando = !dedos.is_empty();
+        if self.lado == 0 {
+            return false;
+        }
+        if !self.tocando {
+            self.lado = 0
+        }
+        self.pulsacion
+            .leer(lista && dedos.len() <= 1, self.lado < 0, self.lado > 0, ms);
+        true
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -332,5 +369,31 @@ mod pruebas {
             p.paso(true, false, true, 50.);
         }
         assert_eq!(p.paso(true, false, false, 10.), Some(Pedido::Borrar));
+    }
+
+    #[test]
+    fn esquinas_y_arrastres() {
+        let mut d = Esquina::default();
+        let izq = [[50., 50.]];
+        let der = [[1170., 50.]];
+        assert!(!d.leer(false, &izq, 16.));
+        assert!(!d.leer(true, &izq, 16.));
+        assert!(!d.leer(true, &[], 16.));
+        assert!(!d.leer(true, &[[500., 500.]], 16.));
+        assert!(!d.leer(true, &der, 16.));
+        assert!(!d.leer(true, &[], 16.));
+        assert_eq!(tomar(), None);
+        for (lugar, n, pedido) in [
+            (izq, 1, Pedido::Ordenar),
+            (der, 1, Pedido::Buscar),
+            (der, 12, Pedido::Borrar),
+        ] {
+            for _ in 0..n {
+                assert!(d.leer(true, &lugar, 50.));
+            }
+            assert!(d.leer(true, &[], 16.));
+            assert_eq!(tomar(), Some(pedido));
+            assert_eq!(tomar(), None);
+        }
     }
 }

@@ -432,6 +432,10 @@ mod pruebas {
         let _solo = una_sola();
         de_fabrica();
         let antes = escribir();
+        assert!(!puesta(Opcion::Inventario));
+        assert!(poner("inventario", 1) && puesta(Opcion::Inventario));
+        assert_eq!(escribir(), antes.replace("inventario=0", "inventario=1"));
+        assert!(poner("inventario", 0));
         assert!(poner("aviso_bateria", 3) && poner("zurdos", 1) && !poner("otra", 1));
         poner("zurdos", 9);
         assert_eq!((valor(Opcion::Bateria as usize), puesta(Opcion::Zurdos)), (3, true));

@@ -26,6 +26,11 @@ impl Acople {
         *self = Self { separadas: self.separadas, ..Self::default() };
     }
 
+    /// Haberse separado no impide volver a unirse.
+    pub fn perdonar(&mut self) {
+        self.separadas = false;
+    }
+
     pub fn acopladas(&self) -> bool {
         self.centros.is_some()
     }

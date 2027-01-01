@@ -353,6 +353,61 @@ pub fn tambien_alcanza(e: &mut Engine, actor: u32, primero: u32, range: f32) -> 
     otros
 }
 
+/// Los que están vivos y dentro de `range` de `actor`, miren para donde miren. Hasta `hasta`.
+pub fn a_mano(e: &mut Engine, actor: u32, range: f32, hasta: usize) -> Vec<u32> {
+    let mut cerca = Vec::new();
+    let list = typed_call!(
+        engine_core::typed::shared::FAMILY,
+        0x0071_7e50,
+        engine_core::typed::shared::address_plus_4(e, PROCESS_OWNER)
+    )
+    .into_ret()
+    .u32();
+    let count = typed_call!(
+        crate::process::FAMILY,
+        0x005b_e5c0,
+        crate::process::array::level_tail(e, crate::word_as(list), crate::word_as(0u32))
+    )
+    .into_ret()
+    .u32();
+    for index in 0..count {
+        if cerca.len() >= hasta {
+            break;
+        }
+        let candidate = typed_call!(
+            crate::dispatch::FAMILY,
+            0x0096_8670,
+            crate::dispatch::refs::array_item(e, crate::word_as(list), crate::word_as(index))
+        )
+        .into_ret()
+        .u32();
+        if candidate != 0
+            && e.vcall(candidate, 0x100, &[]).u8() != 0
+            && e.vcall(candidate, 0x22c, &args![0u32]).u8() == 0
+            && in_range(e, actor, candidate, candidate, range)
+            && typed_call!(
+                crate::ai::FAMILY,
+                0x0088_b880,
+                crate::ai::actor_p2_sight::line_of_sight(
+                    e,
+                    crate::word_as(actor),
+                    crate::word_as(1u32),
+                    crate::word_as(candidate),
+                    crate::word_as(1u32),
+                    crate::word_as(0u32),
+                    crate::word_as(0u32)
+                )
+            )
+            .into_ret()
+            .u8()
+                != 0
+        {
+            cerca.push(candidate);
+        }
+    }
+    cerca
+}
+
 /// This module's functions by address.
 pub fn funcs() -> Vec<(u32, AbiFn)> {
     vec![entry!(0x009a_60e0, fn_009a60e0(u32, f32) -> u32)]

@@ -155,7 +155,8 @@ impl Sensor {
         let pedido = pedido || pulsado.centrar;
         // Con «Gyro Aim simple» no hay nada que unir.
         let acoplar = pulsado.acoplar && !ajustes.simple;
-        let sostiene = (botones & ZL != 0 || acoplar) && !agarrar;
+        let mazo = ajustes.mazo && arma.dos_manos && arma.suelta;
+        let sostiene = (botones & ZL != 0 || acoplar || mazo) && !agarrar;
         if acoplar {
             // El botón elegido para unir las manos alcanza, aunque ZL no lo haga.
             self.derecha.poner_ajustes(Ajustes { dos_manos: true, ..ajustes });

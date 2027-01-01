@@ -54,7 +54,7 @@ const ESPERAS_MS: [f32; 2] = [300.0, 600.0];
 /// Cuánto más con un arma de dos manos, que pesa y pega más.
 const PESADA: f32 = 1.6;
 /// Un tirón de la izquierda, en gravedades: con ZL, a quien está de pie lo tira al suelo.
-const TIRON: f32 = 2.2;
+const TIRON: f32 = 1.5;
 /// Lo que hay para agarrar a quien se acaba de tirar al suelo.
 const VIGENCIA_DEL_DERRIBO: Duration = Duration::from_secs(1);
 /// Moviendo el arma así de rápido se está pegando: la vista no gira con la mano.
@@ -504,12 +504,24 @@ impl Derecha {
         self.otra = otra;
     }
 
+    /// Un arma de golpe de dos manos que llevan los dos mandos.
+    fn de_dos(&self, arma: Arma) -> bool {
+        self.ajustes.mazo && arma.dos_manos && arma.suelta && !arma.guardada
+    }
+
     /// Lo que la izquierda corrió el apuntado en esta lectura.
     fn acoplar(&mut self, muestra: &Muestra, ms: f32, arma: Arma) -> Angulos {
         // Sin centro todavía no se sabe cómo vienen los ejes.
         let otra = self
             .otra
-            .filter(|o| self.ajustes.dos_manos && arma.larga() && self.mano.centro.is_some() && o.sirve());
+            .filter(|o| {
+                let pedida = self.ajustes.dos_manos && arma.larga() || self.de_dos(arma);
+                pedida && self.mano.centro.is_some() && o.sirve()
+            });
+        if self.de_dos(arma) {
+            // Nada que soltar y volver a pedir: se unen solas en cuanto vuelven a estar a la par.
+            self.acople.perdonar();
+        }
         let manos = otra.map(|o| [self.mano.al_mundo(muestra), self.mano.al_mundo(&o)]);
         let corrio = self.acople.paso(manos, ms);
         self.mano.poner_otra(self.acople.suma(), self.acople.acopladas());
@@ -581,8 +593,11 @@ impl Derecha {
         let rapidez = if s.centrada { 0.0 } else { rapidez(antes, s.cruda, ms) };
         // Con los puños cuenta el empujón; con un arma, también la punta.
         let corte = if arma.una_mano || arma.dos_manos { rapidez / CORTE } else { 0.0 };
+        // A dos manos vale la que más empuja: una suele hacer de eje.
+        let otra = self.otra.filter(|_| self.acople.acopladas() && self.de_dos(arma));
+        let sacudida = otra.map_or(s.sacudida, |o| s.sacudida.max(o.sacudida()));
         let golpe = self.pegada.paso(
-            (s.sacudida / GOLPE).max(corte) / dureza,
+            (sacudida / GOLPE).max(corte) / dureza,
             self.ajustes.golpes && arma.suelta && !arma.guardada && !self.gatillo,
             if arma.dos_manos { PESADA } else { 1.0 },
             ms,

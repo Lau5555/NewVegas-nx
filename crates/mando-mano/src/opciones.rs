@@ -93,6 +93,10 @@ pub struct Ajustes {
     pub cerrar_mano: bool,
     /// El puñetazo se ve ir y volver, y el brazo suelto sigue a la mano sin saltos.
     pub golpe_visible: bool,
+    /// Un arma de mano le pega a quien la hoja toca al pasar, y no al que está enfrente.
+    pub hoja: bool,
+    /// Un arma de golpe de dos manos la llevan los dos mandos, sin apretar nada.
+    pub mazo: bool,
     /// Lo lejos que llega lo lanzado con el mismo envión: 0 poco, 1 normal, 2 mucho.
     pub tiro: u8,
     /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
@@ -191,6 +195,8 @@ impl Ajustes {
         recortar: 1,
         cerrar_mano: true,
         golpe_visible: true,
+        hoja: true,
+        mazo: true,
         tiro: 1,
         vibracion: true,
         sin_sangre: false,
@@ -242,6 +248,8 @@ impl Ajustes {
                 dos_manos: false,
                 dos_manos_precisa: false,
                 golpes: false,
+                hoja: false,
+                mazo: false,
                 lanzar: false,
                 atravesar: false,
                 derribar: false,
@@ -431,7 +439,7 @@ pub fn escribir() -> String {
         "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
-         estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\n\
+         estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\nmazo={}\n\
          tiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
@@ -450,6 +458,8 @@ pub fn escribir() -> String {
         a.recortar,
         u8::from(a.cerrar_mano),
         u8::from(a.golpe_visible),
+        u8::from(a.hoja),
+        u8::from(a.mazo),
         a.tiro,
         u8::from(a.vibracion),
         u8::from(a.sin_sangre),
@@ -535,6 +545,8 @@ pub fn leer(texto: &str) {
             "recortar" => cambiar_ajustes(|a| a.recortar = n.min(3)),
             "cerrar_mano" => cambiar_ajustes(|a| a.cerrar_mano = n != 0),
             "golpe_visible" => cambiar_ajustes(|a| a.golpe_visible = n != 0),
+            "hoja" => cambiar_ajustes(|a| a.hoja = n != 0),
+            "mazo" => cambiar_ajustes(|a| a.mazo = n != 0),
             "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),
             "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
             "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
@@ -609,6 +621,8 @@ mod pruebas {
             recortar: 2,
             cerrar_mano: false,
             golpe_visible: false,
+            hoja: false,
+            mazo: false,
             tiro: 2,
             vibracion: false,
             sin_sangre: true,

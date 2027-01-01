@@ -141,6 +141,14 @@ fn la_pagina_mide_lo_que_su_texto_y_el_fondo_sus_filas() {
     abrir(&mut p, 0xa10, &[("Reticle", corta)]);
     assert!(p.numero(PAGINA, ANCHO) < ancho);
     assert_eq!(p.numero(FONDO, ALTO), 48 + 80);
+
+    // Con las filas más altas, el fondo las sigue y ninguna queda por la mitad.
+    poner_filas(&mut p, LISTA_OPCIONES, 0xa20, &[("Reticle", corta), ("Blood", corta)], 400);
+    for fila in [0xa20, 0xa21] {
+        p.m.borrow_mut().numeros.insert((fila, ALTO), 62);
+    }
+    p.s.cuadro_medidas(&mut p.e);
+    assert_eq!(p.numero(FONDO, ALTO), 2 * 62 + 80);
     p.m.borrow_mut().numeros.insert((PAGINA, VISIBLE), 0);
     p.s.cuadro_medidas(&mut p.e);
     assert_eq!((p.numero(FONDO, Y), p.numero(FONDO, ALTO)), (-175, 1310));

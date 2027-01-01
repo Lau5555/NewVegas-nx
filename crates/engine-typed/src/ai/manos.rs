@@ -11,6 +11,7 @@ use engine_core::{args, typed_call, Engine};
 use mando_mano::brazo::{Brazo, Llegada};
 use mando_mano::dedos::{self, Cierre, Pose, Seguido};
 use mando_mano::gestos::{self, Arma, Fuerza};
+use mando_mano::hoja::{self, Cuerpo, Hoja};
 use mando_mano::opciones::Cuando;
 use mando_mano::recorte;
 use mando_mano::{Angulos, Mat3, Vec3};
@@ -52,7 +53,7 @@ const ESTIMULANTE: u32 = 0;
 /// Desde esta condición, en %, el arma atraviesa: por debajo el juego ya le baja el daño.
 const ATRAVIESA: f32 = 75.0;
 /// Hasta dónde llega la mano para derribar a alguien de un tirón.
-const AL_ALCANCE: f32 = 130.0;
+const AL_ALCANCE: f32 = 150.0;
 /// Lo que pesa el tirón para el juego, en daño: lo mismo que usa al derribar de un golpe.
 const FUERZA_DEL_TIRON: i32 = 5;
 /// El tipo de ficha de una persona; las criaturas tienen otro.
@@ -104,6 +105,39 @@ static EJES: Mutex<[Option<Vec3>; 2]> = Mutex::new([None; 2]);
 static RAIZ: AtomicU32 = AtomicU32::new(0);
 /// Lo agarrado se toma por adelante: la mano queda un poco antes de su centro.
 const ANTES_DEL_CENTRO: f32 = 8.0;
+
+/// Lo que lleva el arma en la mano.
+const NODO_DEL_ARMA: &[u8] = b"Weapon\0";
+/// La esfera que encierra a un nodo: su centro y su radio.
+const ESFERA: u32 = 0x20;
+/// Lo que puede medir un arma de mano, desde la mano.
+const LARGO: std::ops::RangeInclusive<f32> = 8.0..=160.0;
+/// Los milisegundos sin cuadros con los que un golpe a medias se olvida.
+const CORTE: f32 = 400.0;
+/// Cuántos se miran por golpe.
+const CERCANOS: usize = 8;
+
+/// El golpe que la hoja está dando.
+struct Barrido {
+    hoja: Hoja,
+    antes: Option<Instant>,
+    fuerte: bool,
+    /// A quiénes les puede pegar: se buscan una vez por golpe.
+    cerca: Vec<u32>,
+    alcance: f32,
+    hasta: usize,
+    /// No había nadie enfrente: si tampoco toca a nadie, pega contra lo que haya.
+    contra_algo: bool,
+}
+static BARRIDO: Mutex<Barrido> = Mutex::new(Barrido {
+    hoja: Hoja::QUIETA,
+    antes: None,
+    fuerte: false,
+    cerca: Vec::new(),
+    alcance: 0.0,
+    hasta: 0,
+    contra_algo: false,
+});
 
 fn llegada() -> std::sync::MutexGuard<'static, Llegada> {
     LLEGADA.lock().unwrap_or_else(|v| v.into_inner())
@@ -166,6 +200,7 @@ pub fn cada_cuadro(e: &mut Engine, this: Ptr<PlayerCharacter>) {
 /// que haya adelante) sin su animación, porque el brazo ya lo movió el jugador.
 fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
     let golpes = gestos::tomar_golpes();
+    let con_hoja = seguir_la_hoja(e, this, arma);
     if !arma.suelta
         || arma.guardada
         || golpes == [None; 2]
@@ -197,6 +232,10 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
         if punios && mando_mano::opciones::vigentes().golpe_visible {
             seguidos()[cual].golpear(PUNIETAZO[usize::from(fuerte)], Instant::now());
         }
+        if con_hoja {
+            empezar_el_barrido(e, this, fuerte);
+            return;
+        }
         let otros = atravesados(e, this, arma);
         typed_call!(
             FAMILY,
@@ -225,6 +264,153 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
     }
 }
 
+/// Anota por dónde va la hoja y, si hay un golpe en marcha, le pega a quien toca. `false` si el golpe
+/// va como siempre: sin la opción, con los puños, o con un arma que no se sabe dónde está.
+fn seguir_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> bool {
+    let usa = mando_mano::opciones::vigentes().hoja
+        && (arma.una_mano || arma.dos_manos)
+        && arma.suelta
+        && !arma.guardada
+        && e.mem.u32(VATS_MODE) == 0;
+    let donde = if usa { donde_va_la_hoja(e, this) } else { None };
+    // Se trabaja sobre una copia: pegar puede volver a entrar acá.
+    let mut b = std::mem::replace(
+        &mut *BARRIDO.lock().unwrap_or_else(|v| v.into_inner()),
+        Barrido {
+            hoja: Hoja::QUIETA,
+            antes: None,
+            fuerte: false,
+            cerca: Vec::new(),
+            alcance: 0.0,
+            hasta: 0,
+            contra_algo: false,
+        },
+    );
+    let Some((mango, punta, ojo)) = donde else {
+        return false;
+    };
+    let ahora = Instant::now();
+    let ms = b.antes.replace(ahora).map_or(1000.0, |t| ahora.duration_since(t).as_secs_f32() * 1000.0);
+    // Tras una carga o una pausa larga, los de la lista pueden no estar más.
+    let seguia = b.hoja.pegando() && ms < CORTE;
+    b.hoja.mover(mango, punta, ms);
+    if seguia {
+        pegar_con_la_hoja(e, this, &mut b, ojo, false);
+        if !b.hoja.pegando() && !b.hoja.toco() && b.contra_algo {
+            typed_call!(
+                FAMILY,
+                0x008a_e660,
+                super::actor_melee::melee_swing(e, crate::word_as(this), u8::from(b.fuerte))
+            );
+        }
+    }
+    *BARRIDO.lock().unwrap_or_else(|v| v.into_inner()) = b;
+    true
+}
+
+/// El mando avisó de un golpe: el juego hace su ruido y gasta su cansancio, y la hoja elige a quién.
+fn empezar_el_barrido(e: &mut Engine, this: Ptr<PlayerCharacter>, fuerte: bool) {
+    let primero = typed_call!(
+        FAMILY,
+        0x0089_90f0,
+        super::actor_p3::fn_008990f0(e, crate::word_as(this))
+    );
+    let alcance = alcance_del_arma(e, this);
+    let mut cerca = super::run_009a6050::a_mano(e, this.addr(), alcance, CERCANOS);
+    // A quien no pelea sólo se le pega si es el que está enfrente, como siempre.
+    cerca.retain(|&otro| otro == primero || es_enemigo(e, this, otro));
+    let atraviesa =
+        mando_mano::opciones::vigentes().atravesar && condicion(e, this) >= ATRAVIESA;
+    typed_call!(
+        FAMILY,
+        0x0089_9200,
+        super::actor_p3::fn_00899200(
+            e,
+            crate::word_as(this),
+            crate::word_as(u32::from(fuerte)),
+            crate::word_as(0u32)
+        )
+    );
+    let Some(ojo) = el_ojo(e, this) else {
+        return;
+    };
+    let mut b = BARRIDO.lock().unwrap_or_else(|v| v.into_inner());
+    b.hoja.empezar();
+    (b.fuerte, b.cerca, b.alcance) = (fuerte, cerca, alcance);
+    b.hasta = if atraviesa { hoja::TOCADOS } else { 1 };
+    b.contra_algo = primero == 0;
+    let mut mio = Barrido { hoja: std::mem::take(&mut b.hoja), cerca: std::mem::take(&mut b.cerca), ..*b };
+    drop(b);
+    pegar_con_la_hoja(e, this, &mut mio, ojo, true);
+    *BARRIDO.lock().unwrap_or_else(|v| v.into_inner()) = mio;
+}
+
+/// Les pega a los que la hoja acaba de tocar.
+fn pegar_con_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>, b: &mut Barrido, ojo: Vec3, empieza: bool) {
+    let mut cuerpos = Vec::with_capacity(b.cerca.len());
+    for &otro in &b.cerca {
+        // Uno de ellos pudo morir con el golpe anterior.
+        if e.vcall(otro, 0x22c, &args![0u32]).u8() == 0 {
+            cuerpos.extend(cuerpo(e, otro, ojo));
+        }
+    }
+    for otro in b.hoja.tocar(&cuerpos, b.alcance, empieza, b.hasta) {
+        typed_call!(
+            FAMILY,
+            0x0089_9cb0,
+            super::actor_p3::actor_combat_hit(
+                e,
+                crate::word_as(this),
+                crate::word_as(otro),
+                u8::from(b.fuerte),
+                Ptr::new(0),
+                0
+            )
+        );
+    }
+}
+
+/// Qué lugar ocupa alguien, visto desde el ojo.
+fn cuerpo(e: &mut Engine, otro: u32, ojo: Vec3) -> Option<Cuerpo> {
+    let nodo = e.vcall(otro, 0x1d0, &args![]).u32();
+    let (centro, radio) = esfera(e, nodo)?;
+    let pies = lugar(e, otro);
+    Cuerpo::nuevo(otro, resta(pies, ojo), resta(centro, ojo), radio)
+}
+
+fn esfera(e: &Engine, nodo: u32) -> Option<(Vec3, f32)> {
+    let en = if nodo != 0 { e.mem.u32(nodo + ESFERA) } else { 0 };
+    (en != 0).then(|| ([0u32, 4, 8].map(|i| e.mem.f32(en + i)), e.mem.f32(en + 12)))
+}
+
+fn el_ojo(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<Vec3> {
+    let vista = primera_persona(e, this);
+    let ojo = buscar(e, vista, OJO);
+    (ojo != 0).then(|| lugar_de(e, ojo))
+}
+
+/// La mano y la punta del arma, desde el ojo, y el ojo en el mundo. La hoja va de la mano al centro del
+/// arma y otro tanto más: así no importa para qué lado está hecho cada modelo.
+fn donde_va_la_hoja(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<(Vec3, Vec3, Vec3)> {
+    let vista = primera_persona(e, this);
+    let ojo = el_ojo(e, this)?;
+    let mano = buscar(e, vista, MANO_DERECHA);
+    let arma = buscar(e, vista, NODO_DEL_ARMA);
+    if mano == 0 {
+        return None;
+    }
+    let (centro, radio) = esfera(e, arma)?;
+    let mango = lugar_de(e, mano);
+    let va = resta(centro, mango);
+    let medio = va[0].hypot(va[1]).hypot(va[2]);
+    let largo = medio + radio;
+    if !LARGO.contains(&largo) || medio < 1.0 {
+        return None;
+    }
+    let punta = std::array::from_fn(|i| mango[i] + va[i] / medio * largo);
+    Some((resta(mango, ojo), resta(punta, ojo), ojo))
+}
+
 /// A quién más alcanza el golpe después del primero, con un arma de mano en buena condición. Sólo
 /// enemigos: a un compañero o a quien no pelea no le llega de rebote.
 fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 2] {
@@ -242,6 +428,13 @@ fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 
     if primero == 0 {
         return [0; 2];
     }
+    let alcance = alcance_del_arma(e, this);
+    super::run_009a6050::tambien_alcanza(e, this.addr(), primero, alcance)
+        .map(|otro| if otro != 0 && es_enemigo(e, this, otro) { otro } else { 0 })
+}
+
+/// Hasta dónde llega el arma de mano en uso, para el juego.
+fn alcance_del_arma(e: &mut Engine, this: Ptr<PlayerCharacter>) -> f32 {
     let ficha = arma_en_uso(e, this);
     let crudo = typed_call!(
         crate::forms::FAMILY,
@@ -258,9 +451,7 @@ fn atravesados(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) -> [u32; 
         0x0056_7400,
         crate::cell_refs::refr_ownership::scale(e, crate::word_as(this))
     );
-    let alcance = (escala as f64 * alcance as f64) as f32;
-    super::run_009a6050::tambien_alcanza(e, this.addr(), primero, alcance)
-        .map(|otro| if otro != 0 && es_enemigo(e, this, otro) { otro } else { 0 })
+    (escala as f64 * alcance as f64) as f32
 }
 
 /// La condición del arma en uso, en %. La que no se gasta cuenta como nueva.
@@ -417,6 +608,16 @@ fn derribar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         0x0070_3350,
         crate::interface::interface_cpp::fn_00703350(e)
     );
+    // Peleando o apuntando, el juego puede no marcar a nadie en el centro: vale el que está enfrente.
+    let otro = if otro == 0 || !se_puede_derribar(e, otro) {
+        typed_call!(
+            FAMILY,
+            0x009a_60e0,
+            super::run_009a6050::fn_009a60e0(e, crate::word_as(this), crate::word_as(AL_ALCANCE))
+        )
+    } else {
+        otro
+    };
     if otro == 0 || otro == this.addr() || !se_puede_derribar(e, otro) {
         return;
     }

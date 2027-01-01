@@ -56,8 +56,10 @@ const RECORTAR: usize = 48;
 const TIRO: usize = 49;
 const CERRAR_MANO: usize = 50;
 const GOLPE_VISIBLE: usize = 51;
+const HOJA: usize = 52;
+const MAZO: usize = 53;
 /// Cuántas filas hay.
-const FILAS: usize = 52;
+const FILAS: usize = 54;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
@@ -68,7 +70,7 @@ const GRUPOS: [&[usize]; 12] = [
         LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR,
         DERRIBAR,
     ],
-    &[GOLPES, GOLPE_VISIBLE, ESFUERZO, ATRAVESAR, LANZAR, TIRO],
+    &[GOLPES, GOLPE_VISIBLE, ESFUERZO, HOJA, ATRAVESAR, MAZO, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
     &[RUEDA, LADOS, LADOS + 1, ULTIMO_LADO, RUEDA_LENTA],
@@ -207,6 +209,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Fuerza al lanzar",
                 "Cerrar la mano al agarrar",
                 "Ver ir y volver el golpe",
+                "Golpear donde pasa la hoja",
+                "Mazo con los dos mandos",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -300,6 +304,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Force de lancer",
                 "Fermer la main à la saisie",
                 "Coups de poing fluides",
+                "Frapper où passe la lame",
+                "Masse à deux manettes",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -393,6 +399,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Forza di lancio",
                 "Chiudi la mano se afferri",
                 "Pugni fluidi",
+                "Colpire dove passa la lama",
+                "Mazza con due controller",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -486,6 +494,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Wurfkraft",
                 "Hand beim Greifen schließen",
                 "Flüssige Schläge",
+                "Treffer entlang der Klinge",
+                "Zweihänder beidhändig",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -579,6 +589,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Throw Strength",
                 "Close Hand When Grabbing",
                 "Smooth Punches",
+                "Hit Where the Blade Passes",
+                "Two-Handed Melee Grip",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -712,6 +724,8 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         TIRO => a.tiro.into(),
         CERRAR_MANO => a.cerrar_mano.into(),
         GOLPE_VISIBLE => a.golpe_visible.into(),
+        HOJA => a.hoja.into(),
+        MAZO => a.mazo.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -780,6 +794,8 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         TIRO => ajuste(|a, n| a.tiro = n.min(2)),
         CERRAR_MANO => ajuste(|a, n| a.cerrar_mano = n != 0),
         GOLPE_VISIBLE => ajuste(|a, n| a.golpe_visible = n != 0),
+        HOJA => ajuste(|a, n| a.hoja = n != 0),
+        MAZO => ajuste(|a, n| a.mazo = n != 0),
         _ => {}
     }
 }

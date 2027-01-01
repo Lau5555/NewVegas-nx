@@ -40,8 +40,8 @@ recommended test build.
 It is the first one on the [releases page](https://github.com/Lau5555/NewVegas-nx/releases). Its notes say which files to replace, what changed
 and the recommended settings. From b284 on, **Update** in the main menu downloads and installs it without a PC.
 
-**b286 is new and not yet tested on a console.** Back up your `nvswitch.nro` and saves first, or stay on
-[b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), the recommended update.
+**b287 is new and only briefly tested**, on a Switch Lite. It fixes the broken menus of b286. Back up your
+`nvswitch.nro` and saves first, or stay on [b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), the more tested update.
 
 Save in a new slot, wait a few seconds before closing the game, and keep a copy of your `Saves` folder.
 
@@ -58,10 +58,11 @@ Save in a new slot, wait a few seconds before closing the game, and keep a copy 
 | ✅ | **Update from the game** | Finds, downloads and installs new builds from the main menu. |
 | 🔨 | **Optimization** | Now: fewer hitches, faster combat and faster drawing, on the way to a stable 30 FPS. |
 | 🔨 | **Fixes** | Now: occasional crashes, memory use on long sessions and image glitches. |
-| 🔨 | **Motion controls** | In b286, optional: aim, swing, throw and grab with the Joy-Con, from the new Tweaks page. |
-| 🔨 | **Per-hand vibration** | In b286, optional: each Joy-Con reacts to what happens in the game. |
-| 🔨 | **Safe Mode** | In b286, optional: no blood or gore, and modest clothing. It doesn't cover everything yet. |
-| ⬜ | **Mod support** | Planned. |
+| ✅ | **Languages** | Choose text and voices separately, with the files from your own copy. |
+| 🔨 | **Motion controls** | Optional: aim, swing, throw and grab with the Joy-Con, from the new Tweaks page. |
+| 🔨 | **Per-hand vibration** | Optional: each Joy-Con reacts to what happens in the game. |
+| 🔨 | **Safe Mode** | Optional: no blood or gore, and modest clothing. It doesn't cover everything yet. |
+| 🔨 | **Mod support** | Started: commands used by MCM and JAM, not yet tested on a console. |
 | ⬜ | **Tale of Two Wastelands (TTW)** | Planned. |
 | ⬜ | **Co-op** | Planned. |
 
@@ -127,9 +128,9 @@ Si ya lo tenés, la prueba más nueva es [![Prueba más nueva](https://img.shiel
 [página de versiones](https://github.com/Lau5555/NewVegas-nx/releases). Sus notas dicen qué archivos reemplazar, qué cambió y qué ajustes conviene usar.
 Desde la b284, **Update** en el menú principal la baja e instala sin la PC.
 
-La b286 suma control por movimiento, vibración en cada mano y Modo Seguro, todo opcional. **Todavía no se probó en
-consola:** guardá antes una copia de tu `nvswitch.nro` y de tus partidas, o quedate en la
-[b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), la recomendada para actualizar.
+La b287 corrige los menús rotos de la b286 y deja elegir el idioma de los textos y las voces por separado. **Sólo tuvo
+una prueba corta**, en una Switch Lite: guardá antes una copia de tu `nvswitch.nro` y de tus partidas, o quedate en la
+[b284](https://github.com/Lau5555/NewVegas-nx/releases/tag/switch-b284), que está más probada.
 
 No incluye archivos del juego: hace falta tu propia copia. Guardá siempre en una ranura nueva. Si encontrás una
 falla, [avisá acá](https://github.com/Lau5555/NewVegas-nx/issues) o en el [Discord](https://discord.gg/fn6cyHMm4S). Ko-fi: próximamente.

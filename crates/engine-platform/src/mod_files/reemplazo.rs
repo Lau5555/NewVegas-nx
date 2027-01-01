@@ -2,10 +2,8 @@
 //! anterior se aparta hasta que el nuevo tiene su nombre. Un corte en el medio lo arregla [`recuperar`] al arrancar.
 //! Es la misma forma de guardar que usan las partidas (`host::save_out`).
 
+use super::APARTADO;
 use std::path::{Path, PathBuf};
-
-/// La terminación del archivo apartado: propia, para no tomar por uno de éstos nada del jugador.
-const APARTADO: &str = ".nvsw-old";
 
 fn nombre_apartado(destino: &Path) -> PathBuf {
     let mut nombre = destino.as_os_str().to_owned();

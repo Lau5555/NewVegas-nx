@@ -801,6 +801,10 @@ pub fn fn_008509a0(e: &mut Engine, this: Ptr) {
         (MESSAGE_SETTING_QUICKSAVING, ICON_NEUTRAL)
     };
     show_notice(e, SETTING_VALUE, message, icon, 0);
+    if blocked {
+        // `save_game` would refuse it with the same notice again.
+        return;
+    }
     typed_call!(
         FAMILY,
         0x0085_03b0,

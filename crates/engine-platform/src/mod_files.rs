@@ -112,7 +112,8 @@ pub fn with_ini_frame<T>(e: &mut Engine, run: impl FnOnce(&mut Engine) -> T) -> 
         for (k, file) in frame {
             if let Err(code) = publish_ini(e, &k, file) {
                 // `write_rel` already named the file.
-                println!("mod files: deferred INI write failed (Windows error {code})");
+                // On the Switch only stderr reaches the log.
+                eprintln!("mod files: deferred INI write failed (Windows error {code})");
             }
         }
     }
@@ -173,7 +174,9 @@ pub enum NotMine {
 fn writable_as(e: &Engine, name: &[u8], folder_call: bool) -> Result<Vec<u8>, u32> {
     let rel = relative_as(e, name, folder_call).map_err(|_| ERROR_ACCESS_DENIED)?;
     let last = rel.rsplit(|&b| b == b'\\').next().unwrap_or(&rel);
-    if last.to_ascii_lowercase().ends_with(PART.as_bytes())
+    let last = last.to_ascii_lowercase();
+    if last.ends_with(PART.as_bytes())
+        || last.ends_with(APARTADO.as_bytes())
         || (!rel.is_ascii() && state_ref!(e).mod_files.folder.is_none())
     {
         return Err(ERROR_ACCESS_DENIED);
@@ -190,6 +193,9 @@ fn remembered(rel: &[u8]) -> bool {
 
 /// What a write's temporary file adds to the name.
 const PART: &str = ".part";
+
+/// What the file [`reemplazo`] sets aside ends in. Like [`PART`], no mod's file may.
+const APARTADO: &str = ".nvsw-old";
 
 /// Whether one part of a name is a DOS device's name: the text before its first `.`, without
 /// trailing spaces and dots, compared without case (the superscript digits as the ANSI code

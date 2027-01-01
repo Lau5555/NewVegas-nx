@@ -255,8 +255,9 @@ fn refused_here(path: &Path) -> Option<&'static str> {
     // Steam, ni Proton): se escribe sólo dentro de la carpeta propia del port en la SD.
     #[cfg(target_os = "horizon")]
     {
-        let p = path.to_string_lossy();
-        return if p.starts_with("sdmc:/switch/nv-rs-switch/own/") && !p.contains("/../") {
+        // Por partes: un `..` al final también sale de la carpeta.
+        let sube = path.components().any(|parte| parte == std::path::Component::ParentDir);
+        return if path.to_string_lossy().starts_with("sdmc:/switch/nv-rs-switch/own/") && !sube {
             None
         } else {
             Some("fuera de sdmc:/switch/nv-rs-switch/own/")

@@ -54,16 +54,21 @@ const SIN_SANGRE: usize = 46;
 const ROPA: usize = 47;
 const RECORTAR: usize = 48;
 const TIRO: usize = 49;
+const CERRAR_MANO: usize = 50;
+const GOLPE_VISIBLE: usize = 51;
 /// Cuántas filas hay.
-const FILAS: usize = 50;
+const FILAS: usize = 52;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
 const GRUPOS: [&[usize]; 12] = [
     &[APUNTAR, SENSIBILIDAD, GIRAR],
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
-    &[LADEO, AVANCE, ESTIRAR, RECORTAR, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR, DERRIBAR],
-    &[GOLPES, ESFUERZO, ATRAVESAR, LANZAR, TIRO],
+    &[
+        LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR,
+        DERRIBAR,
+    ],
+    &[GOLPES, GOLPE_VISIBLE, ESFUERZO, ATRAVESAR, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
     &[RUEDA, LADOS, LADOS + 1, ULTIMO_LADO, RUEDA_LENTA],
@@ -112,6 +117,8 @@ struct Frases {
     no_si: [&'static str; 2],
     esfuerzo: [&'static str; 3],
     zl: [&'static str; 2],
+    /// Enteros, hasta el codo y sólo las manos.
+    brazos: [&'static str; 3],
     suavizado: [&'static str; 3],
     /// En el orden de `mando_mano::botones::Accion`.
     acciones: [&'static str; Accion::TODAS.len()],
@@ -196,12 +203,15 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Estirar el brazo",
                 "Sin sangre ni mutilaciones",
                 "Ropa en lugar de lencería",
-                "Brazos sólo hasta el codo",
+                "Brazos a la vista",
                 "Fuerza al lanzar",
+                "Cerrar la mano al agarrar",
+                "Ver ir y volver el golpe",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
             zl: ["Mantener", "Alternar"],
+            brazos: ["Enteros", "Hasta el codo", "Sólo manos"],
             suavizado: ["Normal", "Alto", "Máximo"],
             acciones: [
                 "Nada",
@@ -286,12 +296,15 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Tendre le bras",
                 "Sans effusion de sang",
                 "Tenues moins légères",
-                "Bras au coude",
+                "Bras visibles",
                 "Force de lancer",
+                "Fermer la main à la saisie",
+                "Coups de poing fluides",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
             zl: ["Maintenir", "Alterner"],
+            brazos: ["Entiers", "Au coude", "Mains seules"],
             suavizado: ["Normal", "Élevé", "Maximum"],
             acciones: [
                 "Rien",
@@ -376,12 +389,15 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Allungare il braccio",
                 "Senza sangue",
                 "Abiti al posto di lingerie",
-                "Braccia fino al gomito",
+                "Braccia visibili",
                 "Forza di lancio",
+                "Chiudi la mano se afferri",
+                "Pugni fluidi",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
             zl: ["Tieni premuto", "Alterna"],
+            brazos: ["Intere", "Al gomito", "Solo mani"],
             suavizado: ["Normale", "Alto", "Massimo"],
             acciones: [
                 "Niente",
@@ -466,12 +482,15 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Arm ausstrecken",
                 "Ohne Blut",
                 "Kleidung statt Dessous",
-                "Arme nur bis zum Ellbogen",
+                "Sichtbare Arme",
                 "Wurfkraft",
+                "Hand beim Greifen schließen",
+                "Flüssige Schläge",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
             zl: ["Halten", "Umschalten"],
+            brazos: ["Ganz", "Bis Ellbogen", "Nur Hände"],
             suavizado: ["Normal", "Hoch", "Maximal"],
             acciones: [
                 "Nichts",
@@ -556,12 +575,15 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Stretch the Arm",
                 "No Blood or Gore",
                 "Modest Clothing",
-                "Arms Only to the Elbow",
+                "Visible Arms",
                 "Throw Strength",
+                "Close Hand When Grabbing",
+                "Smooth Punches",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
             zl: ["Hold", "Toggle"],
+            brazos: ["Full", "To the Elbow", "Hands Only"],
             suavizado: ["Normal", "High", "Maximum"],
             acciones: [
                 "Nothing",
@@ -612,6 +634,7 @@ fn filas(con_sensor: bool, f: &'static Frases) -> Vec<Fila> {
             ESFUERZO | TIRO => f.esfuerzo.to_vec(),
             BOTONES..=ULTIMO_BOTON => f.acciones[..Accion::elegibles(boton(id).1).len()].to_vec(),
             ALTERNAR => f.zl.to_vec(),
+            RECORTAR => f.brazos.to_vec(),
             SUAVIZADO => f.suavizado.to_vec(),
             CAMPO => [f.del_juego].into_iter().chain(GRADOS).collect(),
             AL_APUNTAR => f.donde.to_vec(),
@@ -687,6 +710,8 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         ROPA => a.ropa.into(),
         RECORTAR => a.recortar.into(),
         TIRO => a.tiro.into(),
+        CERRAR_MANO => a.cerrar_mano.into(),
+        GOLPE_VISIBLE => a.golpe_visible.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -751,8 +776,10 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         ESTIRAR => ajuste(|a, n| a.estirar = n != 0),
         SIN_SANGRE => ajuste(|a, n| a.sin_sangre = n != 0),
         ROPA => ajuste(|a, n| a.ropa = n != 0),
-        RECORTAR => ajuste(|a, n| a.recortar = n != 0),
+        RECORTAR => ajuste(|a, n| a.recortar = n.min(2)),
         TIRO => ajuste(|a, n| a.tiro = n.min(2)),
+        CERRAR_MANO => ajuste(|a, n| a.cerrar_mano = n != 0),
+        GOLPE_VISIBLE => ajuste(|a, n| a.golpe_visible = n != 0),
         _ => {}
     }
 }

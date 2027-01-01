@@ -194,7 +194,7 @@ fn golpear(e: &mut Engine, this: Ptr<PlayerCharacter>, arma: Arma) {
             return;
         }
         let fuerte = golpe == Fuerza::Fuerte;
-        if punios {
+        if punios && mando_mano::opciones::vigentes().golpe_visible {
             seguidos()[cual].golpear(PUNIETAZO[usize::from(fuerte)], Instant::now());
         }
         let otros = atravesados(e, this, arma);
@@ -800,7 +800,15 @@ pub fn apuntar(e: &mut Engine, this: Ptr<PlayerCharacter>, hueso: u32) {
 /// La derecha suelta en este cuadro, sin saltos.
 fn diestra_suelta(hacia: Angulos) -> Pose {
     let mano = Pose { hacia, avance: gestos::avance()[0], ladeo: gestos::ladeo()[0] };
-    seguidos()[0].paso(mano, Instant::now())
+    seguir(0, mano)
+}
+
+/// Sin «Ver ir y volver el golpe», el brazo queda donde está la mano.
+fn seguir(cual: usize, mano: Pose) -> Pose {
+    if !mando_mano::opciones::vigentes().golpe_visible {
+        return mano;
+    }
+    seguidos()[cual].paso(mano, Instant::now())
 }
 
 /// Desde ahora `hueso` se dibuja corrido.
@@ -1034,7 +1042,7 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
         ladeo: gestos::ladeo()[1],
     };
     if suelto {
-        zurda = seguidos()[1].paso(zurda, Instant::now());
+        zurda = seguir(1, zurda);
     }
     let izquierda = izquierda.map(|_| zurda.hacia);
     let punio = punio.map(|hacia| if suelto { zurda.hacia } else { hacia });
@@ -1093,10 +1101,11 @@ pub fn terminar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
 /// Cierra los dedos de la izquierda mientras agarra, y los abre de a poco al soltar. Dice si quedó algo puesto.
 fn cerrar_la_mano(e: &mut Engine, this: Ptr<PlayerCharacter>, antes: bool) -> bool {
     let lleva = lo_agarrado(e, this).is_some();
+    let cierra = gestos::agarrando() && mando_mano::opciones::vigentes().cerrar_mano;
     let cierre = CIERRE
         .lock()
         .unwrap_or_else(|v| v.into_inner())
-        .paso(gestos::agarrando(), lleva, Instant::now());
+        .paso(cierra, lleva, Instant::now());
     let raiz = primera_persona(e, this);
     if cierre <= 0.0 {
         if antes {
@@ -1120,16 +1129,16 @@ fn abrir_los_dedos(e: &mut Engine, raiz: u32) {
     }
 }
 
-/// Le dice al dibujo qué huesos no van, con «Recortar los brazos».
+/// Le dice al dibujo qué huesos no van, según «Brazos a la vista».
 fn recortar(e: &mut Engine, this: Ptr<PlayerCharacter>) {
-    let corta = mando_mano::opciones::vigentes().recortar;
-    if corta && !recorte::anotado() {
+    let modo = mando_mano::opciones::vigentes().recortar;
+    if modo != recorte::ENTEROS && !recorte::anotado() {
         let raiz = primera_persona(e, this);
         let nodos = recorte::HUESOS.map(|(nombre, _)| buscar(e, raiz, nombre));
-        let codos = [ANTEBRAZO_DERECHO, ANTEBRAZO_IZQUIERDO].map(|nombre| buscar(e, raiz, nombre));
-        recorte::publicar(nodos, codos);
+        let manos = [MANO_DERECHA, MANO_IZQUIERDA].map(|nombre| buscar(e, raiz, nombre));
+        recorte::publicar(nodos, manos);
     }
-    recorte::prender(corta);
+    recorte::prender(modo);
 }
 
 /// El giro propio del brazo para que su mano se ladee sin cambiar de lugar.
@@ -1237,7 +1246,7 @@ fn olvidar() {
     *EJES.lock().unwrap_or_else(|v| v.into_inner()) = [None; 2];
     *CIERRE.lock().unwrap_or_else(|v| v.into_inner()) = Cierre::ABIERTA;
     *seguidos() = [Seguido::QUIETO; 2];
-    recorte::prender(false);
+    recorte::prender(recorte::ENTEROS);
     anotar(Puesto::default());
 }
 

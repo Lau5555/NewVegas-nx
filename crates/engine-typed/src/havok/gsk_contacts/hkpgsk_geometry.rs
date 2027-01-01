@@ -379,12 +379,12 @@ pub fn hkp_gsk_linear_cast(
         loop {
             match pc {
                 LC_LOOP => {
-                    e.vcall(shape_a.addr(), 0x38, &args![t + 0x120, f + 0x40]);
+                    crate::havok::gsk::contact_supporting_vertex(e, shape_a.addr(), t + 0x120, f + 0x40);
                     if shape_b.addr() != 0 {
                         let reversed = xorps(ld(e, t + 0x120), mask_at(e, SIGN_MASK));
                         let rotated = rotate_back(e, transform.addr(), reversed);
                         st(e, f + 0x120, rotated);
-                        e.vcall(shape_b.addr(), 0x38, &args![f + 0x120, f + 0xd0]);
+                        crate::havok::gsk::contact_supporting_vertex(e, shape_b.addr(), f + 0x120, f + 0xd0);
                         typed_call!(
                             FAMILY,
                             0x00c7_f700,

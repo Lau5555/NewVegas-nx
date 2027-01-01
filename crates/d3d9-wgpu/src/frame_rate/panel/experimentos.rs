@@ -60,6 +60,8 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ("NVSW_EJES_FIJOS", "Havok: ejes fijos", "Havok: fixed axes"),
     ("NVSW_VELOCIDADES_PAR", "Havok: velocidades", "Havok: pair velocity"),
     ("NVSW_AABB_NEON", "Havok: cajas NEON", "Havok: NEON bounds"),
+    ("NVSW_APOYO_DIRECTO", "Havok: apoyo directo", "Havok: direct support"),
+    ("NVSW_INVERSA_CAMARA", "Guardar camara", "Keep camera"),
     ("NVSW_FISICA_CUENTA", "Medir fisica", "Log physics"),
     ("NVSW_PERSONAJES", "Medir personajes", "Log characters"),
     ("NVSW_MALLAS", "Medir mallas", "Log meshes"),
@@ -86,7 +88,6 @@ fn changed_value(i: usize) -> &'static str {
     if on_by_default(i) { "0" } else { "1" }
 }
 
-#[derive(Default)]
 struct Panel {
     row: usize,
     /// Las cambiadas respecto de cómo vienen, no las encendidas.
@@ -95,6 +96,20 @@ struct Panel {
     unreadable: bool,
     failed: bool,
     route: bool,
+}
+
+// A mano: la biblioteca sólo deriva el valor inicial de arreglos de hasta 32.
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            row: 0,
+            saved: [false; N],
+            locked: [false; N],
+            unreadable: false,
+            failed: false,
+            route: false,
+        }
+    }
 }
 
 fn parse(text: &str) -> Option<[bool; N]> {
@@ -143,7 +158,7 @@ fn state() -> std::sync::MutexGuard<'static, Panel> {
                 Err(_) => None,
             };
             Mutex::new(Panel {
-                saved: flags.unwrap_or_default(),
+                saved: flags.unwrap_or([false; N]),
                 unreadable: flags.is_none(),
                 locked: std::array::from_fn(|i| std::env::var_os(OPTIONS[i].0).is_some()),
                 route: std::env::var("NVSW_RUTA").is_ok_and(|v| v.trim() == "1"),

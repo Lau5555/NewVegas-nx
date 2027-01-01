@@ -557,13 +557,53 @@ pub fn matrix_inverse_sse2(m: &[u32; 16]) -> Option<(u32, [u32; 16])> {
     Some((det, out))
 }
 
+/// Las tres primeras filas de la matriz de la cámara que se invierte por cada malla con esqueleto
+/// (`004a3a30`): la identidad. La cuarta es la posición.
+const IDENTITY_ROWS: [u32; 12] = [
+    0x3f80_0000, 0, 0, 0, //
+    0, 0x3f80_0000, 0, 0, //
+    0, 0, 0x3f80_0000, 0,
+];
+
+type Inverse = Option<(u32, [u32; 16])>;
+
+thread_local! {
+    /// La última matriz de cámara de este hilo y su inversa.
+    static CAMERA_INVERSE: std::cell::Cell<Option<([u32; 16], Inverse)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `NVSW_INVERSA_CAMARA=1`: guardar la inversa de la cámara entre mallas. Apagada sin la clave.
+fn camera_inverse_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVSW_INVERSA_CAMARA").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// [`matrix_inverse_sse2`]; con `keep`, una identidad con posición igual (bit a bit) a la última
+/// de este hilo devuelve lo ya calculado. Las demás matrices ni miran ni pisan lo guardado.
+fn inverse_kept(input: &[u32; 16], keep: bool) -> Inverse {
+    if !keep || input[..12] != IDENTITY_ROWS {
+        return matrix_inverse_sse2(input);
+    }
+    CAMERA_INVERSE.with(|kept| {
+        if let Some((last, inverse)) = kept.get() {
+            if last == *input {
+                return inverse;
+            }
+        }
+        let inverse = matrix_inverse_sse2(input);
+        kept.set(Some((*input, inverse)));
+        inverse
+    })
+}
+
 // Platform: replaces d3dx9_38.dll D3DXMatrixInverse (import, thunk 00ee6dda)
 /// `D3DXMatrixInverse(out, determinant out or null, m)` (stdcall): [`matrix_inverse_sse2`]; the
 /// matrix read before anything is written; answers `out`, or null (nothing written) for a
 /// singular matrix.
 pub fn matrix_inverse(e: &mut Engine, out: Ptr, determinant: Ptr, m: Ptr) -> u32 {
     let input = matrix(e, m.addr());
-    let Some((det, inverse)) = matrix_inverse_sse2(&input) else {
+    let Some((det, inverse)) = inverse_kept(&input, camera_inverse_on()) else {
         return 0;
     };
     if !determinant.is_null() {
@@ -3382,6 +3422,30 @@ mod tests_sse2_functions {
             let m: [u32; 16] = words(m).try_into().unwrap();
             assert_eq!(hex(&vec4_transform_sse2(&words(v), &m, false)), want, "{v}");
         }
+    }
+
+    #[test]
+    fn the_kept_camera_inverse_is_the_computed_one() {
+        let camera = |x: f32, y: f32, z: f32| {
+            let mut m = [0u32; 16];
+            m[..12].copy_from_slice(&IDENTITY_ROWS);
+            (m[12], m[13], m[14], m[15]) = (x.to_bits(), y.to_bits(), z.to_bits(), 1f32.to_bits());
+            m
+        };
+        let mut turned = camera(1.0, 2.0, 3.0);
+        turned[1] = 0.5f32.to_bits();
+        let mut flat = camera(1.0, 2.0, 3.0);
+        flat[15] = 0;
+        let a = camera(-71234.5, 1.25, 8000.0);
+        let b = camera(-71234.5, 1.25, 8000.001);
+        let nan = camera(f32::NAN, -0.0, f32::INFINITY);
+        for m in [a, a, turned, a, b, b, a, flat, flat, nan, nan, a] {
+            assert_eq!(inverse_kept(&m, true), matrix_inverse_sse2(&m));
+            assert_eq!(inverse_kept(&m, false), matrix_inverse_sse2(&m));
+        }
+        assert_eq!(CAMERA_INVERSE.with(|kept| kept.get()).unwrap().0, a);
+        inverse_kept(&turned, true);
+        assert_eq!(CAMERA_INVERSE.with(|kept| kept.get()).unwrap().0, a);
     }
 
     #[test]

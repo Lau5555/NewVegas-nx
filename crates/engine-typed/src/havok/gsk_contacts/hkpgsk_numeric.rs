@@ -61,7 +61,7 @@ fn extend_first_list(e: &mut Engine, t: u32, shape: u32, dir_at: u32, threshold:
     let normal = ld(e, t + 0x120);
     st(e, dir_at, xorps(normal, mask_at(e, SIGN_MASK)));
     let count = e.mem.u32(t);
-    e.vcall(shape, 0x38, &args![dir_at, t + 0x20 + 16 * count]);
+    crate::havok::gsk::contact_supporting_vertex(e, shape, dir_at, t + 0x20 + 16 * count);
     let count = e.mem.u32(t);
     let dir = ld(e, dir_at);
     let new_vertex = ld(e, t + 0x20 + 16 * count);
@@ -105,7 +105,7 @@ fn extend_second_list(
     );
     let count = e.mem.u32(t + 4);
     st(e, dir_at, dir);
-    e.vcall(shape, 0x38, &args![dir_at, t + 0xe0 + 16 * count]);
+    crate::havok::gsk::contact_supporting_vertex(e, shape, dir_at, t + 0xe0 + 16 * count);
     let count = e.mem.u32(t + 4);
     let dir = ld(e, dir_at);
     let new_vertex = ld(e, t + 0xe0 + 16 * count);

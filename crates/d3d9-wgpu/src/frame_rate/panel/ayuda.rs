@@ -202,6 +202,8 @@ const TESTS: &[(&str, State, &str, &str)] = &[
     ("NVSW_EJES_FIJOS", Untested, "Fisica: codigo aparte para cada eje al mover objetos.", "Physics: separate code for each axis when moving objects."),
     ("NVSW_VELOCIDADES_PAR", NoGain, "Fisica: lee menos veces la velocidad de cada par de cuerpos.", "Physics: reads the speed of each pair of bodies fewer times."),
     ("NVSW_AABB_NEON", Untested, "Fisica: calcula varias cajas de choque a la vez.", "Physics: works out several collision boxes at once."),
+    ("NVSW_APOYO_DIRECTO", Untested, "Fisica: llega directo a la cuenta del punto de contacto.", "Physics: goes straight to the contact point math."),
+    ("NVSW_INVERSA_CAMARA", Untested, "Personajes: guarda una cuenta de la camara entre mallas.", "Characters: keeps one camera result between meshes."),
     ("NVSW_FISICA_CUENTA", LogOnly, "Cuenta los cuerpos despiertos y los choques.", "Counts awake bodies and collisions."),
     ("NVSW_PERSONAJES", LogOnly, "Anota el trabajo que dan los personajes.", "Logs the work characters take."),
     ("NVSW_MALLAS", LogOnly, "Anota las mallas que se dibujan.", "Logs the meshes being drawn."),

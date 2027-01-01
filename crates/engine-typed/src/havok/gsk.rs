@@ -215,6 +215,17 @@ pub fn closest_point(e: &mut Engine, record: Ptr, cache: Ptr, normal: Ptr, point
     })
 }
 
+/// The slot-0x38 calls of the contact code: con `NVSW_APOYO_DIRECTO=1`, [`supporting_vertex`];
+/// sin la clave, la llamada virtual de siempre.
+pub(crate) fn contact_supporting_vertex(e: &mut Engine, shape: u32, direction: u32, out: u32) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("NVSW_APOYO_DIRECTO").is_ok_and(|v| v.trim() == "1")) {
+        supporting_vertex(e, shape, direction, out);
+    } else {
+        e.vcall(shape, SLOT_SUPPORTING_VERTEX, &args![direction, out]);
+    }
+}
+
 /// A shape's supporting vertex in `direction` into `out` (slot 0x38): the triangle's and the convex
 /// vertices shape's directly.
 fn supporting_vertex(e: &mut Engine, shape: u32, direction: u32, out: u32) {

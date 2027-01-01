@@ -22,7 +22,7 @@ fn abierta(nombre: &str) -> Prueba {
 
 impl Prueba {
     fn etapa(&mut self, etapa: Etapa) {
-        self.s.mostrar_etapa(&mut self.e, etapa, nueva);
+        self.s.mostrar_etapa(&mut self.e, etapa, nueva, || None);
     }
     fn renglones(&self) -> Vec<String> {
         let filas = self.m.borrow().filas.clone();
@@ -66,7 +66,7 @@ fn abre_con_una_fila_y_sin_defaults_ni_device() {
 #[test]
 fn las_novedades_entran_una_sola_vez() {
     let mut p = abierta("act-novedades");
-    p.s.mostrar_etapa(&mut p.e, Etapa::Buscando, || None);
+    p.s.mostrar_etapa(&mut p.e, Etapa::Buscando, || None, || None);
     assert_eq!(p.renglones(), ["Checking for updates..."]);
     assert_eq!(p.numero(0x13, VISIBLE), 0, "mientras busca no hay nada que apretar");
     p.etapa(Etapa::Hay);
@@ -76,6 +76,31 @@ fn las_novedades_entran_una_sola_vez() {
     assert_eq!(p.renglones()[0], "Downloading b281: 7%");
     assert_eq!(p.renglones().len(), 3);
     assert_eq!(p.texto(0x13), b"Cancel");
+}
+
+#[test]
+fn volver_atras_pregunta_y_se_puede_cancelar() {
+    let mut p = abierta("act-atras");
+    for a in [(0, 0), (1280, 0), (1280, 125_502_442)] {
+        assert!(pregunta(a).len() <= LARGO, "{}", pregunta(a));
+    }
+    let con = |p: &mut Prueba, etapa, a| p.s.mostrar_etapa(&mut p.e, etapa, nueva, || a);
+    con(&mut p, Etapa::Bajando(1), Some((279, 0)));
+    assert_eq!(p.numero(0x10, USER_0), 0, "mientras baja no se puede");
+    con(&mut p, Etapa::Hay, Some((279, 0)));
+    assert_eq!((p.texto(0x10), p.numero(0x10, USER_0)), (b"Previous version".to_vec(), 1));
+    assert!(p.clic_a(CLIC_SUBIR, 0x10));
+    assert_eq!(p.renglones()[0], "Go back to b279?");
+    assert_eq!((p.texto(0x10), p.texto(0x13)), (b"Confirm".to_vec(), b"Cancel".to_vec()));
+    // A: se arrepiente y no baja nada.
+    assert!(p.clic_a(CLIC_ALTERNAR, 0x13));
+    con(&mut p, Etapa::Hay, Some((279, 0)));
+    assert_eq!(p.renglones()[0], "New version: b281 (126 MB)");
+    assert_eq!((p.texto(0x10), p.texto(0x13)), (b"Previous version".to_vec(), b"Download".to_vec()));
+    // Sin versión de antes, X no hace nada.
+    con(&mut p, Etapa::AlDia, None);
+    assert!(p.clic_a(CLIC_SUBIR, 0x10));
+    assert_eq!((p.renglones()[0].as_str(), p.numero(0x10, USER_0)), ("b280 is the latest version", 0));
 }
 
 #[test]

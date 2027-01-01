@@ -18,17 +18,19 @@ pub struct Publicacion {
     pub notas: String,
 }
 
-/// La publicación más nueva que `actual`, de la lista que da GitHub. `None` si no hay ninguna;
-/// `Err` si la respuesta no es una lista.
+/// La publicación más nueva que `actual` y la que va justo antes, de la lista que da GitHub. `None`
+/// si no hay; `Err` si la respuesta no es una lista.
 ///
 /// Se elige por número: las nuestras son «prerelease», y `releases/latest` no las mira.
-pub fn elegir(respuesta: &str, actual: u32) -> Result<Option<Publicacion>, ()> {
+pub fn elegir(respuesta: &str, actual: u32) -> Result<(Option<Publicacion>, Option<Publicacion>), ()> {
     match Json::leer(respuesta) {
-        Some(Json::Lista(todas)) => Ok(todas
-            .iter()
-            .filter_map(publicacion)
-            .filter(|p| p.version > actual)
-            .max_by_key(|p| p.version)),
+        Some(Json::Lista(todas)) => {
+            let sirven = || todas.iter().filter_map(publicacion);
+            Ok((
+                sirven().filter(|p| p.version > actual).max_by_key(|p| p.version),
+                sirven().filter(|p| p.version < actual).max_by_key(|p| p.version),
+            ))
+        }
         _ => Err(()),
     }
 }
@@ -154,7 +156,7 @@ mod pruebas {
     #[test]
     fn toma_la_mas_alta_aunque_no_venga_primera() {
         let lista = format!("[{},{},{}]", buena("switch-b279"), buena("switch-b1000"), buena("switch-b281"));
-        let p = elegir(&lista, 280).unwrap().unwrap();
+        let p = elegir(&lista, 280).unwrap().0.unwrap();
         assert_eq!((p.version, p.bytes), (1000, 125_502_442));
         assert_eq!(p.sha256, "ab".repeat(32));
         assert!(p.url.ends_with("switch-b1000/nvswitch.nro"));
@@ -163,8 +165,9 @@ mod pruebas {
     #[test]
     fn nunca_baja_de_version_ni_repite_la_misma() {
         let lista = format!("[{},{}]", buena("switch-b279"), buena("switch-b280"));
-        assert_eq!(elegir(&lista, 280), Ok(None));
-        assert_eq!(elegir("[]", 280), Ok(None));
+        let (nueva, atras) = elegir(&lista, 280).unwrap();
+        assert_eq!((nueva, atras.map(|p| p.version)), (None, Some(279)));
+        assert_eq!(elegir("[]", 280), Ok((None, None)));
     }
 
     #[test]
@@ -185,7 +188,7 @@ mod pruebas {
             r#"{"tag_name":"switch-b300","assets":null}"#.to_owned(),
         ];
         for m in malas {
-            assert_eq!(elegir(&format!("[{m}]"), 1), Ok(None), "{m}");
+            assert_eq!(elegir(&format!("[{m}]"), 1), Ok((None, None)), "{m}");
         }
     }
 

@@ -60,13 +60,26 @@ struct Puesto {
     rutas: Rutas,
 }
 
+/// A qué versión se puede volver.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Atras {
+    /// La que quedó guardada al actualizar: no hace falta red. 0 si no se sabe el número.
+    Guardada(u32),
+    /// No hay guardada: la publicada justo antes de ésta, que hay que bajar.
+    Publicada(Publicacion),
+}
+
 struct Marcha {
     etapa: Etapa,
     encontrada: Option<Publicacion>,
+    atras: Option<Atras>,
+    /// Versión y tamaño de la que se está poniendo, o de la última que se intentó.
+    poniendo: Option<(u32, u64)>,
 }
 
 static PUESTO: OnceLock<Puesto> = OnceLock::new();
-static MARCHA: Mutex<Marcha> = Mutex::new(Marcha { etapa: Etapa::Nada, encontrada: None });
+static MARCHA: Mutex<Marcha> = 
+    Mutex::new(Marcha { etapa: Etapa::Nada, encontrada: None, atras: None, poniendo: None });
 static CANCELAR: AtomicBool = AtomicBool::new(false);
 
 fn marcha() -> MutexGuard<'static, Marcha> {
@@ -96,12 +109,25 @@ pub fn encontrada() -> Option<Publicacion> {
     marcha().encontrada.clone()
 }
 
+pub fn atras() -> Option<Atras> {
+    marcha().atras.clone()
+}
+
+/// Versión (0 si no se sabe) y tamaño de la que se está poniendo o se puso.
+pub fn poniendo() -> Option<(u32, u64)> {
+    marcha().poniendo
+}
+
 /// Pregunta a GitHub si hay una versión nueva. No hace nada si ya hay algo en marcha o puesto.
 pub fn buscar() {
     empezar(&[Etapa::Nada, Etapa::AlDia, Etapa::Hay], Etapa::Buscando, |puesto| {
-        let hallada = preguntar(puesto.version, &mut red::traer)?;
+        // Lo guardado se mira antes que la red: volver atrás anda también sin conexión.
+        let guardada = puesto.rutas.guardada(puesto.version).map(Atras::Guardada);
+        marcha().atras.clone_from(&guardada);
+        let (hallada, previa) = preguntar(puesto.version, &mut red::traer)?;
         let mut m = marcha();
         m.encontrada = hallada;
+        m.atras = guardada.or(previa.map(Atras::Publicada));
         Ok(if m.encontrada.is_some() { Etapa::Hay } else { Etapa::AlDia })
     });
 }
@@ -109,10 +135,32 @@ pub fn buscar() {
 /// Baja la que se encontró y la pone en su lugar.
 pub fn bajar() {
     let Some(p) = encontrada() else { return };
-    empezar(&[Etapa::Hay], Etapa::Bajando(0), move |puesto| {
-        poner(&p, &puesto.rutas, &mut red::traer, &|e| marcha().etapa = e)?;
-        Ok(Etapa::Puesta)
-    });
+    empezar(&[Etapa::Hay], Etapa::Bajando(0), move |puesto| bajar_y_poner(&p, puesto));
+}
+
+fn bajar_y_poner(p: &Publicacion, puesto: &Puesto) -> Result<Etapa, Falla> {
+    marcha().poniendo = Some((p.version, p.bytes));
+    poner(p, &puesto.rutas, &mut red::traer, &|e| marcha().etapa = e)?;
+    puesto.rutas.anotar(puesto.version);
+    Ok(Etapa::Puesta)
+}
+
+/// Vuelve a la versión de [`atras`]: la guardada se cambia de lugar; la publicada se baja. Las
+/// partidas y las opciones no se tocan.
+pub fn volver() {
+    let Some(a) = atras() else { return };
+    let desde = [Etapa::Nada, Etapa::AlDia, Etapa::Hay];
+    match a {
+        Atras::Guardada(version) => empezar(&desde, Etapa::Comprobando, move |puesto| {
+            marcha().poniendo = Some((version, 0));
+            if puesto.rutas.guardada(puesto.version).is_none() {
+                return Err(Falla::Danada);
+            }
+            puesto.rutas.volver(puesto.version).map_err(|e| archivo("volver atrás", &e))?;
+            Ok(Etapa::Puesta)
+        }),
+        Atras::Publicada(p) => empezar(&desde, Etapa::Bajando(0), move |puesto| bajar_y_poner(&p, puesto)),
+    }
 }
 
 /// Corta lo que esté en marcha. Lo ya puesto queda puesto.
@@ -159,7 +207,7 @@ fn empezar(
 type Traer<'a> =
     &'a mut dyn FnMut(&str, &mut dyn FnMut(&[u8]) -> bool, &dyn Fn() -> bool) -> Result<(), Falla>;
 
-fn preguntar(actual: u32, traer: Traer) -> Result<Option<Publicacion>, Falla> {
+fn preguntar(actual: u32, traer: Traer) -> Result<(Option<Publicacion>, Option<Publicacion>), Falla> {
     let mut v = Vec::new();
     traer(
         LISTA,

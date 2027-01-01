@@ -163,8 +163,8 @@ fn una_lista_sin_fin_se_corta() {
 fn de_verdad() {
     let _turno = TURNO.lock().unwrap_or_else(PoisonError::into_inner);
     CANCELAR.store(false, Ordering::Relaxed);
-    assert_eq!(preguntar(100_000, &mut red::traer), Ok(None));
-    let p = preguntar(270, &mut red::traer).unwrap().expect("la b279 está publicada");
+    assert_eq!(preguntar(100_000, &mut red::traer).unwrap().0, None);
+    let p = preguntar(270, &mut red::traer).unwrap().0.expect("la b279 está publicada");
     println!("b{} {} B", p.version, p.bytes);
     for l in novedades(&p.notas, 38, 60) {
         println!("|{l}");

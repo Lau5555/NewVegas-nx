@@ -2,9 +2,12 @@
 //!
 //! El botón de A dice lo único que se puede hacer en cada momento. Volver atrás mientras baja
 //! corta la descarga y deja la versión que estaba.
+//!
+//! El de X vuelve a la versión anterior, si hay una. Pide confirmar: la primera vez pregunta en la
+//! fila, la segunda lo hace, y el de A se arrepiente.
 
 use super::*;
-use actualizador::{Etapa, Falla, Publicacion};
+use actualizador::{Atras, Etapa, Falla, Publicacion};
 
 /// La función de la opción «Update». No es del juego: queda fuera de su imagen.
 pub const ABRIR_ACTUALIZAR: u32 = 0x7ff0_0d60;
@@ -20,6 +23,11 @@ pub(super) struct Pagina {
     dicho: Option<Etapa>,
     /// El `user0` que tenían «Defaults» y «Device», que acá no van.
     previos: [f32; 2],
+    /// La versión a la que se vuelve con X, mientras se pueda: número (0: no se sabe) y tamaño (0: no
+    /// hay que bajarla).
+    atras: Option<(u32, u64)>,
+    /// Ya se apretó X una vez.
+    confirma: bool,
 }
 
 /// Lo que hace el botón de A.
@@ -29,6 +37,20 @@ enum Accion {
     Bajar,
     Cancelar,
     Reabrir,
+}
+
+/// Si en esta etapa se puede volver atrás.
+fn puede_volver(etapa: Etapa) -> bool {
+    matches!(etapa, Etapa::Nada | Etapa::AlDia | Etapa::Hay | Etapa::Falla(_))
+}
+
+/// Lo que se pregunta antes de volver atrás. Hasta [`LARGO`] letras.
+fn pregunta((version, bytes): (u32, u64)) -> String {
+    match (version, bytes) {
+        (0, _) => "Go back to the previous version?".into(),
+        (v, 0) => format!("Go back to b{v}?"),
+        (v, b) => format!("Download b{v} ({} MB) and go back?", b.div_ceil(1_000_000)),
+    }
 }
 
 fn accion(etapa: Etapa) -> Option<(Accion, &'static str)> {
@@ -52,6 +74,7 @@ fn frase(etapa: Etapa, actual: u32, nueva: Option<(u32, u64)>) -> String {
         Etapa::Hay => format!("New version: b{version} ({megas} MB)"),
         Etapa::Bajando(n) => format!("Downloading b{version}: {n}%"),
         Etapa::Comprobando => "Checking the download...".into(),
+        Etapa::Puesta if version == 0 => "Previous version ready. Restart".into(),
         Etapa::Puesta => format!("b{version} installed. Restart to use it"),
         Etapa::Falla(Falla::SinRed) => "No connection to the server".into(),
         Etapa::Falla(Falla::GitHub(n)) => format!("GitHub did not answer ({n}). Try later"),
@@ -85,7 +108,7 @@ impl Estado {
                 set_int(e, tile, USER_0, 0);
             }
         }
-        self.actualizar = Some(Pagina { menu, filas: Vec::new(), dicho: None, previos });
+        self.actualizar = Some(Pagina { menu, filas: Vec::new(), dicho: None, previos, atras: None, confirma: false });
         self.renglon(e, "");
         fade(e, menu, BOTON_VOLVER, true);
         fade(e, menu, BOTON_ALTERNAR, true);
@@ -120,18 +143,33 @@ impl Estado {
 
     /// En cada cuadro: si algo cambió, lo muestra.
     pub(super) fn cuadro_actualizar(&mut self, e: &mut Engine) {
-        self.mostrar_etapa(e, actualizador::etapa(), actualizador::encontrada);
+        self.mostrar_etapa(e, actualizador::etapa(), actualizador::encontrada, || {
+            actualizador::atras().map(|a| match a {
+                Atras::Guardada(version) => (version, 0),
+                Atras::Publicada(p) => (p.version, p.bytes),
+            })
+        });
     }
 
-    fn mostrar_etapa(&mut self, e: &mut Engine, etapa: Etapa, nueva: impl FnOnce() -> Option<Publicacion>) {
+    fn mostrar_etapa(
+        &mut self,
+        e: &mut Engine,
+        etapa: Etapa,
+        nueva: impl FnOnce() -> Option<Publicacion>,
+        atras: impl FnOnce() -> Option<(u32, u64)>,
+    ) {
         let Some(pagina) = &mut self.actualizar else { return };
         if pagina.dicho == Some(etapa) || e.global::<u32>(START_MENU) != pagina.menu {
             return;
         }
         pagina.dicho = Some(etapa);
-        let (menu, filas) = (pagina.menu, pagina.filas.clone());
+        pagina.confirma = false;
+        pagina.atras = if puede_volver(etapa) { atras() } else { None };
+        let (menu, filas, atras) = (pagina.menu, pagina.filas.clone(), pagina.atras);
         let nueva = nueva();
-        let cual = nueva.as_ref().map(|p| (p.version, p.bytes));
+        let hallada = nueva.as_ref().map(|p| (p.version, p.bytes));
+        // Lo que se está poniendo puede ser la de antes, no la nueva que se encontró.
+        let cual = if etapa == Etapa::Hay { hallada } else { actualizador::poniendo().or(hallada) };
         if let Some(&fila) = filas.first() {
             let texto = letras(&frase(etapa, actualizador::version(), cual));
             con_texto(e, &texto, |e, texto| set_string(e, fila, texto));
@@ -145,6 +183,7 @@ impl Estado {
                 }
             }
         }
+        self.poner_volver(e, menu, atras.map(|_| "Previous version"));
         // Las novedades entran una vez, cuando se sabe qué versión es.
         if let (1, Some(p)) = (filas.len(), nueva) {
             for renglon in actualizador::novedades(&p.notas, LARGO, RENGLONES) {
@@ -153,8 +192,40 @@ impl Estado {
         }
     }
 
+    /// El botón de X con ese texto; sin texto, no se ve.
+    fn poner_volver(&mut self, e: &mut Engine, menu: u32, texto: Option<&'static str>) {
+        let boton = e.mem.u32(menu + BOTON_SUBIR);
+        if boton == 0 {
+            return;
+        }
+        if let Some(texto) = texto {
+            let texto = self.texto(e, texto);
+            set_string(e, boton, texto);
+        }
+        set_int(e, boton, USER_0, i32::from(texto.is_some()));
+    }
+
+    /// X: la primera vez pregunta; la segunda vuelve a la versión de antes.
+    fn clic_volver_atras(&mut self, e: &mut Engine) {
+        let Some(pagina) = &mut self.actualizar else { return };
+        let Some(atras) = pagina.atras else { return };
+        if pagina.confirma {
+            pagina.atras = None;
+            pagina.dicho = None;
+            actualizador::volver();
+            return;
+        }
+        pagina.confirma = true;
+        let (menu, fila) = (pagina.menu, pagina.filas.first().copied());
+        if let Some(fila) = fila {
+            con_texto(e, &letras(&pregunta(atras)), |e, texto| set_string(e, fila, texto));
+        }
+        self.poner_volver(e, menu, Some("Confirm"));
+        self.poner_alternar(e, menu, "Cancel");
+    }
+
     pub(super) fn clic_actualizar(&mut self, e: &mut Engine, menu: u32, codigo: i32, tile: u32) -> bool {
-        let Some(pagina) = &self.actualizar else { return false };
+        let Some(pagina) = &mut self.actualizar else { return false };
         if pagina.menu != menu || codigo == CLIC_VOLVER {
             return false;
         }
@@ -172,8 +243,17 @@ impl Estado {
             return false;
         }
         if !en_fila && codigo != CLIC_ALTERNAR {
-            // «Defaults» y «Device» no se ven, pero X e Y los siguen llamando.
+            // «Device» no se ve, pero Y lo sigue llamando.
+            if codigo == CLIC_SUBIR {
+                self.clic_volver_atras(e);
+            }
             return codigo == CLIC_SUBIR || codigo == CLIC_BAJAR;
+        }
+        if pagina.confirma {
+            // Se arrepintió: el próximo cuadro vuelve a mostrar lo de antes.
+            pagina.confirma = false;
+            pagina.dicho = None;
+            return true;
         }
         // Lo que dice el botón en pantalla, no lo que haya cambiado recién.
         match pagina.dicho.and_then(accion) {
@@ -210,6 +290,10 @@ impl Estado {
         for (boton, previo) in [BOTON_SUBIR, BOTON_BAJAR].into_iter().zip(pagina.previos) {
             let tile = e.mem.u32(pagina.menu + boton);
             if tile != 0 {
+                if boton == BOTON_SUBIR {
+                    let texto = e.call(TEXTO_DE_AJUSTE, &args![AJUSTE_DEFAULTS]).u32();
+                    set_string(e, tile, texto);
+                }
                 set_int(e, tile, USER_0, previo as i32);
             }
         }

@@ -38,6 +38,10 @@ pub enum Opcion {
     SaltearVistos,
     /// Lo nuevo de cada versión, la primera vez que se abre.
     Novedades,
+    /// El recuadro del saqueo rápido con más aire y letra más grande.
+    BotinAmplio,
+    /// Qué hace la opción elegida, al pie de Comodidad y Tweaks.
+    Explicar,
     /// De acá en adelante, órdenes: se hacen al elegirlas y no se guardan.
     Buscar,
     /// Los últimos mensajes de la esquina ([`crate::mensajes`]).
@@ -52,7 +56,7 @@ pub enum Opcion {
 const GUARDADAS: usize = Opcion::Buscar as usize;
 
 /// Cómo se llama en el archivo, cuántos valores tiene y cuál trae de fábrica.
-const TABLA: [(&str, u8, u8); 30] = [
+const TABLA: [(&str, u8, u8); 32] = [
     ("tactil", 2, 1),
     ("pausa_reposo", 2, 1),
     ("pausa_mando", 2, 1),
@@ -78,6 +82,8 @@ const TABLA: [(&str, u8, u8); 30] = [
     ("hud_justo", 2, 0),
     ("saltear_vistos", 2, 0),
     ("novedades", 2, 1),
+    ("botin_amplio", 2, 1),
+    ("explicar", 2, 1),
     ("buscar_mando", 4, 0),
     ("mensajes", 2, 0),
     ("reportar", 2, 0),

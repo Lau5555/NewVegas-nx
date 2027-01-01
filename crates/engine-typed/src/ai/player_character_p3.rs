@@ -1521,6 +1521,7 @@ fn approach_reporting(value: f32, target: f32, step: f32) -> (f32, bool) {
 pub fn fn_0095de30(e: &mut Engine, this: Ptr<PlayerCharacter>, delta: f32) {
     crate::forms::modo_seguro::cada_cuadro(e);
     super::manos::cada_cuadro(e, crate::word_as(this));
+    super::luz_del_pipboy::cada_cuadro(e, crate::word_as(this), delta);
     super::botin::cada_cuadro(e, crate::word_as(this), delta);
     super::controles::cada_cuadro(e, crate::word_as(this), delta);
     super::atajos::cada_cuadro(e, crate::word_as(this), delta);

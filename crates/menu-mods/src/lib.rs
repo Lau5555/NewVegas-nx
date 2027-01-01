@@ -19,6 +19,7 @@
 mod actualizar;
 mod comodidad;
 mod controles;
+mod explicaciones;
 mod graficos;
 mod idioma;
 mod inmersivo;

@@ -11,6 +11,7 @@ use idioma::{
     ESPERA, LISTA_SETTINGS, MODO_SETTINGS, OPCION_CON_VALOR_NUEVA, SEPARACION, TILE_DEL_MENU,
 };
 use idiomas::Lengua;
+use mando_mano::comodidad::{puesta, Opcion};
 
 /// Las funciones de la opción y de todos sus renglones. No son del juego: quedan fuera de su imagen.
 pub const ABRIR_GRAFICOS: u32 = 0x7ff0_0e10;
@@ -58,6 +59,8 @@ pub struct Fila {
     pub grupo: Option<&'static str>,
     pub texto: &'static str,
     pub valores: Vec<&'static str>,
+    /// Qué hace, para mostrar al pie mientras está elegida; vacío, nada.
+    pub explica: &'static str,
 }
 
 /// Lo que pone el host: leer, cambiar y guardar las opciones.
@@ -158,11 +161,22 @@ fn frases_de_graficos(lengua: Option<Lengua>) -> &'static Frases {
     }
 }
 
+/// Rasgos de un texto: dónde está, su alto y dónde corta el renglón.
+const Y: u32 = 0xfa2;
+const ALTO: u32 = 0xfb0;
+const ANCHO_DEL_TEXTO: u32 = 0xfba;
+/// Lo que entra a la izquierda de la lista, lo que `main_version` deja hasta el borde de abajo y el
+/// tope de lo que sube.
+const ANCHO_DEL_PIE: i32 = 430;
+const RENGLON_DEL_PIE: i32 = 31;
+const ALTO_DEL_PIE: i32 = 200;
+
 /// Un renglón ya creado: memoria del juego que se vuelve a usar en cada visita.
 struct Renglon {
     id: usize,
     opcion: u32,
     texto: &'static str,
+    explica: &'static str,
     /// El separador que va antes: su opción y su texto.
     separador: Option<(u32, &'static str)>,
     /// Cuántos valores se eligen con las flechas. El arreglo tiene uno más, para el propio del INI.
@@ -172,6 +186,17 @@ struct Renglon {
     dibujado: Option<(usize, bool)>,
     /// Los dos textos de la fila y el color que traían.
     textos: [(u32, i32); 2],
+}
+
+/// La explicación que se ve al pie, en `main_version`.
+#[derive(Clone, Copy)]
+struct Pie {
+    texto: &'static str,
+    /// Dónde estaba y hasta dónde llegaba el renglón, para dejarlo igual.
+    y: i32,
+    ancho: i32,
+    /// Dónde quedó.
+    puesto: i32,
 }
 
 pub(super) struct Graficos {
@@ -188,6 +213,7 @@ pub(super) struct Graficos {
     repaso: Option<Instant>,
     /// Lo que hay que decir al salir.
     aviso: Option<&'static str>,
+    pie: Option<Pie>,
 }
 
 impl Graficos {
@@ -201,12 +227,14 @@ impl Graficos {
             es: false,
             repaso: None,
             aviso: None,
+            pie: None,
         }
     }
 
     /// La página se cerró: lo dibujado es del juego y puede no existir más.
     fn soltar(&mut self) {
         self.menu = None;
+        self.pie = None;
         for r in &mut self.renglones {
             r.tile = 0;
             r.dibujado = None;
@@ -333,6 +361,7 @@ impl Estado {
                 id: fila.id,
                 opcion,
                 texto: fila.texto,
+                explica: fila.explica,
                 separador,
                 elegibles,
                 tile: 0,
@@ -454,6 +483,54 @@ impl Estado {
         }
     }
 
+    /// Muestra al pie qué hace la opción elegida; al salir de la página (`sigue`) deja todo como estaba.
+    fn explicar(&mut self, e: &mut Engine, p: &Panel, menu: u32, sigue: bool) {
+        let (antes, suyo) = {
+            let g = &self.graficos[p.pagina as usize];
+            (g.pie, g.menu == Some(menu))
+        };
+        // `main_version` es de otro menú, o no está.
+        let version = if suyo { e.mem.u32(menu + VERSION) } else { 0 };
+        if version == 0 {
+            self.graficos[p.pagina as usize].pie = None;
+            return;
+        }
+        let elegida = if sigue && puesta(Opcion::Explicar) {
+            e.call(LISTA_RESALTADA, &args![menu + LISTA_OPCIONES]).u32()
+        } else {
+            0
+        };
+        let renglones = &self.graficos[p.pagina as usize].renglones;
+        let texto = renglones.iter().find(|r| elegida != 0 && r.opcion == elegida).map_or("", |r| r.explica);
+        if texto.is_empty() {
+            if let Some(pie) = antes {
+                sacar_version(e, menu);
+                set_int(e, version, Y, pie.y);
+                set_int(e, version, ANCHO_DEL_TEXTO, pie.ancho);
+                self.graficos[p.pagina as usize].pie = None;
+            }
+            return;
+        }
+        let mut pie = antes.unwrap_or_else(|| {
+            let [y, ancho] = [Y, ANCHO_DEL_TEXTO].map(|r| e.call(TILE_GET_FLOAT, &args![version, r]).f32() as i32);
+            set_int(e, version, ANCHO_DEL_TEXTO, ANCHO_DEL_PIE);
+            Pie { texto: "", y, ancho, puesto: y }
+        });
+        if pie.texto != texto {
+            pie.texto = texto;
+            let texto = self.texto(e, texto);
+            poner_version(e, menu, texto);
+        }
+        // Con más renglones crece hacia arriba. El alto puede llegar un cuadro después que el texto.
+        let alto = e.call(TILE_GET_FLOAT, &args![version, ALTO]).f32() as i32;
+        let y = pie.y - (alto.min(ALTO_DEL_PIE) - RENGLON_DEL_PIE).max(0);
+        if y != pie.puesto {
+            pie.puesto = y;
+            set_int(e, version, Y, y);
+        }
+        self.graficos[p.pagina as usize].pie = Some(pie);
+    }
+
     fn cuadro_graficos(&mut self, e: &mut Engine, p: &Panel, f: Frases, ahora: Instant) {
         let menu = e.global::<u32>(START_MENU);
         if menu == 0 {
@@ -468,6 +545,7 @@ impl Estado {
             if !sigue || self.graficos[p.pagina as usize].cambio.is_some_and(|c| ahora >= c + ESPERA) {
                 self.guardar_graficos(p);
             }
+            self.explicar(e, p, menu, sigue);
             if !sigue {
                 self.graficos[p.pagina as usize].soltar();
                 let espera = || self.graficos[p.pagina as usize].renglones.iter().any(|r| (p.estado)(r.id).1);

@@ -113,6 +113,8 @@ pub struct Ajustes {
     pub fundas: bool,
     /// Con ZL, la persona de pie que se mira queda sujeta y sigue a la mano.
     pub sujetar: bool,
+    /// La luz del Pip-Boy sale del brazo izquierdo y se mueve con él.
+    pub luz_pipboy: bool,
     /// Lo lejos que llega lo lanzado con el mismo envión: 0 poco, 1 normal, 2 mucho.
     pub tiro: u8,
     /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
@@ -221,6 +223,7 @@ impl Ajustes {
         recargar: false,
         fundas: false,
         sujetar: true,
+        luz_pipboy: true,
         tiro: 1,
         vibracion: true,
         sin_sangre: false,
@@ -281,6 +284,7 @@ impl Ajustes {
                 recargar: false,
                 fundas: false,
                 sujetar: false,
+                luz_pipboy: false,
                 lanzar: false,
                 atravesar: false,
                 derribar: false,
@@ -471,7 +475,7 @@ pub fn escribir() -> String {
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
          estirar={}\nrecortar={}\ncerrar_mano={}\ngolpe_visible={}\nhoja={}\napunialar={}\nmazo={}\n\
-         materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\nsujetar={}\n\
+         materiales={}\npeso={}\nbloquear={}\nculatazo={}\nrecargar={}\nfundas={}\nsujetar={}\nluz_pipboy={}\n\
          tiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
@@ -500,6 +504,7 @@ pub fn escribir() -> String {
         u8::from(a.recargar),
         u8::from(a.fundas),
         u8::from(a.sujetar),
+        u8::from(a.luz_pipboy),
         a.tiro,
         u8::from(a.vibracion),
         u8::from(a.sin_sangre),
@@ -598,6 +603,7 @@ pub fn leer(texto: &str) {
             "recargar" => cambiar_ajustes(|a| a.recargar = n != 0),
             "fundas" => cambiar_ajustes(|a| a.fundas = n != 0),
             "sujetar" => cambiar_ajustes(|a| a.sujetar = n != 0),
+            "luz_pipboy" => cambiar_ajustes(|a| a.luz_pipboy = n != 0),
             "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),
             "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
             "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
@@ -685,6 +691,7 @@ mod pruebas {
             recargar: true,
             fundas: true,
             sujetar: false,
+            luz_pipboy: false,
             tiro: 2,
             vibracion: false,
             sin_sangre: true,

@@ -243,6 +243,7 @@ fn graphics_rows(spanish: bool) -> Vec<menu_mods::Fila> {
         grupo: r.section,
         texto: r.title,
         valores: r.values,
+        explica: "",
     };
     panel::menu_rows(!spanish).into_iter().map(row).collect()
 }

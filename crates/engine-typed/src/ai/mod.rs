@@ -349,6 +349,7 @@ pub mod missileprojectile;
 pub mod atajos;
 pub mod botin;
 pub mod controles;
+mod luz_del_pipboy;
 pub mod manos;
 pub(crate) mod vibracion;
 pub mod mobile_object;

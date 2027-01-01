@@ -13163,7 +13163,12 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             } else if let Some(card) = frame_rate::panel::calculator_text() {
                 self.draw_settings_panel(&view, (format, cw, ch), &card, frame_rate::Sitio::Esquina);
             } else if let Some(lista) = mando_mano::botin::actual() {
-                self.draw_settings_panel(&view, (format, cw, ch), &lista, frame_rate::Sitio::AlLado);
+                let sitio = if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::BotinAmplio) {
+                    frame_rate::Sitio::Amplio
+                } else {
+                    frame_rate::Sitio::AlLado
+                };
+                self.draw_settings_panel(&view, (format, cw, ch), &lista, sitio);
             }
             // The new lighting's switch said for a few seconds, the same way: under the counter.
             // Its drawing is made ahead for this frame's format and size ([`Device::notes_ready`]).

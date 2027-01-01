@@ -28,7 +28,7 @@ const BRAZO_IZQUIERDO: &[u8] = b"Bip01 L UpperArm\0";
 const BRAZO_DERECHO: &[u8] = b"Bip01 R UpperArm\0";
 const ANTEBRAZO_IZQUIERDO: &[u8] = b"Bip01 L Forearm\0";
 const ANTEBRAZO_DERECHO: &[u8] = b"Bip01 R Forearm\0";
-const MANO_IZQUIERDA: &[u8] = b"Bip01 L Hand\0";
+pub(super) const MANO_IZQUIERDA: &[u8] = b"Bip01 L Hand\0";
 const MANO_DERECHA: &[u8] = b"Bip01 R Hand\0";
 const OJO: &[u8] = b"Camera1st\0";
 /// Cuánto pasa el arma, en cada cuadro, de ladearse sobre la mano a ladearse sobre el ojo.
@@ -466,7 +466,7 @@ fn esfera(e: &Engine, nodo: u32) -> Option<(Vec3, f32)> {
     (en != 0).then(|| ([0u32, 4, 8].map(|i| e.mem.f32(en + i)), e.mem.f32(en + 12)))
 }
 
-fn el_ojo(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<Vec3> {
+pub(super) fn el_ojo(e: &mut Engine, this: Ptr<PlayerCharacter>) -> Option<Vec3> {
     let vista = primera_persona(e, this);
     let ojo = buscar(e, vista, OJO);
     (ojo != 0).then(|| lugar_de(e, ojo))
@@ -1807,7 +1807,7 @@ pub fn corrido(hueso: u32) -> Option<[f32; 3]> {
     Some([0, 1, 2].map(|i| f32::from_bits(CORRIDO[cual][i].load(Relaxed))))
 }
 
-fn primera_persona(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
+pub(super) fn primera_persona(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
     typed_call!(
         FAMILY,
         0x0095_0bb0,
@@ -1815,7 +1815,7 @@ fn primera_persona(e: &mut Engine, this: Ptr<PlayerCharacter>) -> u32 {
     )
 }
 
-fn buscar(e: &mut Engine, raiz: u32, nombre: &[u8]) -> u32 {
+pub(super) fn buscar(e: &mut Engine, raiz: u32, nombre: &[u8]) -> u32 {
     if raiz == 0 {
         return 0;
     }
@@ -1834,7 +1834,7 @@ fn buscar(e: &mut Engine, raiz: u32, nombre: &[u8]) -> u32 {
     })
 }
 
-fn lugar_de(e: &Engine, nodo: u32) -> Vec3 {
+pub(super) fn lugar_de(e: &Engine, nodo: u32) -> Vec3 {
     [0u32, 4, 8].map(|i| e.mem.f32(nodo + 0x8c + i))
 }
 
@@ -1898,7 +1898,7 @@ fn copiar(e: &mut Engine, de: u32, a: u32) {
     escribir(e, a, m);
 }
 
-fn leer(e: &Engine, en: u32) -> Mat3 {
+pub(super) fn leer(e: &Engine, en: u32) -> Mat3 {
     let fila = |f: u32| [0u32, 4, 8].map(|c| e.mem.f32(en + 12 * f + c));
     [fila(0), fila(1), fila(2)]
 }

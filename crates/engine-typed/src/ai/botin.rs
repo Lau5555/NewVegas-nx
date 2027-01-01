@@ -8,7 +8,7 @@ use crate::{cell_refs, forms, word_as};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::{args, typed_call, Engine};
-use mando_mano::botin::{self, Fila, Lista, Orden, ABAJO, ARRIBA, DERECHA};
+use mando_mano::botin::{self, Fila, Lista, Orden, Tapa, ABAJO, ABRIENDO, ARRIBA, CERRADA, DERECHA};
 use mando_mano::comodidad::{puesta, Opcion};
 use std::sync::{Mutex, PoisonError};
 
@@ -20,6 +20,7 @@ const RECARGA: i32 = 7;
 /// Con recargar en un gatillo, sacar todo va en este botón.
 const SIN_BOTON: u32 = 0x4000;
 const TIPO: u32 = 4;
+const IDENTIDAD: u32 = 0xc;
 const CONTENEDOR: u8 = 0x1b;
 const ARMA: u8 = 0x28;
 const MUNICION: u8 = 0x29;
@@ -35,10 +36,12 @@ struct Estado {
     falta: f32,
     vaciado: f32,
     tapa: u32,
+    /// El contenedor que quedó abierto.
+    abierto: Tapa,
 }
 
 static ESTADO: Mutex<Estado> =
-    Mutex::new(Estado { lista: None, clave: 0, falta: 0.0, vaciado: 0.0, tapa: 0 });
+    Mutex::new(Estado { lista: None, clave: 0, falta: 0.0, vaciado: 0.0, tapa: 0, abierto: Tapa::ninguna() });
 
 /// El estado sale del candado mientras se llama al juego, que puede volver a entrar acá.
 fn con_estado<T>(hacer: impl FnOnce(&mut Estado) -> T) -> T {
@@ -235,6 +238,11 @@ fn sacar(e: &mut Engine, de: u32, ficha: Option<u32>) {
             super::actor_p7::steal_alarm(e, Ptr::new(jugador), Ptr::new(de), 0u32, 0u32, valor as u32, dueno)
         );
     }
+    mostrar_cartel(e);
+}
+
+/// Vuelve a armar el cartel del juego sobre lo que se mira.
+fn mostrar_cartel(e: &mut Engine) {
     typed_call!(
         crate::interface::FAMILY,
         0x0077_8b10,
@@ -271,9 +279,6 @@ fn mudar(e: &mut Engine, de: u32, jugador: u32, pila: u32, robo: bool) {
 fn armar(e: &mut Engine, clave: u32, apretados: u32) -> Option<Lista> {
     let de = contenedor(e, clave)?;
     let filas = leer(e, de);
-    if filas.is_empty() {
-        return None;
-    }
     let nombre = typed_call!(
         cell_refs::FAMILY,
         0x0055_d520,
@@ -285,8 +290,101 @@ fn armar(e: &mut Engine, clave: u32, apretados: u32) -> Option<Lista> {
     Some(Lista::nueva(clave, de, titulo, robo, filas, apretados))
 }
 
-/// Saca y deja la lista al día; `None` si quedó vacía.
-fn sacar_y_releer(e: &mut Engine, mut lista: Lista, ficha: Option<u32>) -> Option<Lista> {
+fn identidad(e: &Engine, referencia: u32) -> u32 {
+    if referencia == 0 { 0 } else { e.mem.u32(referencia + IDENTIDAD) }
+}
+
+fn estado_de(e: &mut Engine, referencia: u32) -> u32 {
+    typed_call!(
+        forms::FAMILY,
+        0x0047_b250,
+        forms::file_records::bgs_open_close_form_get_open_state(e, referencia)
+    )
+}
+
+/// Abre o cierra la tapa con la animación del juego.
+fn mover_tapa(e: &mut Engine, referencia: u32) {
+    let jugador = e.mem.u32(JUGADOR);
+    typed_call!(
+        forms::FAMILY,
+        0x0047_a560,
+        forms::bgsopencloseform::bgs_open_close_form_handle_activate(
+            e,
+            word_as(referencia),
+            word_as(jugador),
+            word_as(0u32)
+        )
+    );
+}
+
+/// El sonido que hace el menú del juego al abrirse o cerrarse sobre `referencia`.
+fn sonar(e: &mut Engine, referencia: u32, abre: bool) {
+    typed_call!(
+        crate::interface::FAMILY,
+        0x0075_baf0,
+        crate::interface::menu_navigation::container_menu_play_container_sound(
+            e,
+            Ptr::new(0),
+            referencia,
+            u8::from(abre)
+        )
+    );
+}
+
+/// Al sacar algo por primera vez, el contenedor se abre como con el menú. Los cuerpos no tienen tapa.
+fn abrir_tapa(e: &mut Engine, de: u32) {
+    let quien = identidad(e, de);
+    if quien == 0
+        || cell_refs::object_refr::is_actor(e, de)
+        || con_estado(|s| s.abierto.cual() == quien)
+        || estado_de(e, de) != CERRADA
+    {
+        return;
+    }
+    // Antes de moverla: sin animación, el juego avisa enseguida que terminó.
+    con_estado(|s| s.abierto.abrir(quien));
+    sonar(e, de, true);
+    mover_tapa(e, de);
+}
+
+/// Cierra la que quedó abierta si ya no se mira (`mira`, 0: nada).
+fn cerrar_tapa(e: &mut Engine, mira: u32) {
+    let cual = con_estado(|s| s.abierto.cual());
+    if cual == 0 {
+        return;
+    }
+    if cual == identidad(e, mira) {
+        // Se volvió a mirar antes de que terminara de abrirse: sigue abierta.
+        con_estado(|s| s.abierto.irse(cual, ABRIENDO));
+        return;
+    }
+    // Por el identificador: tras una carga o un viaje el puntero ya no vale.
+    let referencia = typed_call!(forms::FAMILY, 0x0048_39c0, forms::tesform::form_by_id(e, cual));
+    if referencia == 0 {
+        con_estado(|s| s.abierto.soltar());
+        return;
+    }
+    let estado = estado_de(e, referencia);
+    if con_estado(|s| s.abierto.irse(0, estado)).is_some() {
+        sonar(e, referencia, false);
+        mover_tapa(e, referencia);
+    }
+}
+
+/// El juego avisa que `referencia` terminó de abrirse: verdadero si fue el saqueo rápido y no va su menú.
+pub(crate) fn se_abrio(e: &mut Engine, referencia: u32) -> bool {
+    let quien = identidad(e, referencia);
+    let fue = con_estado(|s| s.abierto.termino(quien));
+    if fue.cerrar {
+        sonar(e, referencia, false);
+        mover_tapa(e, referencia);
+    }
+    fue.es_nuestra
+}
+
+/// Saca y deja la lista al día.
+fn sacar_y_releer(e: &mut Engine, mut lista: Lista, ficha: Option<u32>) -> Lista {
+    abrir_tapa(e, lista.de);
     sacar(e, lista.de, ficha);
     lista.cambiar(leer(e, lista.de));
     let queda = !lista.filas.is_empty();
@@ -296,7 +394,7 @@ fn sacar_y_releer(e: &mut Engine, mut lista: Lista, ficha: Option<u32>) -> Optio
             s.vaciado = VACIADO;
         }
     });
-    queda.then_some(lista)
+    lista
 }
 
 /// El botón de activar sobre `referencia`: verdadero si fue para la lista.
@@ -311,10 +409,18 @@ pub(super) fn activar(e: &mut Engine, referencia: u32) -> bool {
     });
     let Some(lista) = lista else { return recien };
     let ficha = lista.elegida();
-    if ficha.is_some() {
-        let lista = sacar_y_releer(e, lista, ficha);
-        con_estado(|s| s.lista = lista);
+    if ficha.is_none() {
+        // Vacío: el botón abre el menú, para dejar algo.
+        con_estado(|s| {
+            s.lista = Some(lista);
+            if !recien {
+                s.abierto.soltar();
+            }
+        });
+        return recien;
     }
+    let lista = sacar_y_releer(e, lista, ficha);
+    con_estado(|s| s.lista = Some(lista));
     true
 }
 
@@ -328,12 +434,16 @@ pub(super) fn cada_cuadro(e: &mut Engine, jugador: u32, delta: f32) {
         if habia {
             botin::publicar(None);
             botin::tapar(0);
+            mostrar_cartel(e);
         }
+        cerrar_tapa(e, 0);
         return;
     }
     let apretados = botones_del_mando(e);
     let clave = if se_puede(e, Ptr::<PlayerCharacter>::new(jugador)) { mirado(e) } else { 0 };
+    let mut se_veia = false;
     let (mut lista, leer_de_nuevo) = con_estado(|s| {
+        se_veia = s.lista.is_some();
         s.vaciado = (s.vaciado - delta).max(0.0);
         s.falta -= delta;
         let otra = s.clave != clave;
@@ -370,8 +480,10 @@ pub(super) fn cada_cuadro(e: &mut Engine, jugador: u32, delta: f32) {
     if let Some(mut l) = lista.take() {
         lista = match l.cuadro(apretados, todo, delta) {
             Orden::Nada => Some(l),
-            Orden::Todo => sacar_y_releer(e, l, None),
+            Orden::Todo => Some(sacar_y_releer(e, l, None)),
             Orden::Abrir => {
+                // Desde acá es del juego: muestra su menú y después la cierra.
+                con_estado(|s| s.abierto.soltar());
                 typed_call!(
                     crate::interface::FAMILY,
                     0x0070_62e0,
@@ -398,8 +510,15 @@ pub(super) fn cada_cuadro(e: &mut Engine, jugador: u32, delta: f32) {
             }
         };
     }
+    cerrar_tapa(e, lista.as_ref().map_or(0, |l| l.de));
+    if lista.is_some() {
+        crate::interface::hud_main_menu::esconder_lo_mirado(e);
+    } else if se_veia && clave != 0 {
+        mostrar_cartel(e);
+    }
     botin::publicar(lista.as_ref().map(|l| l.texto(botin::rotulos(), boton, todo)));
-    let suyos = (ARRIBA | ABAJO | DERECHA | todo) & !boton;
+    let con_algo = lista.as_ref().is_some_and(|l| !l.filas.is_empty());
+    let suyos = (if con_algo { ARRIBA | ABAJO | DERECHA | todo } else { DERECHA }) & !boton;
     let tapa = con_estado(|s| {
         s.tapa = botin::tapa(lista.is_some(), suyos, s.tapa, apretados);
         s.lista = lista;

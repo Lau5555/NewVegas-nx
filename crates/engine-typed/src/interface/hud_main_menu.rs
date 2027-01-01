@@ -1405,8 +1405,24 @@ fn set_info_item_details(
     true
 }
 
+/// Los textos de lo que se mira: el botón, el nombre, el peso y el valor.
+const INFO_TILES: [u32; 9] = [0x9c, 0xa8, 0xac, 0xb0, 0xb4, 0xb8, 0xbc, 0xc0, 0xc4];
+
+/// No es del juego: esconde esos textos mientras el saqueo rápido muestra los suyos.
+pub(crate) fn esconder_lo_mirado(e: &mut Engine) {
+    if current_hud(e) == 0 {
+        return;
+    }
+    for offset in INFO_TILES {
+        let tile = hud_field(e, offset);
+        if tile != 0 && hud_float(e, tile, 0xfa3) != 0.0 {
+            hud_trait(e, tile, 0xfa3, 0);
+        }
+    }
+}
+
 fn clear_info_target_tiles(e: &mut Engine) -> bool {
-    for offset in [0x9c_u32, 0xa8, 0xac, 0xb0, 0xb4, 0xb8, 0xbc, 0xc0, 0xc4] {
+    for offset in INFO_TILES {
         let target_tile = hud_field(e, offset);
         hud_trait(e, target_tile, 0xfa3, 0);
     }

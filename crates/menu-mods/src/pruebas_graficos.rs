@@ -22,7 +22,13 @@ const PANEL: Panel = Panel {
     pagina: PaginaPropia::Graficos,
     disponible: || true,
     filas: |es| {
-        let fila = |id, grupo, texto, valores| Fila { id, grupo, texto, valores };
+        let fila = |id, grupo, texto, valores| Fila {
+            id,
+            grupo,
+            texto,
+            valores,
+            explica: ["", "Lo que hace."][usize::from(id == 1)],
+        };
         vec![
             fila(0, Some("RENDIMIENTO"), if es { "Perfil" } else { "Profile" }, vec!["Switch", "PC"]),
             fila(1, Some("SOMBRAS"), "Sombra", vec!["OFF", "ON"]),
@@ -349,4 +355,28 @@ fn las_dos_paginas_no_se_mezclan() {
     let menu = p.menu;
     assert!(!p.s.clic_graficos(&mut p.e, menu, CLIC_SUBIR, &PANEL, Instant::now()));
     assert!(p.s.clic_graficos(&mut p.e, menu, CLIC_SUBIR, &OTRA, Instant::now()));
+}
+
+#[test]
+fn al_pie_se_explica_la_elegida_y_al_salir_queda_como_estaba() {
+    let mut p = abierta("gra-pie", [0, 0, 0]);
+    let version = p.e.mem.u32(p.menu + VERSION);
+    assert_ne!(version, 0);
+    for (rasgo, valor) in [(Y, 900), (ANCHO_DEL_TEXTO, 77), (ALTO, 90)] {
+        p.m.borrow_mut().numeros.insert((version, rasgo), valor);
+    }
+    let sombra = p.s.graficos[0].renglones[1].tile;
+    p.pasan(0);
+    assert_eq!(p.numero(version, ANCHO_DEL_TEXTO), 77, "la primera no dice nada");
+    p.m.borrow_mut().resaltada = sombra;
+    p.pasan(0);
+    assert_eq!(p.m.borrow().textos[&(version, STRING)], b"Lo que hace.");
+    assert_eq!((p.numero(version, VISIBLE), p.numero(version, ANCHO_DEL_TEXTO)), (1, ANCHO_DEL_PIE));
+    assert_eq!(p.numero(version, Y), 900 - (90 - RENGLON_DEL_PIE));
+    p.pasan(0);
+    assert_eq!(p.numero(version, Y), 900 - (90 - RENGLON_DEL_PIE), "no sigue subiendo");
+    p.vuelve();
+    assert_eq!((p.numero(version, VISIBLE), p.numero(version, FONT)), (0, LETRA_VERSION));
+    assert_eq!((p.numero(version, Y), p.numero(version, ANCHO_DEL_TEXTO)), (900, 77));
+    assert!(p.s.graficos[0].pie.is_none());
 }

@@ -507,7 +507,7 @@ fn reticle_layout(
 }
 
 /// Los quads del panel ([`panel`]) como mucho: velo, borde, recuadro, cabecera, barra de la fila
-/// elegida y uno por línea de texto (cada una con su color).
+/// elegida, raya del pie (en lugar del velo) y uno por línea de texto (cada una con su color).
 const PANEL_QUADS: usize = 5 + panel::LINES;
 
 /// A qué tamaño va un texto de `cols` por `lines` celdas en una ventana: cuántas veces la celda se
@@ -537,6 +537,8 @@ pub(crate) enum Sitio {
     Esquina,
     /// A la derecha de la mira, sin taparla.
     AlLado,
+    /// Lo mismo, con la letra más grande y aire entre renglones, título y pie.
+    Amplio,
 }
 
 /// Los quads del panel: `styles` es la marca de cada línea ([`panel::style`]), `text` el tamaño en
@@ -550,13 +552,22 @@ fn panel_layout(
     let (fw, fh) = (width.max(1) as f32, height.max(1) as f32);
     let n = styles.len().max(1) as f32;
     let line = th / n;
-    let pad = (line * 0.6).min((fw - tw) / 2.0).min((fh - th) / 2.0).max(0.0);
+    let amplio = sitio == Sitio::Amplio;
+    let (paso, aire, margen) = if amplio { (line * 1.3, line * 0.6, 1.0) } else { (line, 0.0, 0.6) };
+    let pie = styles.iter().position(|&c| c == panel::DIM).filter(|_| amplio);
+    // Dónde empieza cada renglón, contando el aire tras el título y antes del pie.
+    let baja = |i: usize| {
+        let huecos = u8::from(i > 0) + u8::from(pie.is_some_and(|p| i >= p));
+        i as f32 * paso + f32::from(huecos) * aire
+    };
+    let th = if amplio { baja(styles.len().max(1) - 1) + line } else { th };
+    let pad = (line * margen).min((fw - tw) / 2.0).min((fh - th) / 2.0).max(0.0);
     let medio = ((fh - th) / 2.0).max(0.0).floor();
     let (x, y) = match sitio {
         // A la altura del contador de FPS, que va en la otra esquina.
         Sitio::Esquina => ((pad + line * 0.7).floor(), (pad + line * 0.7).floor()),
         Sitio::Centro => (((fw - tw) / 2.0).max(0.0).floor(), medio),
-        Sitio::AlLado => ((fw * 0.57 + pad).min(fw - tw - pad - 2.0).max(0.0).floor(), medio),
+        Sitio::AlLado | Sitio::Amplio => ((fw * 0.57 + pad).min(fw - tw - pad - 2.0).max(0.0).floor(), medio),
     };
     let mut out = Vec::with_capacity(PANEL_QUADS);
     let mut quad = |[x, y, w, h]: [f32; 4], uv: [f32; 4], colour: [f32; 4]| {
@@ -581,7 +592,12 @@ fn panel_layout(
     quad([bx, y - pad, bw, pad + line * if sitio == Sitio::Centro { 2.2 } else { 1.2 }], FLAT, [0.13, 0.11, 0.07, 1.0]);
     if let Some(i) = styles.iter().position(|&c| c == '>') {
         // La letra ocupa 7 de los 8 píxeles de la celda: la barra sube medio para quedar centrada.
-        quad([bx, y + (i as f32 - 0.06) * line, bw, line], FLAT, [0.42, 0.28, 0.06, 1.0]);
+        let sobra = (paso - line) / 2.0;
+        quad([bx, y + baja(i) - 0.06 * line - sobra, bw, paso], FLAT, [0.42, 0.28, 0.06, 1.0]);
+    }
+    if let Some(p) = pie {
+        let alto = (line * 0.08).max(1.0).floor();
+        quad([x, (y + baja(p) - aire * 0.7).floor(), tw, alto], FLAT, [0.85, 0.60, 0.20, 0.55]);
     }
     for (i, &style) in styles.iter().enumerate().take(panel::LINES) {
         let colour = match style {
@@ -591,7 +607,7 @@ fn panel_layout(
             '>' => [1.0, 1.0, 1.0, 1.0],
             _ => [0.88, 0.90, 0.88, 1.0],
         };
-        quad([x, y + i as f32 * line, tw, line], [0.0, i as f32 / n, 1.0, 1.0 / n], colour);
+        quad([x, y + baja(i), tw, line], [0.0, i as f32 / n, 1.0, 1.0 / n], colour);
     }
     out
 }
@@ -916,6 +932,11 @@ impl Overlay {
         let cols = plain.lines().map(|l| l.chars().count()).max().unwrap_or(0) as u32;
         let (raster, stretch) = if sitio == Sitio::Centro {
             panel_scale((cols, styles.len() as u32), (width, height))
+        } else if sitio == Sitio::Amplio {
+            // Un cuarto más grande; lo que no es entero se achica desde el de arriba, sin dientes.
+            let quiere = height as f32 / 288.0;
+            let entero = quiere.ceil().max(1.0);
+            (entero as u32, quiere / entero)
         } else {
             whole_scale(height as f32 / 360.0)
         };

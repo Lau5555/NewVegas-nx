@@ -4464,6 +4464,10 @@ pub fn tes_object_cont_handle_open_finish(e: &mut Engine, _this: Ptr, reference:
     if reference.is_null() || actor.addr() != e.mem.u32(PLAYER) {
         return;
     }
+    // La abrió el saqueo rápido: se ve la tapa, pero no va el menú.
+    if crate::ai::botin::se_abrio(e, reference.addr()) {
+        return;
+    }
     engine_core::typed_call!(crate::interface::FAMILY, 0x0070_9470, crate::interface::interface_cpp_p2::interface_queue_menu_create(e, 1u32, crate::word_as(reference), 0u32, 0u32, 1u32); words 1u32, reference, 0u32, 0u32, 1u32; unused 0u32);
     engine_core::typed_call!(
         crate::forms::FAMILY,

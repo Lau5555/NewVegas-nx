@@ -1,4 +1,5 @@
 //! La página «Comodidad» y las frases de sus avisos. Los valores son de `mando_mano::comodidad`.
+use crate::explicaciones;
 use crate::graficos::Fila;
 use idiomas::Lengua;
 use mando_mano::botin::{self, Rotulos};
@@ -25,7 +26,15 @@ struct Frases {
 
 /// Las filas de cada grupo, como se ven.
 const GRUPOS: [&[Opcion]; 7] = [
-    &[Opcion::Tactil, Opcion::Repetir, Opcion::Esquina, Opcion::Botin, Opcion::SaltearVistos],
+    &[
+        Opcion::Tactil,
+        Opcion::Repetir,
+        Opcion::Esquina,
+        Opcion::Botin,
+        Opcion::BotinAmplio,
+        Opcion::SaltearVistos,
+        Opcion::Explicar,
+    ],
     &[Opcion::Rotar, Opcion::CadaTanto, Opcion::GuardarBateria],
     &[Opcion::Zurdos, Opcion::PausaReposo, Opcion::PausaMando, Opcion::Buscar],
     &[
@@ -71,6 +80,7 @@ fn filas(f: &'static Frases) -> Vec<Fila> {
             Opcion::Destellos => f.destellos.to_vec(),
             _ => f.no_si.to_vec(),
         },
+        explica: explicaciones::en(&explicaciones::COMODIDAD[o as usize], idiomas::lengua()),
     };
     GRUPOS.iter().enumerate().flat_map(|(g, ids)| ids.iter().map(move |&o| fila(g, o))).collect()
 }
@@ -100,14 +110,14 @@ pub fn elegir_comodidad(id: usize, valor: usize) {
 
 /// Las palabras del saqueo rápido, en el idioma de ahora.
 pub fn rotular_botin() {
-    let [sacar, robar, todo, abrir] = match idiomas::lengua() {
-        Some(Lengua::Espanol) => ["Sacar", "Robar", "(mantener) Todo", "Derecha: abrir"],
-        Some(Lengua::Frances) => ["Prendre", "Voler", "(maintenir) Tout", "Droite : ouvrir"],
-        Some(Lengua::Italiano) => ["Prendi", "Ruba", "(tieni) Tutto", "Destra: apri"],
-        Some(Lengua::Aleman) => ["Nehmen", "Stehlen", "(halten) Alles", "Rechts: öffnen"],
-        _ => ["Take", "Steal", "(hold) All", "Right: Open"],
+    let [sacar, robar, todo, abrir, vacio] = match idiomas::lengua() {
+        Some(Lengua::Espanol) => ["Sacar", "Robar", "(mantener) Todo", "Derecha: abrir", "Vacío"],
+        Some(Lengua::Frances) => ["Prendre", "Voler", "(maintenir) Tout", "Droite : ouvrir", "Vide"],
+        Some(Lengua::Italiano) => ["Prendi", "Ruba", "(tieni) Tutto", "Destra: apri", "Vuoto"],
+        Some(Lengua::Aleman) => ["Nehmen", "Stehlen", "(halten) Alles", "Rechts: öffnen", "Leer"],
+        _ => ["Take", "Steal", "(hold) All", "Right: Open", "Empty"],
     };
-    botin::rotular(Rotulos { sacar, robar, todo, abrir });
+    botin::rotular(Rotulos { sacar, robar, todo, abrir, vacio });
 }
 
 pub fn aviso_de_bateria(queda: u32) -> String {
@@ -174,6 +184,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Vida y PA si hacen falta",
                 "Saltear videos ya vistos",
                 "Novedades al actualizar",
+                "Saqueo rápido amplio",
+                "Explicar cada opción",
                 "Buscar el mando (vibra)",
                 "Ver últimos mensajes",
                 "Reportar un problema",
@@ -232,6 +244,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Vie et PA si nécessaire",
                 "Passer les vidéos déjà vues",
                 "Nouveautés de la version",
+                "Butin rapide agrandi",
+                "Expliquer les options",
                 "Trouver manette (vibre)",
                 "Voir derniers messages",
                 "Signaler un problème",
@@ -290,6 +304,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Vita e PA se servono",
                 "Salta i video già visti",
                 "Novità della versione",
+                "Saccheggio rapido ampio",
+                "Spiega ogni opzione",
                 "Trova controller (vibra)",
                 "Ultimi messaggi",
                 "Segnala un problema",
@@ -348,6 +364,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "TP und AP nur bei Bedarf",
                 "Gesehene Videos auslassen",
                 "Neuheiten der Version",
+                "Schnelles Plündern groß",
+                "Optionen erklären",
                 "Controller suchen (vibr.)",
                 "Letzte Meldungen zeigen",
                 "Problem melden",
@@ -406,6 +424,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "HP and AP Only When Needed",
                 "Skip Videos Already Seen",
                 "What's New After Updates",
+                "Roomier quick loot",
+                "Explain each option",
                 "Find Controller (Rumble)",
                 "Show Recent Messages",
                 "Report a Problem",

@@ -20,6 +20,7 @@ pub mod comodidad;
 pub mod controles;
 pub mod dedos;
 pub mod gestos;
+pub mod luz;
 pub mod maneras;
 pub mod mensajes;
 pub mod opciones;

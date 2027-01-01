@@ -50,6 +50,8 @@ pub struct Rotulos {
     pub todo: &'static str,
     /// Cruceta derecha: el menú completo.
     pub abrir: &'static str,
+    /// En lugar de las filas, cuando no hay nada.
+    pub vacio: &'static str,
 }
 
 static ROTULOS: Mutex<Rotulos> = Mutex::new(Rotulos {
@@ -57,6 +59,7 @@ static ROTULOS: Mutex<Rotulos> = Mutex::new(Rotulos {
     robar: "Steal",
     todo: "(hold) All",
     abrir: "Right: Open",
+    vacio: "Empty",
 });
 static ACTUAL: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 static TAPADOS: AtomicU32 = AtomicU32::new(0);
@@ -122,6 +125,68 @@ pub fn boton(mascara: u32) -> &'static str {
     }
 }
 
+/// Cómo está un contenedor, como lo dice el juego (`BGSOpenCloseForm::GetOpenState`).
+pub const ABIERTA: u32 = 1;
+pub const ABRIENDO: u32 = 2;
+pub const CERRADA: u32 = 3;
+
+/// Lo que pasó al terminar de abrirse una tapa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Termino {
+    /// La abrió el saqueo rápido: no va el menú del juego.
+    pub es_nuestra: bool,
+    /// Ya no se la mira: se cierra enseguida.
+    pub cerrar: bool,
+}
+
+/// El contenedor que abrió el saqueo rápido, por su identificador: queda abierto hasta que se lo deja de mirar.
+#[derive(Debug, Default)]
+pub struct Tapa {
+    cual: u32,
+    cerrar: bool,
+}
+
+impl Tapa {
+    pub const fn ninguna() -> Self {
+        Self { cual: 0, cerrar: false }
+    }
+
+    pub fn cual(&self) -> u32 {
+        self.cual
+    }
+
+    pub fn abrir(&mut self, cual: u32) {
+        *self = Self { cual, cerrar: false };
+    }
+
+    pub fn soltar(&mut self) {
+        *self = Self::ninguna();
+    }
+
+    /// Un cuadro mirando `mira` con la tapa en `estado`: la que hay que cerrar ahora.
+    pub fn irse(&mut self, mira: u32, estado: u32) -> Option<u32> {
+        if self.cual == 0 {
+            return None;
+        }
+        self.cerrar = mira != self.cual;
+        if !self.cerrar || estado == ABRIENDO {
+            return None;
+        }
+        let cual = self.cual;
+        self.soltar();
+        (estado == ABIERTA).then_some(cual)
+    }
+
+    pub fn termino(&mut self, cual: u32) -> Termino {
+        let es_nuestra = cual != 0 && cual == self.cual;
+        let cerrar = es_nuestra && self.cerrar;
+        if cerrar {
+            self.soltar();
+        }
+        Termino { es_nuestra, cerrar }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lista {
     /// Lo que se mira, y de dónde se saca: un montón de ceniza guarda lo del cuerpo.
@@ -183,7 +248,7 @@ impl Lista {
             self.lleva += delta;
         }
         self.antes = botones;
-        if antes < MANTENER && self.lleva >= MANTENER {
+        if antes < MANTENER && self.lleva >= MANTENER && !self.filas.is_empty() {
             Orden::Todo
         } else if nuevos & DERECHA != 0 {
             Orden::Abrir
@@ -214,6 +279,10 @@ impl Lista {
             if f.cantidad > 1 {
                 t += &format!(" ({})", f.cantidad);
             }
+        }
+        if n == 0 {
+            t += &format!("\n  {}\n{PIE}{}", r.vacio, r.abrir);
+            return t;
         }
         let sacar = if self.robo { r.robar } else { r.sacar };
         t += &format!("\n{PIE}{} {sacar}  {} {}\n{PIE}{}", boton(activar), boton(todo), r.todo, r.abrir);
@@ -341,5 +410,41 @@ mod pruebas {
     fn los_textos_del_juego_se_leen_en_su_codificacion() {
         assert_eq!(leido(b"Ca\xf1\xf3n \x93A\x94 d\x92or "), "Cañón \"A\" d'or");
         assert_eq!(leido(b"\x01 "), "");
+    }
+
+    #[test]
+    fn lo_vacio_se_ve_y_solo_ofrece_abrir() {
+        let mut l = Lista::nueva(1, 1, "Caja".into(), false, Vec::new(), 0);
+        let t = l.texto(rotulos(), 0x1000, TODO);
+        assert_eq!(t.lines().count(), 3);
+        assert!(t.contains(rotulos().vacio) && t.contains(rotulos().abrir) && !t.contains(rotulos().sacar));
+        assert_eq!(l.elegida(), None);
+        l.cuadro(0, TODO, 0.01);
+        assert_eq!(l.cuadro(TODO, TODO, 1.0), Orden::Nada);
+        assert_eq!(l.cuadro(ABAJO, TODO, 0.01), Orden::Nada);
+        assert_eq!(l.cuadro(DERECHA, TODO, 0.01), Orden::Abrir);
+    }
+
+    #[test]
+    fn la_tapa_se_cierra_al_irse_aunque_se_este_abriendo() {
+        let mut t = Tapa::default();
+        assert!(!t.termino(7).es_nuestra);
+        t.abrir(7);
+        assert_eq!(t.irse(7, ABIERTA), None);
+        assert_eq!(t.termino(7), Termino { es_nuestra: true, cerrar: false });
+        assert_eq!(t.irse(0, ABIERTA), Some(7));
+        assert!(!t.termino(7).es_nuestra);
+        t.abrir(7);
+        assert_eq!(t.irse(9, ABRIENDO), None);
+        assert!(!t.termino(8).es_nuestra);
+        assert_eq!(t.termino(7), Termino { es_nuestra: true, cerrar: true });
+        assert_eq!(t.cual(), 0);
+        t.abrir(7);
+        t.irse(0, ABRIENDO);
+        t.irse(7, ABRIENDO);
+        assert!(!t.termino(7).cerrar);
+        t.abrir(7);
+        t.soltar();
+        assert!(!t.termino(7).es_nuestra);
     }
 }

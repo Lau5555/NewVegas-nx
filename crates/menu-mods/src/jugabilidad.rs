@@ -66,8 +66,9 @@ const RECARGAR: usize = 58;
 const FUNDAS: usize = 59;
 const SUJETAR: usize = 60;
 const APUNIALAR: usize = 61;
+const LUZ_PIPBOY: usize = 62;
 /// Cuántas filas hay.
-const FILAS: usize = 62;
+const FILAS: usize = 63;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
@@ -75,8 +76,8 @@ const GRUPOS: [&[usize]; 12] = [
     &[APUNTAR, SENSIBILIDAD, GIRAR],
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
     &[
-        LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR,
-        SUJETAR, DERRIBAR, RECARGAR, FUNDAS,
+        LADEO, AVANCE, ESTIRAR, RECORTAR, CERRAR_MANO, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, LUZ_PIPBOY, ESTIMULANTE,
+        EQUIPAR, SUJETAR, DERRIBAR, RECARGAR, FUNDAS,
     ],
     &[GOLPES, GOLPE_VISIBLE, ESFUERZO, HOJA, APUNIALAR, ATRAVESAR, MAZO, PESO, BLOQUEAR, CULATAZO, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
@@ -228,6 +229,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Fundas: cadera y hombro",
                 "Sujetar personas con ZL",
                 "Apuñalar con la punta",
+                "Luz del Pip-Boy en el brazo",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -331,6 +333,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Étuis : hanche et épaule",
                 "Retenir quelqu'un avec ZL",
                 "Poignarder avec la pointe",
+                "Lumière du Pip-Boy au bras",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -434,6 +437,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Fondine: fianco e spalla",
                 "Trattieni persone con ZL",
                 "Pugnalare di punta",
+                "Luce Pip-Boy sul braccio",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -537,6 +541,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Holster: Hüfte, Schulter",
                 "Personen mit ZL festhalten",
                 "Mit der Spitze zustechen",
+                "Pip-Boy-Licht am Arm",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -640,6 +645,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Hip and Shoulder Holsters",
                 "Hold people with ZL",
                 "Stab with the point",
+                "Pip-Boy light on the arm",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -701,6 +707,7 @@ fn filas(con_sensor: bool, f: &'static Frases) -> Vec<Fila> {
             AL_APUNTAR => f.donde.to_vec(),
             _ => f.no_si.to_vec(),
         },
+        explica: explicaciones::en(&explicaciones::TWEAKS[id], idiomas::lengua()),
     };
     let todas = GRUPOS.iter().enumerate().flat_map(|(grupo, ids)| ids.iter().map(move |&id| (grupo, id)));
     todas.filter(|(_, id)| con_sensor || SIN_SENSOR.contains(id)).map(|(grupo, id)| fila(grupo, id)).collect()
@@ -775,6 +782,7 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         GOLPE_VISIBLE => a.golpe_visible.into(),
         HOJA => a.hoja.into(),
         APUNIALAR => a.apunialar.into(),
+        LUZ_PIPBOY => a.luz_pipboy.into(),
         MAZO => a.mazo.into(),
         MATERIALES => a.materiales.into(),
         PESO => a.peso.into(),
@@ -853,6 +861,7 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         GOLPE_VISIBLE => ajuste(|a, n| a.golpe_visible = n != 0),
         HOJA => ajuste(|a, n| a.hoja = n != 0),
         APUNIALAR => ajuste(|a, n| a.apunialar = n != 0),
+        LUZ_PIPBOY => ajuste(|a, n| a.luz_pipboy = n != 0),
         MAZO => ajuste(|a, n| a.mazo = n != 0),
         MATERIALES => ajuste(|a, n| a.materiales = n != 0),
         PESO => ajuste(|a, n| a.peso = n != 0),

@@ -52,16 +52,18 @@ const VIBRACION: usize = 44;
 const ESTIRAR: usize = 45;
 const SIN_SANGRE: usize = 46;
 const ROPA: usize = 47;
+const RECORTAR: usize = 48;
+const TIRO: usize = 49;
 /// Cuántas filas hay.
-const FILAS: usize = 48;
+const FILAS: usize = 50;
 
 /// La página en orden, un renglón por grupo: primero cómo se apunta, después lo que se hace con las manos,
 /// lo que va con botones y lo que se ve. Los números no cambian al mover una fila.
 const GRUPOS: [&[usize]; 12] = [
     &[APUNTAR, SENSIBILIDAD, GIRAR],
     &[CUANDO, MIRA_VISTA, VERTICAL, INVERTIR, GIRO],
-    &[LADEO, AVANCE, ESTIRAR, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR, DERRIBAR],
-    &[GOLPES, ESFUERZO, ATRAVESAR, LANZAR],
+    &[LADEO, AVANCE, ESTIRAR, RECORTAR, DOS_MANOS, DOS_MANOS_PRECISA, PIPBOY, ESTIMULANTE, EQUIPAR, DERRIBAR],
+    &[GOLPES, ESFUERZO, ATRAVESAR, LANZAR, TIRO],
     &[SL_SR, 16, 17, 18, 19, 20, 21, 22, ULTIMO_BOTON],
     &[GRANADA, ARROJABLE],
     &[RUEDA, LADOS, LADOS + 1, ULTIMO_LADO, RUEDA_LENTA],
@@ -194,6 +196,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Estirar el brazo",
                 "Sin sangre ni mutilaciones",
                 "Ropa en lugar de lencería",
+                "Brazos sólo hasta el codo",
+                "Fuerza al lanzar",
             ],
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
@@ -282,6 +286,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Tendre le bras",
                 "Sans effusion de sang",
                 "Tenues moins légères",
+                "Bras au coude",
+                "Force de lancer",
             ],
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
@@ -370,6 +376,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Allungare il braccio",
                 "Senza sangue",
                 "Abiti al posto di lingerie",
+                "Braccia fino al gomito",
+                "Forza di lancio",
             ],
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
@@ -458,6 +466,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Arm ausstrecken",
                 "Ohne Blut",
                 "Kleidung statt Dessous",
+                "Arme nur bis zum Ellbogen",
+                "Wurfkraft",
             ],
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
@@ -546,6 +556,8 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
                 "Stretch the Arm",
                 "No Blood or Gore",
                 "Modest Clothing",
+                "Arms Only to the Elbow",
+                "Throw Strength",
             ],
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
@@ -597,7 +609,7 @@ fn filas(con_sensor: bool, f: &'static Frases) -> Vec<Fila> {
             LADOS..=ULTIMO_LADO => f.lados.to_vec(),
             CORRER_VELOCIDAD => VELOCIDADES.to_vec(),
             CORRER_GASTO => f.gasto.to_vec(),
-            ESFUERZO => f.esfuerzo.to_vec(),
+            ESFUERZO | TIRO => f.esfuerzo.to_vec(),
             BOTONES..=ULTIMO_BOTON => f.acciones[..Accion::elegibles(boton(id).1).len()].to_vec(),
             ALTERNAR => f.zl.to_vec(),
             SUAVIZADO => f.suavizado.to_vec(),
@@ -673,6 +685,8 @@ pub fn estado_de_jugabilidad(id: usize) -> (usize, bool) {
         ESTIRAR => a.estirar.into(),
         SIN_SANGRE => a.sin_sangre.into(),
         ROPA => a.ropa.into(),
+        RECORTAR => a.recortar.into(),
+        TIRO => a.tiro.into(),
         _ => opciones::al_apuntar() as usize,
     };
     (valor, false)
@@ -737,6 +751,8 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         ESTIRAR => ajuste(|a, n| a.estirar = n != 0),
         SIN_SANGRE => ajuste(|a, n| a.sin_sangre = n != 0),
         ROPA => ajuste(|a, n| a.ropa = n != 0),
+        RECORTAR => ajuste(|a, n| a.recortar = n != 0),
+        TIRO => ajuste(|a, n| a.tiro = n.min(2)),
         _ => {}
     }
 }

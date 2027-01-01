@@ -64,8 +64,15 @@ const PEGANDO: f32 = 2.0;
 const TIRO_FUERTE: [f32; 2] = [4.0, 14.0];
 /// Con menos que esta parte no hubo gesto y la fuerza la pone el juego.
 const TIRO_MINIMO: f32 = 0.12;
+/// Un envión mediano también tiene que llegar lejos.
+const TIRO_CURVA: f32 = 0.7;
 /// Lo que tarda en olvidarse el envión, y lo que vale un tiro hasta que el arma sale de la mano.
 const ENVION_MS: f32 = 150.0;
+/// El dedo suelta antes que el brazo termine: lo más fuerte del envión puede venir después.
+const DESPUES_MS: f32 = 220.0;
+/// La mano apunta mientras está calma; echarla para atrás y tirar no cambian a dónde va.
+const CALMA: f32 = 1.0;
+const CALMA_MS: f32 = 200.0;
 const VIGENCIA_DEL_TIRO: Duration = Duration::from_secs(3);
 
 /// Qué lleva el jugador.
@@ -445,6 +452,12 @@ pub struct Derecha {
     gatillo: bool,
     apretado: bool,
     envion: f32,
+    /// Lo que queda para seguir midiendo después de soltar, y lo más fuerte que ya se avisó.
+    midiendo: f32,
+    avisado: f32,
+    /// A dónde apuntaba la mano antes del envión, y cuánto lleva calma.
+    blanco: Angulos,
+    calma: f32,
     acercada: bool,
     en_la_mira: bool,
     puesta: Angulos,
@@ -503,16 +516,35 @@ impl Derecha {
         corrio
     }
 
-    /// El envión con que se suelta una arrojadiza, de 0 a 1.
+    /// El envión con que se suelta una arrojadiza, de 0 a 1. Sale al soltar el gatillo y otra vez cada vez
+    /// que en lo que sigue del movimiento resulta más fuerte.
     fn soltada(&mut self, sacudida: f32, rapidez: f32, permitido: bool, ms: f32) -> Option<f32> {
         let antes = std::mem::replace(&mut self.apretado, self.gatillo && permitido);
-        if !antes && !self.apretado {
-            self.envion = 0.0;
+        if self.apretado {
+            (self.midiendo, self.avisado) = (DESPUES_MS, TIRO_MINIMO);
+        } else if !antes {
+            self.midiendo = (self.midiendo - ms).max(0.0);
+        }
+        if !permitido || !self.apretado && self.midiendo <= 0.0 {
+            (self.envion, self.midiendo) = (0.0, 0.0);
             return None;
         }
         let ahora = (sacudida / TIRO_FUERTE[0]).max(rapidez / TIRO_FUERTE[1]).min(1.0);
         self.envion = ahora.max(self.envion * (-ms / ENVION_MS).exp());
-        (permitido && !self.apretado && self.envion > TIRO_MINIMO).then_some(self.envion)
+        if self.apretado || self.envion <= self.avisado {
+            return None;
+        }
+        self.avisado = self.envion;
+        Some((self.envion.powf(TIRO_CURVA) * self.ajustes.alcance_del_tiro()).min(1.0))
+    }
+
+    /// A dónde va lo que se lanza: a donde la mano apuntaba al apretar el gatillo o, después, la última vez
+    /// que se quedó calma.
+    fn apuntar_el_tiro(&mut self, mano: Angulos, rapidez: f32, ms: f32) {
+        self.calma = if rapidez < CALMA { self.calma + ms } else { 0.0 };
+        if self.gatillo && (!self.apretado || self.calma >= CALMA_MS) {
+            self.blanco = mano;
+        }
     }
 
     pub fn paso(&mut self, muestra: &Muestra, ms: f32, recentrar: bool, arma: Arma) -> Option<Pasada> {
@@ -555,9 +587,10 @@ impl Derecha {
             if arma.dos_manos { PESADA } else { 1.0 },
             ms,
         );
+        self.apuntar_el_tiro(s.mano, rapidez, ms);
         let tiro = self.soltada(s.sacudida, rapidez, arma.arrojadiza && !arma.guardada, ms).map(|fuerza| {
-            // Al final del envión la mano ya mira para abajo: para arriba vale, para abajo no.
-            Tiro { hacia: [s.mano[0], s.mano[1].min(0.0)], fuerza }
+            // Para arriba vale; para abajo no, que caería a los pies.
+            Tiro { hacia: [self.blanco[0], self.blanco[1].min(0.0)], fuerza }
         });
         let pegando = (arma.suelta || arma.arrojadiza) && rapidez > PEGANDO;
         let mut pasada = Pasada {
@@ -1160,6 +1193,48 @@ mod pruebas {
         let (suave, fuerte) = (tirar(1.0, granada).unwrap(), tirar(3.0, granada).unwrap());
         assert!(suave > 0.1 && fuerte > suave * 2.0 && tirar(9.0, granada).unwrap() <= 1.0, "{suave} {fuerte}");
         assert_eq!((tirar(0.0, granada), tirar(3.0, Arma::default())), (None, None));
+    }
+
+    #[test]
+    fn el_envion_que_sigue_despues_de_soltar_tambien_cuenta() {
+        let granada = Arma { arrojadiza: true, otra_libre: true, ..Arma::default() };
+        let tiros = |hasta: usize, ajustes: Ajustes| {
+            let mut d = Derecha::default();
+            d.poner_ajustes(ajustes);
+            (0..120)
+                .filter_map(|n| {
+                    d.poner_gatillo((10..40).contains(&n));
+                    // Suelta en la lectura 40; el brazo sigue hasta `hasta`, cada vez más fuerte.
+                    let g = if (36..hasta).contains(&n) { 0.5 * (n - 35) as f32 } else { 0.0 };
+                    let p = d.paso(&empujada(g), 10.0, false, granada).unwrap();
+                    p.tiro.map(|t| (n, t.fuerza))
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = Ajustes::DE_FABRICA;
+        let (corto, largo) = (tiros(40, normal), tiros(48, normal));
+        assert_eq!((corto.len(), corto[0].0, largo[0].0), (1, 40, 40));
+        assert!(largo.windows(2).all(|p| p[1].1 >= p[0].1), "{largo:?}");
+        assert!(largo.last().unwrap().1 > corto[0].1 * 1.3, "{corto:?} {largo:?}");
+        assert!(largo.last().unwrap().0 < 40 + 24, "después ya no se mide: {largo:?}");
+        let (poca, mucha) =
+            (tiros(40, Ajustes { tiro: 0, ..normal }), tiros(40, Ajustes { tiro: 2, ..normal }));
+        assert!(poca[0].1 < corto[0].1 && corto[0].1 < mucha[0].1);
+    }
+
+    #[test]
+    fn lo_lanzado_va_a_donde_se_apuntaba_antes_del_envion() {
+        let mut d = Derecha { gatillo: true, ..Derecha::default() };
+        d.apuntar_el_tiro([0.2, -0.1], 0.0, 10.0);
+        assert_eq!(d.blanco, [0.2, -0.1]);
+        d.apretado = true;
+        // Para atrás, un instante quieta y adelante.
+        for (mano, rapidez, veces) in [([0.2, -0.9], 5.0, 10), ([0.2, -1.2], 0.2, 8), ([-0.4, 0.8], 12.0, 8)] {
+            (0..veces).for_each(|_| d.apuntar_el_tiro(mano, rapidez, 10.0));
+        }
+        assert_eq!(d.blanco, [0.2, -0.1]);
+        (0..25).for_each(|_| d.apuntar_el_tiro([0.5, 0.0], 0.3, 10.0));
+        assert_eq!(d.blanco, [0.5, 0.0]);
     }
 
     #[test]

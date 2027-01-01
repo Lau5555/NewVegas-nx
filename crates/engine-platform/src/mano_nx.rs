@@ -66,6 +66,7 @@ pub struct Sensor {
     clic: bool,
     anotadas: u32,
     posturas_anotadas: u32,
+    tiros_anotados: u32,
     acoples_anotados: u32,
 }
 
@@ -104,6 +105,7 @@ impl Sensor {
             clic: false,
             anotadas: 0,
             posturas_anotadas: 0,
+            tiros_anotados: 0,
             acoples_anotados: 0,
         })
     }
@@ -161,7 +163,8 @@ impl Sensor {
         let por_grado = mando_mano::opciones::por_grado();
         self.derecha.poner_sensibilidad(por_grado);
         self.izquierda.poner_sensibilidad(por_grado);
-        let gatillo = jugando && botones & ZR != 0;
+        // La granada rápida aprieta por el jugador: también se tira con el envión.
+        let gatillo = jugando && (botones & ZR != 0 || mando_mano::atajos::ataca(0));
         let apretado = std::mem::replace(&mut self.gatillo, gatillo);
         if gatillo && !apretado {
             // Empieza otro: el anterior ya no cuenta.
@@ -213,6 +216,10 @@ impl Sensor {
         gestos::publicar_golpes([pasada.golpe, otra.golpe]);
         if pasada.tiro.is_some() {
             gestos::publicar_tiro(pasada.tiro);
+            if self.tiros_anotados < 2 * ANOTACIONES {
+                self.tiros_anotados += 1;
+                anotar(&format!("[horizon] mano: {:.2?}", pasada.tiro));
+            }
         }
         Entrada {
             camara: pasada.camara,

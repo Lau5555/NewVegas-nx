@@ -86,6 +86,10 @@ pub struct Ajustes {
     pub correr_gasto: u8,
     /// Al agarrar o acercar la mano, el brazo se estira hasta ahí.
     pub estirar: bool,
+    /// El brazo se ve hasta un poco más allá del codo: ni hombros ni mangas en el medio.
+    pub recortar: bool,
+    /// Lo lejos que llega lo lanzado con el mismo envión: 0 poco, 1 normal, 2 mucho.
+    pub tiro: u8,
     /// Cada mano vibra por lo suyo: el disparo, el golpe recibido, la cerradura.
     pub vibracion: bool,
     /// Modo Seguro: ni sangre ni mutilaciones.
@@ -179,6 +183,8 @@ impl Ajustes {
         correr_velocidad: 1,
         correr_gasto: 2,
         estirar: true,
+        recortar: true,
+        tiro: 1,
         vibracion: true,
         sin_sangre: false,
         ropa: false,
@@ -187,6 +193,11 @@ impl Ajustes {
     /// Por cuánto se multiplica el envión que hace falta para pegar.
     pub(crate) fn dureza(self) -> f32 {
         [0.65, 1.0, 1.5][usize::from(self.esfuerzo.min(2))]
+    }
+
+    /// Por cuánto se multiplica la fuerza de lo lanzado.
+    pub(crate) fn alcance_del_tiro(self) -> f32 {
+        [0.65, 1.0, 1.6][usize::from(self.tiro.min(2))]
     }
 
     /// Cuántas veces más tarda el filtro del pulso.
@@ -232,6 +243,7 @@ impl Ajustes {
                 pipboy: false,
                 estimulante: false,
                 estirar: false,
+                recortar: false,
                 ..self
             };
         }
@@ -412,7 +424,7 @@ pub fn escribir() -> String {
         "simple={}\nvertical={}\ninvertir={}\ncuando={}\nmira_vista={}\ngiro={}\ngranada={}\narrojable={}\n\
          rueda={}\nflecha_izquierda={izquierda}\nflecha_derecha={derecha}\nflecha_abajo={abajo}\nrueda_lenta={}\n\
          correr={}\ncorrer_velocidad={}\ncorrer_gasto={}\n\
-         estirar={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
+         estirar={}\nrecortar={}\ntiro={}\nvibracion={}\nsin_sangre={}\nropa={}\n",
         u8::from(a.simple),
         a.vertical,
         u8::from(a.invertir),
@@ -427,6 +439,8 @@ pub fn escribir() -> String {
         a.correr_velocidad,
         a.correr_gasto,
         u8::from(a.estirar),
+        u8::from(a.recortar),
+        a.tiro,
         u8::from(a.vibracion),
         u8::from(a.sin_sangre),
         u8::from(a.ropa)
@@ -508,6 +522,8 @@ pub fn leer(texto: &str) {
             }
             "correr_gasto" => cambiar_ajustes(|a| a.correr_gasto = n.min(3)),
             "estirar" => cambiar_ajustes(|a| a.estirar = n != 0),
+            "recortar" => cambiar_ajustes(|a| a.recortar = n != 0),
+            "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),
             "vibracion" => cambiar_ajustes(|a| a.vibracion = n != 0),
             "sin_sangre" => cambiar_ajustes(|a| a.sin_sangre = n != 0),
             "ropa" => cambiar_ajustes(|a| a.ropa = n != 0),
@@ -578,6 +594,8 @@ mod pruebas {
             correr_velocidad: 4,
             correr_gasto: 0,
             estirar: false,
+            recortar: false,
+            tiro: 2,
             vibracion: false,
             sin_sangre: true,
             ropa: true,

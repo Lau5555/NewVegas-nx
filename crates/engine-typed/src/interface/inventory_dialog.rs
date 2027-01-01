@@ -8798,6 +8798,11 @@ pub fn inventory_menu_do_gamepad(
 
 // Typed from 007824e0
 pub fn inventory_menu_sort_func(e: &mut Engine, a: u32, b: u32) -> i32 {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario) {
+        if let Some(orden) = mando_mano::inventario::comparar(a, b) {
+            return orden;
+        }
+    }
     if e.mem.u32(a + 4) == 0 {
         return 1;
     }

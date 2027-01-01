@@ -2876,6 +2876,9 @@ pub fn inventory_menu_save_page_state(e: &mut Engine) {
 
 // Typed from 007800c0
 pub fn inventory_menu_load_page_state(e: &mut Engine) {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario) {
+        mando_mano::inventario::nueva_lista();
+    }
     const INVENTORY_MENU: u32 = 0x011d_9ea4;
     const PAGE_STATES: u32 = 0x88;
     const VALUE: u32 = 8;

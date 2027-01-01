@@ -841,6 +841,9 @@ pub fn inventory_menu_save_page_state(e: &mut Engine) {
 /// `InventoryMenu::LoadPageState` (Xbox PDB, no arguments): restores the list
 /// (`007832e0`) from the current tab's page state, both words as floats.
 pub fn inventory_menu_load_page_state(e: &mut Engine) {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario) {
+        mando_mano::inventario::nueva_lista();
+    }
     let slot = page_slot(e);
     let state = me(e).wrapping_add(PAGE_STATES + 8 * slot);
     let scroll = x87_store32(f64::from(e.mem.i32(state + 4)));
@@ -1614,6 +1617,11 @@ pub fn fn_00782470(e: &mut Engine, flag: u8) {
 /// +4): entries without an item last; by full name; equal names by health
 /// (higher first) and then worn first.
 pub fn inventory_menu_sort_func(e: &mut Engine, a: u32, b: u32) -> i32 {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario) {
+        if let Some(orden) = mando_mano::inventario::comparar(a, b) {
+            return orden;
+        }
+    }
     if e.mem.u32(a + 4) == 0 {
         return 1;
     }
@@ -1666,6 +1674,11 @@ pub fn inventory_menu_sort_func(e: &mut Engine, a: u32, b: u32) -> i32 {
 /// `0x1a`), 2 aid (`0x1d`, `0x2f`, `0x19`), 3 everything else, 4 ammunition
 /// (`0x29`) in the form list `010722f4`; another tab leaves it out.
 pub fn inventory_menu_filter_func(e: &mut Engine, item: u32) -> bool {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario)
+        && mando_mano::inventario::ocultar(item)
+    {
+        return true;
+    }
     if me(e) == 0 {
         return true;
     }
@@ -1717,6 +1730,11 @@ pub fn inventory_menu_filter_func(e: &mut Engine, item: u32) -> bool {
 /// Unnamed in the engine map (cdecl: item): true without an item, else
 /// whether its object's type is not `0x2e`.
 pub fn fn_00782810(e: &mut Engine, item: u32) -> bool {
+    if mando_mano::comodidad::puesta(mando_mano::comodidad::Opcion::Inventario)
+        && mando_mano::inventario::ocultar(item)
+    {
+        return true;
+    }
     if item == 0 {
         return true;
     }

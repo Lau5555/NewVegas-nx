@@ -1184,3 +1184,12 @@ Revisado el informe de búferes. bridge.c usa ranuras hasta 1 MiB y busca coinci
 NVSW_SUBIDAS_CUENTA=1 registra en la cola el origen real, tamaños, picos, liberaciones y destrucciones directas de intermedios. Conserva el mecanismo de vallas y el camino normal al apagarlo. Avisos ante fallos de lista o reserva, sin reintentar ni recuperar escrituras. Ver MEDIR-RUTA.md.
 
 Pasaron 31 pruebas de backend, 203 de render, 23 de guiones y un modelo C temporal con UBSan de las funciones modificadas y asignador simulado. Falta compilar el puente completo y las rutas Horizon, medir GPU, fragmentación y mayor tramo libre, y atribuir otros orígenes de destrucción. Sin CI ni consola. Próximo control en exterior, casino, pelea y cambios de celda.
+
+## Inventario del Pip-Boy · local/codex-inventario · b14303113
+
+Desde 621393397. Comodidad, apagado de fábrica. L3 ordena, R3 busca y mantenido borra. También arriba izquierda
+y derecha. Recientes por FormID durante la sesión. Referencia visual SkyUI (schlangster/skyui, sin licencia
+explícita localizada, sin copiar). Contenedores y comercio tienen filtros y valores distintos.
+Pasaron mando-mano 153 y menu-mods 67, incluida una lista simulada. Sin compilar el juego, CI ni consola.
+Sigue probar selección y scroll al reconstruir pilas, rueda, teclado y FPS con ayuda. El panel existente
+reserva memoria al dibujar mientras se ve. Revisar al integrar con los cambios de saqueo rápido.

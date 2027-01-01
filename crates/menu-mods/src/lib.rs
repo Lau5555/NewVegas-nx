@@ -23,6 +23,7 @@ mod explicaciones;
 mod graficos;
 mod idioma;
 mod inmersivo;
+pub mod inventario;
 mod jugabilidad;
 mod medidas;
 mod personajes;

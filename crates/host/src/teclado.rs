@@ -109,3 +109,18 @@ fn pantalla_quieta() -> bool {
     }
     false
 }
+
+/// Entre cuadros, con las mismas barreras y el mismo bloqueo del mando que TextEditMenu.
+pub(crate) fn buscar(titulo: &str, inicial: &str) -> Result<Option<String>, ()> {
+    if !activo() || nx::estado() != Estado::Libre || !pantalla_quieta() {
+        return Err(());
+    }
+    nx::poner(Estado::Teclado);
+    let resultado = nx::abrir(titulo, inicial, MAXIMO);
+    nx::poner(Estado::Libre);
+    match resultado {
+        Respuesta::Aceptado(s) => Ok(Some(s)),
+        Respuesta::Cancelado => Ok(None),
+        Respuesta::SinMemoria(_) | Respuesta::Fallo(_) => Err(()),
+    }
+}

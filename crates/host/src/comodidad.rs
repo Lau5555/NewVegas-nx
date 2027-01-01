@@ -78,6 +78,7 @@ struct Estado {
     sd_mirada: bool,
     reloj: Reloj,
     en_menu: bool,
+    inventario: menu_mods::inventario::Inventario,
     /// Cuándo se miró la hora; `None`, no se está viendo.
     hora: Option<Instant>,
     por_bateria: Bateria,
@@ -118,6 +119,7 @@ pub(crate) fn cuadro(e: &mut Engine) {
         sd_mirada: false,
         reloj: Reloj::default(),
         en_menu: false,
+        inventario: Default::default(),
         hora: None,
         por_bateria: Bateria::default(),
         calma: Calma::default(),
@@ -137,6 +139,13 @@ pub(crate) fn cuadro(e: &mut Engine) {
     }
     if donde == Screen::Menu {
         para_leer(e);
+        if puesta(Opcion::Inventario) && !d3d9_wgpu::frame_rate::panel::open() {
+            s.inventario.cuadro(e, crate::teclado::buscar);
+        } else if !puesta(Opcion::Inventario) {
+            s.inventario.cerrar();
+        }
+    } else if s.en_menu {
+        s.inventario.cerrar();
     }
     novedades(e, s);
     // En el V.A.T.S. los PA se ven siempre.

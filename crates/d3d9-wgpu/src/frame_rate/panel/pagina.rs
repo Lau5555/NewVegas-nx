@@ -49,8 +49,9 @@ pub(super) fn remember(chosen: &Chosen) {
 
 /// La letra del panel no tiene acentos y la del juego sí.
 fn accents(text: &str) -> String {
-    const WORDS: [(&str, &str); 10] = [
+    const WORDS: [(&str, &str); 11] = [
         ("rapido", "rápido"),
+        ("Calidad grafica", "Calidad gráfica"),
         ("Resolucion", "Resolución"),
         ("Limite", "Límite"),
         ("limite", "límite"),

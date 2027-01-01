@@ -4,6 +4,9 @@
 //! medida y si tiene profundidad) y cada 4 s va una línea al log con lo más caro, en ms por envío
 //! (en el juego hay un envío por frame).
 //!
+//! `NVSW_INFORME=1` usa las mismas marcas y las suma por tipo de dibujo ([`crate::informe`]), sin
+//! escribir nada acá: el renglón lo pide `d3d9-wgpu` al cerrar su ventana de `perf.txt`.
+//!
 //! Sólo compila para la consola.
 
 use std::collections::HashMap;
@@ -12,14 +15,33 @@ use std::time::Instant;
 
 use crate::ffi;
 use crate::grabacion::Comando;
+use crate::informe::{self, Clase, Placa};
 use crate::nativo::{self, Nat};
 
 const RANURAS: usize = 8192;
 const TAM: usize = 16;
 
-pub(crate) fn on() -> bool {
+/// El detalle por pasada y por shader, al log.
+fn detalle() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("NV_B_GPU_TIEMPOS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// El renglón por tipo de dibujo, a `perf.txt`.
+pub(crate) fn informe_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("NVSW_INFORME").is_ok_and(|v| v.trim() == "1"))
+}
+
+pub(crate) fn on() -> bool {
+    detalle() || informe_on()
+}
+
+/// Lo sumado para el informe desde la última vez que se pidió.
+static PLACA: Mutex<Placa> = Mutex::new(Placa::nueva());
+
+pub(crate) fn tomar_placa() -> Option<Placa> {
+    informe_on().then(|| std::mem::take(&mut *PLACA.lock().unwrap()))
 }
 
 struct Anillo {
@@ -41,6 +63,9 @@ struct Total {
     ns: u64,
     desde: Instant,
 }
+
+const COMPUTO: &str = "cómputo";
+const COPIAS: &str = "copias y limpiezas";
 
 static ANILLO: Mutex<Option<Anillo>> = Mutex::new(None);
 static TOTAL: Mutex<Option<Total>> = Mutex::new(None);
@@ -101,6 +126,14 @@ impl Marcas {
 }
 
 fn etiqueta(c: &Comando) -> (String, u64) {
+    if !detalle() {
+        // El informe sólo separa lo que no son pasadas: los dibujos llevan su propia marca.
+        return match c {
+            Comando::Pasada(_) => (String::new(), 0),
+            Comando::Computo(_) => (COMPUTO.into(), 0),
+            _ => (COPIAS.into(), 0),
+        };
+    }
     match c {
         Comando::Pasada(p) => {
             let medida = p
@@ -138,8 +171,8 @@ fn etiqueta(c: &Comando) -> (String, u64) {
                 dibujos,
             )
         }
-        Comando::Computo(_) => ("cómputo".into(), 0),
-        _ => ("copias y limpiezas".into(), 0),
+        Comando::Computo(_) => (COMPUTO.into(), 0),
+        _ => (COPIAS.into(), 0),
     }
 }
 
@@ -154,6 +187,25 @@ pub(crate) fn enviado() {
 fn leer(m: Marcas) {
     // El reloj de la GPU de la Switch no cuenta nanosegundos: ns = marcas * 625 / 384 (como yuzu).
     let ts = |i: usize| unsafe { std::ptr::read_volatile((m.cpu + (m.primera + i) * TAM + 8) as *const u64) } * 625 / 384;
+    if informe_on() {
+        let mut g = PLACA.lock().unwrap();
+        let inicio = ts(0);
+        let mut antes = inicio;
+        for (i, (etiqueta, _)) in m.comandos.iter().enumerate() {
+            let ahora = ts(i + 1);
+            let ns = ahora.saturating_sub(antes);
+            match etiqueta.as_str() {
+                COMPUTO => g.sumar(Clase::Computo, ns, 0),
+                COPIAS => g.sumar(Clase::Copias, ns, 0),
+                _ => {}
+            }
+            antes = ahora;
+        }
+        g.envio(antes.saturating_sub(inicio));
+    }
+    if !detalle() {
+        return;
+    }
     let mut t = TOTAL.lock().unwrap();
     let t = t.get_or_insert_with(|| Total { por_etiqueta: HashMap::new(), envios: 0, ns: 0, desde: Instant::now() });
     let mut antes = ts(0);
@@ -213,6 +265,8 @@ struct Dib {
     /// Lo que dice cada clave: pipeline y medida de la pasada.
     nombres: HashMap<u64, (String, std::sync::Arc<crate::objetos::ShaderDk>)>,
     escritos: std::collections::HashSet<u64>,
+    /// La clase de cada clave, para el informe.
+    clases: HashMap<u64, Clase>,
 }
 
 static DIB: Mutex<Option<Dib>> = Mutex::new(None);
@@ -222,7 +276,15 @@ fn marcar(cmd: Nat, clave: u64) -> Option<()> {
     let mut g = DIB.lock().unwrap();
     if g.is_none() {
         let (_nat, gpu, cpu) = nativo::buffer((RANURAS_DIB * TAM) as u64, true)?;
-        *g = Some(Dib { gpu, cpu, siguiente: 0, actual: Vec::new(), nombres: HashMap::new(), escritos: Default::default() });
+        *g = Some(Dib {
+            gpu,
+            cpu,
+            siguiente: 0,
+            actual: Vec::new(),
+            nombres: HashMap::new(),
+            escritos: Default::default(),
+            clases: HashMap::new(),
+        });
     }
     let d = g.as_mut()?;
     if d.siguiente >= RANURAS_DIB {
@@ -255,7 +317,11 @@ pub(crate) fn dibujo_hecho(cmd: Nat, p: &crate::objetos::PipelineDk) {
     {
         let mut g = DIB.lock().unwrap();
         if let Some(d) = g.as_mut() {
-            if !d.nombres.contains_key(&clave) {
+            if informe_on() {
+                let modulo = p.fragmento.as_ref().map(|f| &f.modulo);
+                d.clases.entry(clave).or_insert_with(|| informe::clase(modulo.and_then(|m| m.etiqueta())));
+            }
+            if detalle() && !d.nombres.contains_key(&clave) {
                 if let Some(f) = p.fragmento.as_ref() {
                     let v = p.vertices.as_ref().map_or(0, |v| v.modulo.wgsl.len());
                     let nombre = format!(
@@ -295,6 +361,21 @@ fn leer_dibujos(marcas: Vec<(usize, u64)>) {
         return;
     };
     let ts = |r: usize| unsafe { std::ptr::read_volatile((d.cpu + r * TAM + 8) as *const u64) } * 625 / 384;
+    if informe_on() {
+        let mut placa = PLACA.lock().unwrap();
+        let mut antes = None;
+        for &(r, clave) in &marcas {
+            let ahora = ts(r);
+            if let (true, Some(a)) = (clave != 0, antes) {
+                let clase = d.clases.get(&clave).copied().unwrap_or(Clase::Otros);
+                placa.sumar(clase, ahora.saturating_sub(a), 1);
+            }
+            antes = Some(ahora);
+        }
+    }
+    if !detalle() {
+        return;
+    }
     let mut t = POR_DIBUJO.lock().unwrap();
     let (mapa, envios) = t.get_or_insert_with(|| (HashMap::new(), 0));
     *envios += 1;

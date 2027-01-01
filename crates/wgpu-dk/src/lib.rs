@@ -33,6 +33,7 @@ mod memoria;
 mod nativo;
 mod objetos;
 pub mod esperas;
+pub mod informe;
 #[cfg(target_os = "horizon")]
 pub mod overlay;
 mod paquete;
@@ -215,6 +216,17 @@ pub fn tomar_esperas() -> Option<Esperas> {
         // SAFETY: `Esperas` son los quince u64 que escribe el puente, en su orden.
         let hay = unsafe { ffi::dkp_wait_stats((&raw mut e).cast()) };
         hay.then_some(e)
+    }
+    #[cfg(not(target_os = "horizon"))]
+    None
+}
+
+/// `NVSW_INFORME=1`: lo que hizo la placa desde la última llamada. `None` con la opción apagada o
+/// fuera de la consola.
+pub fn tomar_placa() -> Option<informe::Placa> {
+    #[cfg(target_os = "horizon")]
+    {
+        tiempos::tomar_placa()
     }
     #[cfg(not(target_os = "horizon"))]
     None

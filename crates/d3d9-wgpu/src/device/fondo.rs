@@ -10,7 +10,7 @@
 //! dibujo de menos ahí no se corrige en el cuadro siguiente.
 
 use super::{
-    build_pipeline, create_module, key_state, rs, wgsl, Device, DrawPacket, Map, PKey, Pipe,
+    build_pipeline, create_module_of, key_state, rs, wgsl, Device, DrawPacket, Map, PKey, Pipe,
     PipeKey, Shader, VKey,
 };
 use std::sync::{mpsc, Arc};
@@ -126,7 +126,7 @@ impl Device {
             .spawn(move || {
                 let modulo = |shader: &Shader, link: &wgsl::Link| -> Result<_, String> {
                     let fuente = wgsl::convert(&shader.program, link).map_err(|e| e.to_string())?;
-                    create_module(&device, fuente)
+                    create_module_of(&device, fuente, shader.pixel_hash())
                 };
                 let (mut vm_hecho, mut pm_hecho) = (None, None);
                 let pipe = (|| {

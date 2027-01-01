@@ -678,6 +678,8 @@ struct Perf {
     hitch: [u64; hitch::COUNTS],
     /// b279: el procesador usado por este hilo al empezar la ventana, con `NVSW_ESPERAS=1`.
     cpu: Option<u64>,
+    /// Lo mismo, con `NVSW_INFORME=1`.
+    cpu_informe: Option<u64>,
     /// Bloque 77: `perf.txt` abierto una vez y nunca cerrado (como `latido.txt`). Hasta el 76 se
     /// abría y cerraba en cada línea desde el hilo principal, en medio de `present`: abrir un
     /// archivo de la SD puede quedarse esperando si la tarjeta se traba (los ports de renut y
@@ -707,6 +709,7 @@ impl Default for Perf {
                 hitch::snapshot()
             },
             cpu: None,
+            cpu_informe: None,
             archivo: None,
             escritura: std::time::Duration::ZERO,
         }
@@ -2207,6 +2210,11 @@ impl SunKept {
 }
 
 impl Shader {
+    /// Its bytecode hash, for a pixel shader.
+    fn pixel_hash(&self) -> Option<u64> {
+        (self.program.stage == Stage::Pixel).then_some(self.stable)
+    }
+
     /// The register a caster's sun matrix goes into: its `ModelViewProj`, or with the characters
     /// cast a skinned shader's `SkinModelViewProj`; none: its draws cast nothing.
     fn caster_matrix(&self, characters: bool) -> Option<u32> {
@@ -8245,6 +8253,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             let source = wgsl::convert(&vs.program, &link);
             tasks.push(ModuleTask {
                 key: ModKey::V(vkey.clone()),
+                pixel: None,
                 source,
                 convert: t.elapsed(),
             });
@@ -8255,6 +8264,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             let source = wgsl::convert(&ps.program, &link);
             tasks.push(ModuleTask {
                 key: ModKey::P(pkey.clone()),
+                pixel: Some(ps.stable),
                 source,
                 convert: t.elapsed(),
             });
@@ -8283,7 +8293,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             |t| {
                 let start = std::time::Instant::now();
                 let m = match &t.source {
-                    Ok(s) => create_module(&device, s.clone()),
+                    Ok(s) => create_module_of(&device, s.clone(), t.pixel),
                     Err(e) => Err(e.to_string()),
                 };
                 (m, start.elapsed())
@@ -11738,21 +11748,22 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
         });
         let device = self.device.clone();
         let registers = self.registers_layout(vkey.5).clone();
+        let pixel = ps.stable;
         let (tx, rx) = std::sync::mpsc::channel();
         let made = std::thread::Builder::new()
             .name("nv-wgpu-sun-variant".into())
             .spawn(move || {
-                let module = |source: Option<Result<String, sm::Error>>| match source {
+                let module = |source: Option<Result<String, sm::Error>>, pixel| match source {
                     None => Ok(None),
-                    Some(Ok(s)) => create_module(&device, s).map(Some),
+                    Some(Ok(s)) => create_module_of(&device, s, pixel).map(Some),
                     Some(Err(e)) => Err(e.to_string()),
                 };
                 let made = (|| -> Result<Pipe, String> {
                     let mut job = job;
-                    if let Some(m) = module(vs_source)? {
+                    if let Some(m) = module(vs_source, None)? {
                         job.vm = m;
                     }
-                    if let Some(m) = module(ps_source)? {
+                    if let Some(m) = module(ps_source, Some(pixel))? {
                         job.pm = m;
                     }
                     job.layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -12918,6 +12929,24 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                         let antes = std::mem::replace(&mut self.perf.cpu, cpu);
                         let render = cpu.zip(antes).map(|(a, b)| a.saturating_sub(b));
                         line + &wgpu_deko3d::esperas::linea(&e, render, frames)
+                    }
+                    None => line,
+                };
+                // `NVSW_INFORME=1`: placa y procesador de la misma ventana, y quién frena.
+                #[cfg(target_os = "horizon")]
+                let line = match wgpu_deko3d::tomar_placa() {
+                    Some(placa) => {
+                        let ahora = hitch::thread_cpu();
+                        let antes = std::mem::replace(&mut self.perf.cpu_informe, ahora);
+                        let corrio = ahora.zip(antes).map(|(a, b)| a.saturating_sub(b));
+                        let cuadro = span.as_secs_f64() * 1000.0 / frames;
+                        let esperas = ms(C::PresentWaitNs) + ms(C::ReplyWaitNs) + ms(C::QueueFullNs);
+                        let p = wgpu_deko3d::informe::Procesador {
+                            cuadro,
+                            juego: (cuadro - esperas).max(0.0),
+                            dibujo: corrio.map(|n| n as f64 / 1e6 / frames),
+                        };
+                        line + &wgpu_deko3d::informe::linea(&placa, &p, frames)
                     }
                     None => line,
                 };
@@ -14720,7 +14749,7 @@ fn module_job(
         let convert = t.elapsed();
         let t = std::time::Instant::now();
         let module = match source {
-            Ok(s) => create_module(&device, s),
+            Ok(s) => create_module_of(&device, s, shader.pixel_hash()),
             Err(e) => Err(e.to_string()),
         };
         let made = t.elapsed();
@@ -14775,6 +14804,8 @@ fn shader_progress(done: usize, total: usize) -> loading::Progress {
 /// One module to make: its WGSL (or why there is none) and what converting it took.
 struct ModuleTask {
     key: ModKey,
+    /// A pixel shader's bytecode hash ([`create_module_of`]).
+    pixel: Option<u64>,
     source: Result<String, sm::Error>,
     convert: std::time::Duration,
 }
@@ -15151,9 +15182,19 @@ fn capture(
 /// Makes a module from WGSL: read and checked once, by wgpu (naga's reader and validator, with
 /// the device's own capabilities); what it refuses, as text.
 fn create_module(device: &wgpu::Device, source: String) -> Result<wgpu::ShaderModule, String> {
+    create_module_of(device, source, None)
+}
+
+/// [`create_module`] for a shader of the game's: `pixel`, a pixel shader's bytecode hash, names the
+/// module (`NVSW_INFORME` tells the kind of draw by it; nothing else reads the name).
+fn create_module_of(
+    device: &wgpu::Device,
+    source: String,
+    pixel: Option<u64>,
+) -> Result<wgpu::ShaderModule, String> {
     // The hitch log's counts (`d3d9_stream::hitch`): a module made and its time, on whichever thread.
     let started = std::time::Instant::now();
-    let made = create_module_here(device, source);
+    let made = create_module_here(device, source, pixel);
     let took = started.elapsed();
     hitch::add(hitch::Count::Modules, 1);
     hitch::add_time(hitch::Count::ModuleNs, took);
@@ -15162,11 +15203,16 @@ fn create_module(device: &wgpu::Device, source: String) -> Result<wgpu::ShaderMo
 }
 
 /// [`create_module`]'s work.
-fn create_module_here(device: &wgpu::Device, source: String) -> Result<wgpu::ShaderModule, String> {
+fn create_module_here(
+    device: &wgpu::Device,
+    source: String,
+    pixel: Option<u64>,
+) -> Result<wgpu::ShaderModule, String> {
     crate::made_here::module();
+    let name = pixel.map(|hash| format!("ps:{hash:016x}"));
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: None,
+        label: name.as_deref(),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     match block_on(scope.pop()) {

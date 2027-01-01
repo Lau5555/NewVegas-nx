@@ -601,6 +601,18 @@ impl PadFeed {
 }
 
 impl PadFeed {
+    /// La cruceta deja de estirarse: el juego la ve suelta en esta misma vuelta.
+    fn soltar_cruceta(&mut self) {
+        for (i, &bit) in BOTONES_XINPUT.iter().enumerate() {
+            if bit & CRUCETA != 0 {
+                self.hold_btn[i] = 0.0;
+            }
+        }
+        for code in [DIK_LEFT, DIK_UP, DIK_RIGHT, DIK_DOWN] {
+            self.hold[usize::from(code)] = 0.0;
+        }
+    }
+
     /// Bloque 62: el mismo mando, para el juego como un mando Xbox 360 (`XInputGetState`), que es
     /// lo que lo hace pasar a su interfaz de consola; las pulsaciones se retienen como las teclas,
     /// por la misma razón. Bloque 63: también es el único camino cuando las teclas del 61 están
@@ -976,6 +988,9 @@ fn pad_loop(mut pad: PadState) {
         }
         if en_menu && puesta(Opcion::Repetir) {
             botones = repetidor.paso(botones, CRUCETA, ms as f32, SUELTO_MS);
+            if repetidor.corta() {
+                feed.soltar_cruceta();
+            }
         }
         // Sólo jugando, y sin dar vuelta un botón que ya está apretado.
         if botones & LADOS == 0 {

@@ -376,6 +376,15 @@ pub struct Repetidor {
 impl Repetidor {
     const ESPERA: f32 = 400.0;
     const APRETADO: f32 = 30.0;
+    /// Desde acá va más rápido, para las listas largas.
+    const RAPIDO: f32 = 1500.0;
+    /// Apretado y suelto al ir rápido: un cuadro a 30 FPS y un margen.
+    const TRAMO: f32 = 45.0;
+
+    /// Si la última vuelta soltó el botón yendo rápido: el que llama no tiene que estirar la pulsación.
+    pub fn corta(&self) -> bool {
+        self.ms >= Self::RAPIDO && (self.ms - Self::RAPIDO) % (2.0 * Self::TRAMO) < Self::TRAMO
+    }
 
     /// `suelto`: cuánto hay que soltarlo para que cuente como otra pulsación. Devuelve los botones que
     /// quedan.
@@ -387,6 +396,9 @@ impl Repetidor {
             return bits;
         }
         self.ms += ms;
+        if self.ms >= Self::RAPIDO {
+            return if self.corta() { bits & !cuales } else { bits };
+        }
         let pasado = self.ms - Self::ESPERA;
         if pasado >= 0.0 && pasado % (suelto + Self::APRETADO) < suelto {
             bits & !cuales
@@ -523,6 +535,29 @@ mod pruebas {
         };
         assert_eq!((cuenta(0.0), cuenta(f32::NAN)), (0, 0));
         assert!(cuenta(20.0) > cuenta(1.0) && cuenta(1.0) > 10);
+    }
+
+    #[test]
+    fn la_lista_larga_acelera() {
+        let pasos = |desde: u32, hasta: u32| {
+            let mut r = Repetidor::default();
+            let (mut antes, mut n) = (true, 0);
+            for t in 0..hasta {
+                let ahora = r.paso(1, 1, 10.0, 120.0) != 0;
+                assert!(!r.corta() || !ahora);
+                n += u32::from(ahora && !antes && t >= desde);
+                antes = ahora;
+            }
+            n
+        };
+        assert_eq!(pasos(0, 40), 0);
+        // Un segundo al principio y un segundo ya lanzado.
+        assert!((6..=7).contains(&pasos(45, 145)), "{}", pasos(45, 145));
+        assert!((10..=12).contains(&pasos(160, 260)), "{}", pasos(160, 260));
+        // Soltar vuelve a empezar.
+        let mut r = Repetidor::default();
+        (0..300).for_each(|_| drop(r.paso(1, 1, 10.0, 120.0)));
+        assert_eq!((r.paso(0, 1, 10.0, 120.0), r.corta(), r.paso(1, 1, 10.0, 120.0)), (0, false, 1));
     }
 
     #[test]

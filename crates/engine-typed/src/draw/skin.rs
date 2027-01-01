@@ -15,7 +15,7 @@ use crate::shader::{self, accumulator};
 use engine_core::ptr::Ptr;
 use engine_core::x87::{x87_load32, x87_m32, x87_mul, x87_quiet_bits, x87_store32, x87_sub};
 use engine_core::{args, typed_call, Engine};
-use mando_mano::recorte::{Anclas, NADA};
+use mando_mano::recorte::{Anclas, Corte, APLASTADO, NADA};
 
 /// The bone constants' switch object (`011fec00`): with its byte +8 set, a shader without its own
 /// bone constants still uploads them under it.
@@ -119,24 +119,38 @@ fn compose(e: &mut Engine, this: u32, out: u32, other: u32) -> u32 {
     .addr()
 }
 
-/// El hueso que no se dibuja, como un punto: el de `ancla`, `atras` unidades antes sobre su largo (su eje X).
-fn juntar(e: &mut Engine, ancla: u32, atras: f32, product: u32, bind: u32) {
+/// El hueso `node` con su [`Corte`]: en un punto sobre el largo (el eje X) de otro, o aplastado contra un plano.
+fn cortar(e: &mut Engine, node: u32, corte: Corte, product: u32, bind: u32) {
     let (from, to) = WORLD;
-    capture::image(e, ancla, from, to, |e, ancla| {
-        let world = ancla.wrapping_add(0x68);
-        e.with_stack(0x34, |e, punto| {
-            let punto = punto.addr();
-            for i in 0..9 {
+    let (hueso, largo) = match corte {
+        Corte::Punto { ancla, largo } => (ancla, largo),
+        Corte::Plano { largo } => (node, largo),
+    };
+    capture::image(e, hueso, from, to, |e, hueso| {
+        let world = hueso.wrapping_add(0x68);
+        e.with_stack(0x34, |e, puesto| {
+            let puesto = puesto.addr();
+            for i in 0..13 {
                 let word = e.mem.u32(world.wrapping_add(4 * i));
-                e.mem.set_u32(punto + 4 * i, word);
+                e.mem.set_u32(puesto + 4 * i, word);
             }
+            let queda = match corte {
+                Corte::Punto { .. } => 0.0,
+                Corte::Plano { .. } => APLASTADO,
+            };
+            let escala = e.mem.f32(world.wrapping_add(0x30));
             for i in 0..3 {
+                let eje = e.mem.f32(world.wrapping_add(12 * i));
                 let lugar = e.mem.f32(world.wrapping_add(0x24 + 4 * i));
-                let largo = e.mem.f32(world.wrapping_add(12 * i));
-                e.mem.set_f32(punto + 0x24 + 4 * i, lugar - largo * atras);
+                e.mem.set_f32(puesto + 0x24 + 4 * i, lugar + eje * escala * largo * (1.0 - queda));
+                if queda != 0.0 {
+                    e.mem.set_f32(puesto + 12 * i, eje * queda);
+                }
             }
-            e.mem.set_f32(punto + 0x30, NADA);
-            compose(e, punto, product, bind);
+            if queda == 0.0 {
+                e.mem.set_f32(puesto + 0x30, NADA);
+            }
+            compose(e, puesto, product, bind);
         });
     });
 }
@@ -315,8 +329,8 @@ pub fn bone_matrices(
         let corte = Anclas::de((0..bones).map(|bone| packet::bone_node(e, bone_list, bone)));
         while bone < bones {
             let node = packet::bone_node(e, bone_list, bone);
-            if let Some((ancla, atras)) = corte.and_then(|corte| corte.para(node)) {
-                juntar(e, ancla, atras, product, bind);
+            if let Some(como) = corte.and_then(|corte| corte.para(node)) {
+                cortar(e, node, como, product, bind);
             } else {
                 capture::image(e, node, from, to, |e, node| {
                     compose(e, node.wrapping_add(0x68), product, bind);

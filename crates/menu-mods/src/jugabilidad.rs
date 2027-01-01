@@ -118,7 +118,7 @@ struct Frases {
     esfuerzo: [&'static str; 3],
     zl: [&'static str; 2],
     /// Enteros, hasta el codo y sólo las manos.
-    brazos: [&'static str; 3],
+    brazos: [&'static str; 4],
     suavizado: [&'static str; 3],
     /// En el orden de `mando_mano::botones::Accion`.
     acciones: [&'static str; Accion::TODAS.len()],
@@ -142,7 +142,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
         Some(Lengua::Espanol) => &Frases {
             grupos: [
                 "CONTROL POR MOVIMIENTO",
-                "GYRO AIM SIMPLE",
+                "APUNTADO POR MOVIMIENTO SIMPLE",
                 "GESTOS",
                 "COMBATE",
                 "BOTONES SL Y SR",
@@ -211,7 +211,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             no_si: ["No", "Sí"],
             esfuerzo: ["Poca", "Normal", "Mucha"],
             zl: ["Mantener", "Alternar"],
-            brazos: ["Enteros", "Hasta el codo", "Sólo manos"],
+            brazos: ["Enteros", "Hasta el codo", "Sólo manos", "Hasta el Pip-Boy"],
             suavizado: ["Normal", "Alto", "Máximo"],
             acciones: [
                 "Nada",
@@ -225,7 +225,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             ],
             del_juego: "Del juego",
             donde: ["Sigue al mando", "Apagada", "Estándar"],
-            apuntar: ["No", "Gyro Aim simple", "Completo"],
+            apuntar: ["No", "Simple", "Completo"],
             cuando: ["Siempre", "Con la mira", "Sin la mira"],
             giro: ["Lento", "Normal", "Rápido"],
             arrojable: ["El que más tenga", "El de antes"],
@@ -235,7 +235,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
         Some(Lengua::Frances) => &Frases {
             grupos: [
                 "COMMANDES PAR MOUVEMENTS",
-                "GYRO AIM SIMPLE",
+                "VISÉE SIMPLE PAR MOUVEMENT",
                 "GESTES",
                 "COMBAT",
                 "BOUTONS SL ET SR",
@@ -304,7 +304,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             no_si: ["Non", "Oui"],
             esfuerzo: ["Faible", "Normale", "Élevée"],
             zl: ["Maintenir", "Alterner"],
-            brazos: ["Entiers", "Au coude", "Mains seules"],
+            brazos: ["Entiers", "Au coude", "Mains seules", "Au Pip-Boy"],
             suavizado: ["Normal", "Élevé", "Maximum"],
             acciones: [
                 "Rien",
@@ -318,7 +318,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             ],
             del_juego: "Du jeu",
             donde: ["Suit la manette", "Masqué", "Standard"],
-            apuntar: ["Non", "Gyro Aim simple", "Complet"],
+            apuntar: ["Non", "Simple", "Complet"],
             cuando: ["Toujours", "En visée", "Hors visée"],
             giro: ["Lente", "Normale", "Rapide"],
             arrojable: ["La plus nombreuse", "La précédente"],
@@ -328,7 +328,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
         Some(Lengua::Italiano) => &Frases {
             grupos: [
                 "COMANDI DI MOVIMENTO",
-                "GYRO AIM SEMPLICE",
+                "MIRA SEMPLICE COL MOVIMENTO",
                 "GESTI",
                 "COMBATTIMENTO",
                 "PULSANTI SL E SR",
@@ -397,7 +397,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             no_si: ["No", "Sì"],
             esfuerzo: ["Poca", "Normale", "Molta"],
             zl: ["Tieni premuto", "Alterna"],
-            brazos: ["Intere", "Al gomito", "Solo mani"],
+            brazos: ["Intere", "Al gomito", "Solo mani", "Al Pip-Boy"],
             suavizado: ["Normale", "Alto", "Massimo"],
             acciones: [
                 "Niente",
@@ -411,7 +411,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             ],
             del_juego: "Del gioco",
             donde: ["Segue il Joy-Con", "Spento", "Standard"],
-            apuntar: ["No", "Gyro semplice", "Completo"],
+            apuntar: ["No", "Semplice", "Completo"],
             cuando: ["Sempre", "In mira", "Fuori mira"],
             giro: ["Lenta", "Normale", "Veloce"],
             arrojable: ["La più numerosa", "La precedente"],
@@ -421,7 +421,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
         Some(Lengua::Aleman) => &Frases {
             grupos: [
                 "BEWEGUNGSSTEUERUNG",
-                "EINFACHES GYRO AIM",
+                "EINFACHES ZIELEN PER BEWEGUNG",
                 "GESTEN",
                 "KAMPF",
                 "SL- UND SR-TASTEN",
@@ -490,7 +490,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             no_si: ["Nein", "Ja"],
             esfuerzo: ["Wenig", "Normal", "Viel"],
             zl: ["Halten", "Umschalten"],
-            brazos: ["Ganz", "Bis Ellbogen", "Nur Hände"],
+            brazos: ["Ganz", "Bis Ellbogen", "Nur Hände", "Bis Pip-Boy"],
             suavizado: ["Normal", "Hoch", "Maximal"],
             acciones: [
                 "Nichts",
@@ -504,7 +504,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             ],
             del_juego: "Vom Spiel",
             donde: ["Folgt dem Joy-Con", "Aus", "Standard"],
-            apuntar: ["Aus", "Gyro Aim einfach", "Vollständig"],
+            apuntar: ["Aus", "Einfach", "Vollständig"],
             cuando: ["Immer", "Beim Zielen", "Ohne Zielen"],
             giro: ["Langsam", "Normal", "Schnell"],
             arrojable: ["Die häufigste", "Die vorherige"],
@@ -514,7 +514,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
         _ => &Frases {
             grupos: [
                 "MOTION CONTROLS",
-                "SIMPLE GYRO AIM",
+                "SIMPLE MOTION AIMING",
                 "GESTURES",
                 "COMBAT",
                 "SL AND SR BUTTONS",
@@ -583,7 +583,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             no_si: ["No", "Yes"],
             esfuerzo: ["Low", "Normal", "High"],
             zl: ["Hold", "Toggle"],
-            brazos: ["Full", "To the Elbow", "Hands Only"],
+            brazos: ["Full", "To the Elbow", "Hands Only", "To the Pip-Boy"],
             suavizado: ["Normal", "High", "Maximum"],
             acciones: [
                 "Nothing",
@@ -597,7 +597,7 @@ fn frases(lengua: Option<Lengua>) -> &'static Frases {
             ],
             del_juego: "Game default",
             donde: ["Follows Joy-Con", "Off", "Standard"],
-            apuntar: ["Off", "Simple Gyro Aim", "Full"],
+            apuntar: ["Off", "Simple", "Full"],
             cuando: ["Always", "While aiming", "Not while aiming"],
             giro: ["Slow", "Normal", "Fast"],
             arrojable: ["Most carried", "Previous one"],
@@ -776,7 +776,7 @@ pub fn elegir_jugabilidad(id: usize, valor: usize) {
         ESTIRAR => ajuste(|a, n| a.estirar = n != 0),
         SIN_SANGRE => ajuste(|a, n| a.sin_sangre = n != 0),
         ROPA => ajuste(|a, n| a.ropa = n != 0),
-        RECORTAR => ajuste(|a, n| a.recortar = n.min(2)),
+        RECORTAR => ajuste(|a, n| a.recortar = n.min(3)),
         TIRO => ajuste(|a, n| a.tiro = n.min(2)),
         CERRAR_MANO => ajuste(|a, n| a.cerrar_mano = n != 0),
         GOLPE_VISIBLE => ajuste(|a, n| a.golpe_visible = n != 0),

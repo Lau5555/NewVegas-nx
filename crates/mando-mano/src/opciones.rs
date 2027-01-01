@@ -86,7 +86,8 @@ pub struct Ajustes {
     pub correr_gasto: u8,
     /// Al agarrar o acercar la mano, el brazo se estira hasta ahí.
     pub estirar: bool,
-    /// Hasta dónde se ven los brazos: 0 enteros, 1 pasando el codo, 2 sólo las manos.
+    /// Hasta dónde se ven los brazos: 0 enteros, 1 hasta el codo, 2 sólo las manos, 3 hasta el
+    /// Pip-Boy.
     pub recortar: u8,
     /// La mano izquierda se cierra mientras agarra.
     pub cerrar_mano: bool,
@@ -531,7 +532,7 @@ pub fn leer(texto: &str) {
             }
             "correr_gasto" => cambiar_ajustes(|a| a.correr_gasto = n.min(3)),
             "estirar" => cambiar_ajustes(|a| a.estirar = n != 0),
-            "recortar" => cambiar_ajustes(|a| a.recortar = n.min(2)),
+            "recortar" => cambiar_ajustes(|a| a.recortar = n.min(3)),
             "cerrar_mano" => cambiar_ajustes(|a| a.cerrar_mano = n != 0),
             "golpe_visible" => cambiar_ajustes(|a| a.golpe_visible = n != 0),
             "tiro" => cambiar_ajustes(|a| a.tiro = n.min(2)),

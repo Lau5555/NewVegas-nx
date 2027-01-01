@@ -1,6 +1,8 @@
 //! Los brazos de primera persona cortados pasando el codo, o en la muñeca, como en los juegos de realidad
-//! virtual: el hombro y el pecho no tapan la pantalla cuando el brazo se mueve. El dibujo junta en un punto
-//! los huesos de más arriba; la malla entre ellos queda sin superficie.
+//! virtual: el hombro y el pecho no tapan la pantalla cuando el brazo se mueve. El dibujo junta los huesos de
+//! más arriba en el centro del corte: la malla entre ellos queda sin superficie y lo que los une al brazo, como
+//! una tapa. El corte que va debajo del Pip-Boy además aplasta el antebrazo contra un plano, así el borde sale
+//! derecho.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 
 /// Qué parte del cuerpo mueve un hueso que no se dibuja.
@@ -9,16 +11,19 @@ pub enum Parte {
     Torso,
     /// Del hombro al codo: 0 el derecho, 1 el izquierdo.
     Brazo(usize),
-    /// Del codo a la muñeca: no se dibuja sólo con [`MANOS`].
+    /// El codo y lo que le sigue.
     Antebrazo(usize),
+    /// El hueso que gira con la muñeca, de la mitad del antebrazo a la mano. Empieza donde el antebrazo y tiene
+    /// su mismo eje.
+    Giro(usize),
 }
 
 /// Los huesos que se juntan, por nombre en el esqueleto. El que falte no cuenta.
 pub const HUESOS: [(&[u8], Parte); 27] = [
     (b"Bip01 R Forearm\0", Parte::Antebrazo(0)),
     (b"Bip01 L Forearm\0", Parte::Antebrazo(1)),
-    (b"Bip01 R ForeTwist\0", Parte::Antebrazo(0)),
-    (b"Bip01 L ForeTwist\0", Parte::Antebrazo(1)),
+    (b"Bip01 R ForeTwist\0", Parte::Giro(0)),
+    (b"Bip01 L ForeTwist\0", Parte::Giro(1)),
     (b"Bip01 R UpperArm\0", Parte::Brazo(0)),
     (b"Bip01 RUpArmTwistBone\0", Parte::Brazo(0)),
     (b"Bip01 L UpperArm\0", Parte::Brazo(1)),
@@ -43,17 +48,32 @@ pub const HUESOS: [(&[u8], Parte); 27] = [
     (b"Bip01 L Toe0\0", Parte::Torso),
     (b"Bip01 R Toe0\0", Parte::Torso),
 ];
-/// Cuánto antes del codo termina el brazo. El antebrazo mide 18.
-pub const PASANDO_EL_CODO: f32 = 5.0;
-/// Cuánto antes de la mano termina, con [`MANOS`].
-pub const MUNIECA: f32 = 2.0;
+/// Dónde está la tapa del corte en el codo, sobre el antebrazo, que mide 18. El último anillo de la malla que
+/// mueve el antebrazo queda entre 0 y 2: con la tapa a su altura no hay punta.
+pub const EN_EL_CODO: f32 = 1.5;
+/// El plano del corte del antebrazo. El Pip-Boy va de 4,4 a 17,1: queda debajo de su borde.
+pub const EN_EL_PIPBOY: f32 = 5.0;
+/// Lo que queda del largo del antebrazo aplastado. No es cero: las normales siguen teniendo dirección.
+pub const APLASTADO: f32 = 0.05;
+/// Dónde termina la mano, con [`MANOS`].
+pub const MUNIECA: f32 = -2.0;
 /// Lo que queda de cada hueso juntado. No es cero para que no haya direcciones de largo cero.
 pub const NADA: f32 = 1e-6;
 
-/// Para [`prender`]: enteros, hasta el codo o sólo las manos.
+/// Para [`prender`]: enteros, hasta el codo, sólo las manos o hasta el Pip-Boy.
 pub const ENTEROS: u8 = 0;
 pub const CODO: u8 = 1;
 pub const MANOS: u8 = 2;
+pub const PIPBOY: u8 = 3;
+
+/// Cómo se dibuja un hueso que no va como siempre. Los largos son sobre el eje X del hueso.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Corte {
+    /// Entero en un punto de `ancla`.
+    Punto { ancla: u32, largo: f32 },
+    /// En su lugar, con el largo aplastado contra un plano.
+    Plano { largo: f32 },
+}
 
 static MODO: AtomicU8 = AtomicU8::new(ENTEROS);
 static ANOTADO: AtomicBool = AtomicBool::new(false);
@@ -117,11 +137,11 @@ pub struct Anclas {
     /// Los antebrazos y las manos, si la malla los tiene.
     codos: [u32; 2],
     manos: [u32; 2],
-    solo_manos: bool,
+    modo: u8,
 }
 
 impl Anclas {
-    /// `huesos`: los de la malla. `None` si no hay nada que juntar, que es lo de casi todas. Sólo se usan
+    /// `huesos`: los de la malla. `None` si no hay nada que cortar, que es lo de casi todas. Sólo se usan
     /// huesos de la misma malla: son los únicos que el hilo del dibujo tiene copiados.
     pub fn de(huesos: impl Iterator<Item = u32>) -> Option<Anclas> {
         let modo = MODO.load(Relaxed);
@@ -129,24 +149,25 @@ impl Anclas {
             return None;
         }
         let palmas = [0, 1].map(|i| PALMAS[i].load(Relaxed));
-        let mut anclas = Anclas { solo_manos: modo == MANOS, ..Anclas::default() };
+        let mut anclas = Anclas { modo, ..Anclas::default() };
         let mut hay = false;
         for hueso in huesos.filter(|&hueso| hueso != 0) {
             if let Some(i) = palmas.iter().position(|&palma| palma == hueso) {
                 anclas.manos[i] = hueso;
                 continue;
             }
-            match parte(hueso) {
-                None => {}
-                Some(Parte::Antebrazo(i)) => {
-                    hay |= anclas.solo_manos;
+            let Some(parte) = parte(hueso) else { continue };
+            match parte {
+                Parte::Antebrazo(i) | Parte::Giro(i) => {
+                    hay |= modo == MANOS || (modo == PIPBOY && matches!(parte, Parte::Antebrazo(_)));
                     if anclas.codos[i] == 0 {
                         anclas.codos[i] = hueso;
                     }
                 }
-                Some(parte) => {
+                Parte::Brazo(_) => hay = true,
+                Parte::Torso => {
                     hay = true;
-                    if parte == Parte::Torso && anclas.torso == 0 {
+                    if anclas.torso == 0 {
                         anclas.torso = hueso;
                     }
                 }
@@ -155,19 +176,24 @@ impl Anclas {
         hay.then_some(anclas)
     }
 
-    /// El hueso donde se junta `hueso` y cuánto para atrás sobre su largo. `None` si se dibuja como siempre.
-    pub fn para(&self, hueso: u32) -> Option<(u32, f32)> {
-        let (ancla, atras) = match parte(hueso)? {
-            Parte::Torso => (self.torso, 0.0),
-            Parte::Antebrazo(_) if !self.solo_manos => return None,
-            Parte::Brazo(i) | Parte::Antebrazo(i) => match (self.solo_manos, self.manos[i]) {
-                (false, _) => (self.codos[i], PASANDO_EL_CODO),
+    /// Cómo se dibuja `hueso`. `None` si va como siempre.
+    pub fn para(&self, hueso: u32) -> Option<Corte> {
+        let (ancla, largo) = match (parte(hueso)?, self.modo) {
+            (Parte::Torso, _) => (self.torso, 0.0),
+            (Parte::Brazo(i) | Parte::Antebrazo(i) | Parte::Giro(i), MANOS) => match self.manos[i] {
                 // Una malla sin la mano: lo que tenga del brazo, en un punto.
-                (true, 0) => (self.codos[i], 0.0),
-                (true, mano) => (mano, MUNIECA),
+                0 => (self.codos[i], 0.0),
+                mano => (mano, MUNIECA),
             },
+            (Parte::Antebrazo(_), PIPBOY) => return Some(Corte::Plano { largo: EN_EL_PIPBOY }),
+            (Parte::Antebrazo(_) | Parte::Giro(_), _) => return None,
+            (Parte::Brazo(i), PIPBOY) => (self.codos[i], EN_EL_PIPBOY),
+            (Parte::Brazo(i), _) => (self.codos[i], EN_EL_CODO),
         };
-        Some(if ancla == 0 { (hueso, 0.0) } else { (ancla, atras) })
+        Some(match ancla {
+            0 => Corte::Punto { ancla: hueso, largo: 0.0 },
+            ancla => Corte::Punto { ancla, largo },
+        })
     }
 }
 
@@ -185,22 +211,31 @@ mod pruebas {
         let malla = [0x5000, codo_izq, brazo_izq, torso, otro, codo, brazo, manos[0]];
         assert_eq!(Anclas::de(malla.into_iter()), None, "apagado no corta");
         prender(CODO);
+        let punto = |ancla, largo| Some(Corte::Punto { ancla, largo });
         let a = Anclas::de(malla.into_iter()).unwrap();
-        assert_eq!(a.para(brazo), Some((codo, PASANDO_EL_CODO)));
-        assert_eq!(a.para(brazo_izq), Some((codo_izq, PASANDO_EL_CODO)));
-        assert_eq!(a.para(otro), Some((torso, 0.0)), "el torso va a un solo punto");
+        assert_eq!(a.para(brazo), punto(codo, EN_EL_CODO));
+        assert_eq!(a.para(brazo_izq), punto(codo_izq, EN_EL_CODO));
+        assert_eq!(a.para(otro), punto(torso, 0.0), "el torso va a un solo punto");
         for entero in [0, 0x5000, codo, codo_izq, manos[0]] {
             assert_eq!(a.para(entero), None);
         }
         // Una malla sin el antebrazo junta el brazo donde está; una de sólo manos no se toca.
         let sola = Anclas::de([brazo].into_iter()).unwrap();
-        assert_eq!(sola.para(brazo), Some((brazo, 0.0)));
+        assert_eq!(sola.para(brazo), punto(brazo, 0.0));
         assert_eq!(Anclas::de([0x5000, codo, manos[0]].into_iter()), None);
+        prender(PIPBOY);
+        let a = Anclas::de(malla.into_iter()).unwrap();
+        assert_eq!(a.para(brazo_izq), punto(codo_izq, EN_EL_PIPBOY));
+        assert_eq!(a.para(codo_izq), Some(Corte::Plano { largo: EN_EL_PIPBOY }));
+        assert_eq!((a.para(nodos[3]), a.para(manos[0])), (None, None), "la muñeca gira como siempre");
+        assert!(Anclas::de([codo].into_iter()).is_some());
+        // El guante del Pip-Boy empieza después del corte.
+        assert_eq!(Anclas::de([nodos[3], manos[1]].into_iter()), None);
         prender(MANOS);
         let a = Anclas::de(malla.into_iter()).unwrap();
-        assert_eq!((a.para(brazo), a.para(codo)), (Some((manos[0], MUNIECA)), Some((manos[0], MUNIECA))));
-        assert_eq!(a.para(codo_izq), Some((codo_izq, 0.0)), "esta malla no tiene la mano izquierda");
-        assert_eq!((a.para(brazo_izq), a.para(manos[0])), (Some((codo_izq, 0.0)), None));
+        assert_eq!((a.para(brazo), a.para(codo)), (punto(manos[0], MUNIECA), punto(manos[0], MUNIECA)));
+        assert_eq!(a.para(codo_izq), punto(codo_izq, 0.0), "esta malla no tiene la mano izquierda");
+        assert_eq!((a.para(brazo_izq), a.para(manos[0])), (punto(codo_izq, 0.0), None));
         borrar();
         prender(CODO);
         assert_eq!(Anclas::de(malla.into_iter()), None, "esqueleto viejo olvidado");

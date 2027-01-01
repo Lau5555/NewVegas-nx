@@ -54,6 +54,8 @@ pub(super) struct Medidas {
     firma: u64,
     /// El `y` y el alto que el fondo trae del XML.
     fondo: Option<[i32; 2]>,
+    /// El alto que la lista de opciones trae del XML.
+    alto_opciones: Option<f32>,
     fijas: Vec<Fija>,
     /// Las de la página abierta.
     de_pagina: Vec<Fija>,
@@ -64,7 +66,13 @@ type Fija = (u32, u32, i32);
 
 impl Medidas {
     pub(super) const fn nuevo() -> Medidas {
-        Medidas { firma: 0, fondo: None, fijas: Vec::new(), de_pagina: Vec::new() }
+        Medidas {
+            firma: 0,
+            fondo: None,
+            alto_opciones: None,
+            fijas: Vec::new(),
+            de_pagina: Vec::new(),
+        }
     }
 }
 
@@ -126,6 +134,19 @@ fn filas(e: &Engine, lista: u32) -> Vec<(u32, u32)> {
 fn alto_de(e: &mut Engine, filas: &[(u32, u32)]) -> f32 {
     let altos = filas.iter().map(|f| Some(numero(e, f.0, ALTO)).filter(|&a| a > 0.0).unwrap_or(FILA));
     altos.sum()
+}
+
+/// El alto de las filas que entran enteras: la última no sale cortada.
+fn alto_entero(e: &mut Engine, filas: &[(u32, u32)], alto: f32) -> f32 {
+    let mut suma = 0.0;
+    for &fila in filas {
+        let con_esta = suma + alto_de(e, &[fila]);
+        if con_esta > alto {
+            break;
+        }
+        suma = con_esta;
+    }
+    if suma > 0.0 { suma } else { alto }
 }
 
 /// Lo que una lista le saca a sus filas: la barra de desplazamiento y el borde.
@@ -307,11 +328,15 @@ impl Estado {
         let ancho = (pagina.ancho() + sobra(e, opciones, todas[0].0)).clamp(MINIMO_OPCIONES, libre);
         fijas.push((opciones, ANCHO, ancho as i32));
         fijas.push((opciones, X, (borde - ancho).max(ORILLA) as i32));
+        let alto_xml = numero(e, opciones, ALTO);
+        let alto_xml = *self.medidas.alto_opciones.get_or_insert(alto_xml);
+        let alto = alto_entero(e, todas, alto_xml);
+        let desplaza = alto_de(e, todas) > alto_xml;
+        fijas.push((opciones, ALTO, if desplaza { alto } else { alto_xml } as i32));
         let fondo = fondo(e, menu);
         if fondo != 0 {
             let suyo = [numero(e, fondo, Y) as i32, numero(e, fondo, ALTO) as i32];
             self.medidas.fondo.get_or_insert(suyo);
-            let alto = alto_de(e, todas).min(numero(e, opciones, ALTO));
             fijas.push((fondo, Y, (numero(e, opciones, Y) - BORDE) as i32));
             fijas.push((fondo, ALTO, (alto + 2.0 * BORDE) as i32));
         }

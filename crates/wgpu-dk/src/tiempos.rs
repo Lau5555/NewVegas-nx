@@ -267,6 +267,8 @@ struct Dib {
     escritos: std::collections::HashSet<u64>,
     /// La clase de cada clave, para el informe.
     clases: HashMap<u64, Clase>,
+    /// Cómo usa la profundidad y el color cada clave, para la línea del orden.
+    estados: HashMap<u64, &'static str>,
 }
 
 static DIB: Mutex<Option<Dib>> = Mutex::new(None);
@@ -284,6 +286,7 @@ fn marcar(cmd: Nat, clave: u64) -> Option<()> {
             nombres: HashMap::new(),
             escritos: Default::default(),
             clases: HashMap::new(),
+            estados: HashMap::new(),
         });
     }
     let d = g.as_mut()?;
@@ -333,11 +336,63 @@ pub(crate) fn dibujo_hecho(cmd: Nat, p: &crate::objetos::PipelineDk) {
                         v
                     );
                     d.nombres.insert(clave, (nombre, f.modulo.clone()));
+                    d.estados.insert(clave, estado(p));
                 }
             }
         }
     }
     marcar(cmd, clave);
+}
+
+/// Qué hace un dibujo con la profundidad y el color: `z` la compara, `w` la escribe, `m` mezcla.
+fn estado(p: &crate::objetos::PipelineDk) -> &'static str {
+    let (compara, escribe) = p.profundidad.as_ref().map_or((false, false), |d| {
+        let siempre = matches!(d.depth_compare, None | Some(wgpu::CompareFunction::Always));
+        (!siempre, d.depth_write_enabled.unwrap_or(false))
+    });
+    let mezcla = p.destinos.iter().flatten().any(|d| d.blend.is_some());
+    match (compara, escribe, mezcla) {
+        (false, false, false) => "-",
+        (false, false, true) => "m",
+        (false, true, false) => "w",
+        (false, true, true) => "wm",
+        (true, false, false) => "z",
+        (true, false, true) => "zm",
+        (true, true, false) => "zw",
+        (true, true, true) => "zwm",
+    }
+}
+
+/// Los dibujos de un envío en su orden, juntando los seguidos de igual clase y estado. `/` es el
+/// comienzo de una pasada.
+fn orden(d: &Dib, marcas: &[(usize, u64)], ts: impl Fn(usize) -> u64) -> String {
+    use std::fmt::Write;
+    let mut tramos: Vec<(Option<(Clase, &'static str)>, u64, u64)> = Vec::new();
+    let mut antes = None;
+    for &(r, clave) in marcas {
+        let ahora = ts(r);
+        let que = (clave != 0).then(|| {
+            let clase = d.clases.get(&clave).copied().unwrap_or(Clase::Otros);
+            (clase, d.estados.get(&clave).copied().unwrap_or("?"))
+        });
+        let ns = antes.map_or(0, |a| ahora.saturating_sub(a));
+        match tramos.last_mut() {
+            Some(t) if t.0 == que && que.is_some() => {
+                t.1 += 1;
+                t.2 += ns;
+            }
+            _ => tramos.push((que, 1, ns)),
+        }
+        antes = Some(ahora);
+    }
+    let mut linea = String::new();
+    for (que, n, ns) in tramos.iter().take(150) {
+        let _ = match que {
+            None => write!(linea, " /"),
+            Some((c, e)) => write!(linea, " {c:?}:{e}x{n}={:.2}", *ns as f64 / 1e6),
+        };
+    }
+    linea
 }
 
 fn crc(s: &str) -> u32 {
@@ -412,6 +467,9 @@ fn leer_dibujos(marcas: Vec<(usize, u64)>) {
             }
         }
         crate::marca(&format!("[wgpu-dk] gpu por dibujo ({envios} envíos): {}", partes.join(" | ")));
+        if informe_on() {
+            crate::marca(&format!("[wgpu-dk] orden:{}", orden(d, &marcas, ts)));
+        }
         if !nuevos.is_empty() {
             use std::io::Write;
             if let Ok(mut f) =

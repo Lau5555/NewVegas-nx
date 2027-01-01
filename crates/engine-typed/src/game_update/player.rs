@@ -4224,6 +4224,10 @@ fn update_in_frame(e: &mut Engine, this: u32, delta: f32, frame: u32) {
                 {
                     blocked = true;
                 }
+                // Con la lista del saqueo rápido a la vista, activar saca lo elegido.
+                if !blocked && !weapon_ready && crate::ai::botin::activar(e, reference) {
+                    break 'second_activation;
+                }
                 let mut activated = false; // -0x365
                 if !blocked {
                     if reference == 0 || !e.vcall(reference, 0x100, &args![]).bool() {

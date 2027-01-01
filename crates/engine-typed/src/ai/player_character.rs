@@ -9214,9 +9214,6 @@ fn activate_input(e: &mut Engine, this: Ptr<PlayerCharacter>, input: u32, drop_h
         0x0070_3350,
         crate::interface::interface_cpp::fn_00703350(e)
     );
-    if super::botin::activar(e, reference) {
-        return;
-    }
     let mut activate_fallback = true;
     let mut skip = false;
     if reference != 0

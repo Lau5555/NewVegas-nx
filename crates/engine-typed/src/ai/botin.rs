@@ -398,7 +398,7 @@ fn sacar_y_releer(e: &mut Engine, mut lista: Lista, ficha: Option<u32>) -> Lista
 }
 
 /// El botón de activar sobre `referencia`: verdadero si fue para la lista.
-pub(super) fn activar(e: &mut Engine, referencia: u32) -> bool {
+pub(crate) fn activar(e: &mut Engine, referencia: u32) -> bool {
     if referencia == 0 || !puesta(Opcion::Botin) {
         return false;
     }

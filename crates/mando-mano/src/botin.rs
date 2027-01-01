@@ -102,10 +102,10 @@ pub fn tapados() -> u32 {
     if cuando.is_some_and(|c| c.elapsed() < VIGENCIA) { mascara } else { 0 }
 }
 
-/// Lo que se tapa en este cuadro: con la lista a la vista, `suyos`; al irse, los que siguen apretados, hasta
-/// que se suelten (mantener «todo» no tiene que terminar en una recarga).
+/// Lo que se tapa en este cuadro: con la lista a la vista, `suyos`; y siempre los que ya eran de ella y siguen
+/// apretados, hasta que se suelten (mantener «todo» vacía la lista y no tiene que guardar el arma).
 pub fn tapa(se_ve: bool, suyos: u32, antes: u32, apretados: u32) -> u32 {
-    if se_ve { suyos } else { antes & apretados }
+    (if se_ve { suyos } else { 0 }) | (antes & apretados)
 }
 
 /// El nombre en la Switch de un botón del mando del juego, que los ubica como los de Xbox.
@@ -399,6 +399,9 @@ mod pruebas {
         let t = tapa(false, suyos, t, TODO | 0x1000);
         assert_eq!(t, TODO);
         assert_eq!(tapa(false, suyos, t, 0), 0);
+        let vacia = tapa(true, DERECHA, suyos, TODO | 0x1000);
+        assert_eq!(vacia, DERECHA | TODO, "vaciada con el botón todavía apretado");
+        assert_eq!(tapa(true, DERECHA, vacia, 0), DERECHA);
         assert_eq!(tapa(false, suyos, 0, TODO), 0, "sin lista no se tapa nada");
         tapar(TODO);
         assert_eq!(tapados(), TODO);

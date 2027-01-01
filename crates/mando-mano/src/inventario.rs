@@ -123,23 +123,23 @@ impl Vista {
 #[derive(Default)]
 struct Sesion {
     reloj: u64,
-    tiempos: HashMap<u32, u64>,
+    tiempos: Option<HashMap<u32, u64>>,
 }
+/// De todos los hilos: el menú de un contenedor puede pasar objetos en otro que el que ordena la lista.
+static SESION: Mutex<Sesion> = Mutex::new(Sesion { reloj: 0, tiempos: None });
 thread_local! {
-    static SESION:RefCell<Sesion>=RefCell::default();
     static POSICIONES:RefCell<HashMap<u32,usize>>=RefCell::default();
     static OCULTOS:RefCell<HashSet<u32>>=RefCell::default();
 }
 pub fn adquirido(id: u32) {
-    SESION.with(|s| {
-        let mut s = s.borrow_mut();
-        s.reloj += 1;
-        let ahora = s.reloj;
-        s.tiempos.insert(id, ahora);
-    });
+    let mut s = SESION.lock().unwrap_or_else(|p| p.into_inner());
+    s.reloj += 1;
+    let ahora = s.reloj;
+    s.tiempos.get_or_insert_with(HashMap::new).insert(id, ahora);
 }
 pub fn reciente(id: u32) -> u64 {
-    SESION.with(|s| s.borrow().tiempos.get(&id).copied().unwrap_or(0))
+    let s = SESION.lock().unwrap_or_else(|p| p.into_inner());
+    s.tiempos.as_ref().and_then(|t| t.get(&id)).copied().unwrap_or(0)
 }
 
 // Sólo durante las llamadas síncronas al ListBox. Ningún préstamo cruza una llamada al motor.
@@ -301,6 +301,13 @@ mod pruebas {
             valor,
             ..Fila::default()
         }
+    }
+    #[test]
+    fn lo_juntado_en_otro_hilo_cuenta() {
+        adquirido(0x9001);
+        std::thread::spawn(|| adquirido(0x9002)).join().unwrap();
+        assert!(reciente(0x9002) > reciente(0x9001) && reciente(0x9001) > 0);
+        assert_eq!(reciente(0x9003), 0);
     }
     #[test]
     fn cero_y_empates() {

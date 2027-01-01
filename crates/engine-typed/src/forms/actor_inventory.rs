@@ -4305,8 +4305,8 @@ pub fn add_reference(
         if worn != 0 {
             engine_core::typed_call!(crate::extra_data::FAMILY, 0x0041_aa20, crate::extra_data::setters::set_worn(e, crate::word_as(created), true, false); words created, 1u32, 0u32);
         }
+        recordar_adquisicion(e, owner, base, count);
         if entry != 0 {
-            recordar_adquisicion(e, owner, base, count);
             let number = e.get(Ptr::<ItemChange>::new(entry), ItemChange::iNumber);
             e.set(
                 Ptr::<ItemChange>::new(entry),
